@@ -95,6 +95,8 @@ RM 可在新建对话时选择服务商（例如 OpenAI / DeepSeek）、模型�
 
 实现入口：[jira_agent_service.py](app/services/jira_agent_service.py)（交单与对话规则）、[jira_agent_runner.py](app/services/jira_agent_runner.py)（排队与执行）、[codex_app_server.py](app/integrations/codex_app_server.py)（通用 Codex 协议客户端）、[jira_agent.py](app/domain/jira_agent.py)（结论 schema、提示词、评论格式）、[JiraAgentPage.tsx](web/src/features/jiraAgent/JiraAgentPage.tsx)，B 侧知识包与启动脚本在 [deploy/jira-agent/](deploy/jira-agent/)。
 
+AI Factory OpenCode 的独立知识包与任务执行试用见 [OpenCode 迁移说明](docs/jira-agent-opencode.md)。该方式保留知识源与网站结果契约，生产网站调度和知识学习服务尚未切换。
+
 后续阶段（尚未实现）：按 component 路由到其他组的数字员工、适配类与优化类任务。
 
 ## 周报
