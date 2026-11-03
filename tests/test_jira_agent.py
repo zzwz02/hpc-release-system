@@ -1305,7 +1305,7 @@ def test_site_restart_reattaches_turn_still_running_on_codex(env) -> None:
     assert env.fake.turns == 1
     assert len(env.jira.comments) == 1
     assert [params["threadId"] for params in env.fake.params("thread/resume")] == ["thr_1"]
-    assert "已重新接管 Codex 上仍在运行的本轮" in _status_texts(detail)
+    assert "已重新接管执行服务上仍在运行的本轮" in _status_texts(detail)
     assert [e["payload"]["status"] for e in detail["events"] if e["kind"] == "command"] == ["completed"]
 
 
@@ -1371,7 +1371,7 @@ def test_unreachable_codex_at_restart_then_followup_stops_leftover_turn(env) -> 
     assert _latest(detail)["status"] == "completed"
     assert env.fake.params("turn/interrupt") == [{"threadId": "thr_1", "turnId": "turn_1"}]
     assert env.fake.turns == 2
-    assert "Codex 上本对话还有未结束的上一轮，先中断它" in _status_texts(detail)
+    assert "执行服务上本对话还有未结束的上一轮，先中断它" in _status_texts(detail)
 
 
 def test_startup_requeues_unstarted_turn_and_posts_pending_comment(env) -> None:

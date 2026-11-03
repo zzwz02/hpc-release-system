@@ -791,7 +791,7 @@ function IssueView({
           {draft && open && (preview.can_handover && (!conversation?.risk_locked || isRM(user))) && (
             <p className="jira-agent-warning">
               {open.owner_is_assignee
-                ? `交给 agent 后，当前对话（${open.owner}）将结束并变为只读，新对话使用新的 Codex 会话和工作目录。`
+                ? `交给 agent 后，当前对话（${open.owner}）将结束并变为只读，新对话使用新的 agent 会话和工作目录。`
                 : `现有对话属于 ${open.owner}（assignee 已变更），交给 agent 后旧对话结束并新建对话。`}
             </p>
           )}
@@ -863,7 +863,7 @@ function HandoverComposer({ preview, onCreated }: { preview: IssuePreview; onCre
       && !(await confirmDialog({
         title: "交给 agent",
         body: open.owner_is_assignee
-          ? "当前对话将结束并变为只读（运行中会先中断），新对话使用新的 Codex 会话和工作目录。确认交给 agent？"
+          ? "当前对话将结束并变为只读（运行中会先中断），新对话使用新的 agent 会话和工作目录。确认交给 agent？"
           : `现有对话属于 ${open.owner}，将结束并新建对话。确认交给 agent？`,
         confirmText: "交给 agent",
       }))

@@ -27,7 +27,8 @@ from app.runtime_config import ConfigError
 from app.db.connection import transaction
 from app.domain import jira_agent as domain, jira_execution
 from app.integrations import jira
-from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
+from app.integrations import jira_executor
+from app.integrations.codex_app_server import CodexAppServerError
 from app.repositories import jira_agent_repo as repo
 from app.repositories.base import loads_json, new_id
 from app.services import jira_agent_runner as runner_module
@@ -348,11 +349,12 @@ async def delete_conversation(user: dict, conversation_id: str) -> dict:
             group = runner_module.load_groups().get(conversation["agent_group"])
             if group is None:
                 raise ValueError("数字员工组配置不可用")
-            host = urlsplit(group.ws_url).hostname or host
+            group = jira_executor.for_conversation(group, conversation)
+            host = urlsplit(group.endpoint).hostname or host
             if ":" in host:
                 host = f"[{host}]"
             workspace = domain.workspace_for_deletion(group, conversation)
-            async with CodexAppServerClient(group.ws_url, group.ws_token) as client:
+            async with jira_executor.create_client(group) as client:
                 await client.remove_directory(workspace)
         except (CodexAppServerError, ConfigError, ValueError):
             warnings.append(f"B 上目录未清理：{host}:{conversation['workspace']}，请联系管理员手动清理")
@@ -634,19 +636,21 @@ async def list_models(user: dict, group_name: str) -> dict:
     return (await _model_catalog(group_name)).view()
 
 
-async def _model_catalog(group_name: str) -> jira_agent_models.ModelCatalog:
+async def _model_catalog(group_name: str, conversation: dict | None = None) -> jira_agent_models.ModelCatalog:
     group = runner_module.load_groups().get(group_name)
     if group is None:
         raise ValueError("数字员工组不存在")
+    if conversation is not None:
+        group = jira_executor.for_conversation(group, conversation)
     try:
-        async with CodexAppServerClient(group.ws_url, group.ws_token) as client:
+        async with jira_executor.create_client(group) as client:
             return await jira_agent_models.read_catalog(client, group)
     except CodexAppServerError as exc:
         raise ApiError(502, str(exc)) from exc
 
 
 async def _model_choice(
-    user: dict, group_name: str, body: dict, *, fixed_provider: str = "",
+    user: dict, group_name: str, body: dict, *, fixed_provider: str = "", conversation: dict | None = None,
 ) -> tuple[str, str, str]:
     model, effort = (body.get("model") or "").strip(), (body.get("effort") or "").strip()
     provider = (body.get("model_provider") or "").strip()
@@ -654,7 +658,7 @@ async def _model_choice(
         raise AuthzError("只有 RM 可以选择服务商、模型和 effort")
     if fixed_provider and provider and provider != fixed_provider:
         raise ApiError(409, "同一对话固定服务商，切换 GPT/DeepSeek 请新建对话")
-    catalog = await _model_catalog(group_name)
+    catalog = await _model_catalog(group_name, conversation)
     provider = fixed_provider or provider or catalog.default_provider
     model, effort = catalog.select(provider, model, effort)
     return model, effort, provider
@@ -666,8 +670,10 @@ async def _resolve_legacy_provider(conn, conversation: dict) -> str:
     group = runner_module.load_groups().get(conversation["agent_group"])
     if group is None:
         raise ValueError("数字员工组不存在")
+    if conversation is not None:
+        group = jira_executor.for_conversation(group, conversation)
     try:
-        async with CodexAppServerClient(group.ws_url, group.ws_token) as client:
+        async with jira_executor.create_client(group) as client:
             if conversation["thread_id"]:
                 result = await client.request("thread/read", {"threadId": conversation["thread_id"], "includeTurns": False})
                 provider = (result.get("thread") or {}).get("modelProvider") or ""
@@ -749,6 +755,7 @@ async def handover(user: dict, body: dict) -> dict:
                     machine=machine,
                     model_provider=provider,
                     execution_config=receipt["execution"], execution_snapshot=receipt["snapshot"],
+                    executor_binding=jira_executor.binding(group),
                 )
                 turn = repo.create_turn(
                     conn, conversation_id=conversation_id, trigger="handover",
@@ -809,7 +816,7 @@ async def send_message(user: dict, conversation_id: str, body: dict) -> dict:
             if not _is_rm(user):
                 raise AuthzError("只有 RM 可以选择模型和 effort")
             provider = await _resolve_legacy_provider(conn, conversation)
-            model, effort, _ = await _model_choice(user, conversation["agent_group"], body, fixed_provider=provider)
+            model, effort, _ = await _model_choice(user, conversation["agent_group"], body, fixed_provider=provider, conversation=conversation)
         else:
             model, effort = previous.get("model", ""), previous.get("effort", "")
         if changing_model and repo.active_turn(conn, conversation_id):
@@ -818,6 +825,8 @@ async def send_message(user: dict, conversation_id: str, body: dict) -> dict:
         names = [name for name, _ in uploads]
         active = runner.active_for_conversation(conversation_id)
         if active is not None and active.phase == "running":
+            if not getattr(active.client, "supports_steer", True):
+                raise ApiError(409, "OpenCode 当前不支持运行中追加，请等本轮结束后发送下一轮")
             return await _steer(conn, user, conversation, active, text, uploads, post_comment)
         if active is not None and active.phase != "preparing":
             raise ApiError(409, "agent 正在启动或收尾本轮，请几秒后再发送")

@@ -315,6 +315,7 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
                 REFERENCES jira_agent_preflights(id)
         );
     """)
+    _ensure_column(conn, "jira_agent_conversations", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_agent_conversations", "execution_config_json", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_agent_conversations", "execution_snapshot_json", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_agent_turns", "execution_snapshot_json", "TEXT NOT NULL DEFAULT ''")

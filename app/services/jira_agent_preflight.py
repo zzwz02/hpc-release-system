@@ -12,7 +12,8 @@ from pathlib import Path
 from app.api.errors import ApiError, AuthzError
 from app.db.connection import transaction
 from app.domain import jira_agent, jira_execution as domain
-from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
+from app.integrations import jira_executor
+from app.integrations.codex_app_server import CodexAppServerError
 from app.repositories import jira_agent_repo as repo, jira_testing_repo as tests
 from app.repositories.base import new_id, dumps_json
 from app.timeutil import beijing_timestamp
@@ -29,7 +30,7 @@ def _db():
 
 
 def policy_hash(group):
-    return domain.digest({"endpoint": group.ws_url, "key": group.ssh_key_path, "dataset": group.dataset_policy})
+    return domain.digest({"endpoint": group.endpoint, "key": group.ssh_key_path, "dataset": group.dataset_policy})
 
 
 def test_scope(conn, kind, body):
@@ -100,7 +101,7 @@ async def probe(group, target):
         argv += ["-i", group.ssh_key_path]
     argv += [target]
     try:
-        async with CodexAppServerClient(group.ws_url, group.ws_token, open_timeout=5, request_timeout=30) as client:
+        async with jira_executor.create_client(group, open_timeout=5, request_timeout=30) as client:
             login = await client.exec_command([*argv, "true"], timeout_ms=PROBE_TIMEOUT_MS)
             if login.get("exitCode") != 0:
                 result["ssh"] = {**failed, "message": (login.get("stderr") or failed["message"])[:500]}

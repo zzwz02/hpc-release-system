@@ -1,6 +1,6 @@
 # AI Factory OpenCode 迁移试用
 
-此阶段将 JIRA agent 的知识与任务执行流程部署到 AI Factory OpenCode，供独立会话使用。网站生产调度、权限检查、评论发布和知识学习服务仍使用现有实现；本包没有把 OpenCode 当作 Codex app-server 的协议替身。
+本页说明独立知识包与网站执行适配。知识包可直接在 AI Factory OpenCode 会话中使用；网站适配在 A 侧将原生 HTTP/PTY 接入现有任务队列，不要求在 B 上部署协议转换服务。启用条件和尚未完成的线上验收见下文。
 
 ## 构建
 
@@ -41,3 +41,19 @@
 - `/file/content` 在所测文本文件中去掉末尾换行，不能将其返回文本的哈希当作远端原文件哈希。需要逐字节交付时，使用已验证的二进制传输方式；本轮通过原生 PTY 回收限定任务文件的 tar.gz，并对原附件、测试和补丁独立核验。
 - 模型首轮最终文字出现路径笔误，JSON 内容与结果文件不完全一致。要求原样复制结果文件的续办回复仍不是有效 JSON，原始回复已保留。交付以校验后的文件为准，不能直接将聊天末条回复用作可发布的业务结果。
 - PTY 创建曾返回一次 nginx 500；随后短命令和二进制回收成功，原因未确定。还不能据此承诺生产级执行稳定性。
+
+## 网站执行适配（待线上验收）
+
+网站现有队列可通过 `[jira_agent:<组>] EXECUTOR_BACKEND = codex | opencode` 选择默认执行后端；缺省仅为兼容历史 Codex 配置。OpenCode 连接项见 `release_system.conf.example`，不会通过改 WebSocket 地址自动切换协议。配置必须提供 HTTPS 地址、已获平台支持的后台认证、agent、provider、model 与工作目录。公司 CA 验证服务器证书，不代替平台账号或服务身份认证。客户端支持 Basic/Bearer，不代表 AI Factory 当前原生入口已经支持这两种后台接入。
+
+新对话持久化后端、端点、工作目录根及 SSH 密钥路径、模型目录等非密钥配置，不保存凭据。调度、恢复、文件回收和删除按该绑定选择执行服务；端点发生变化时拒绝把旧 session 发到新实例。旧库在切换前必须备份，在原配置仍有效时为历史对话填入 `executor_binding_json`，并保留其 Codex 连接项。迁移工具 `deploy/jira-agent/bind_legacy_executors.py --database <库路径> --config <原配置路径>` 默认只预览；停站后加 `--apply --backup <新备份路径>` 才备份并写入，遇到活动任务、目录不匹配或已切换配置会拒绝。未绑定的旧对话在默认后端已改为 OpenCode 后不能执行；查看历史不受影响。历史 Codex 与新 OpenCode 会话不互相迁移。
+
+OpenCode 通过原生 session API 执行；每次 prompt 的用户 message ID 对应一个网站轮次。会话 metadata 保存网站指令与各轮结果路径，网站重启后从消息历史回读并接管。每轮交付写入独立的 `artifacts/results/<message-id>.json`，外部读取后验证 schema，再交由现有业务结果检查和产物回收流程处理。聊天文字不能代替结果文件，缺少本轮结果文件时不复用旧的 `artifacts/result.json`。
+
+文件与命令使用原生 PTY；传输数据经 stdin 的 Base64 帧保留二进制和末尾换行，避免 `/file/content` 的文本转换与操作系统 argv 长度限制。命令包装有服务端超时，PTY 输入等待与结果回收也有限时；只清理本客户端创建的 PTY。OpenCode 镜像仍需有完整 python3、timeout、SSH 工具及可用的专用 SSH 密钥。现有执行机器预检查、公钥上传、网站权限与 Jira 评论开关继续有效，不将平台容器默认当作 HPC 执行机。
+
+当前限制：运行中追加消息返回 409，要求本轮结束后续办；原生 `prompt_async` 尚未验证与 Codex `expectedTurnId` 相同的原子追加语义。模型 effort 仅显示默认设置。知识学习与自动评价仍使用独立 Codex 服务，其动态工具、只读隔离不在本次替换范围内。session 的目录及工具权限规则不等于操作系统级多租户隔离。
+
+本地验证使用真实 HTTP/WebSocket 接口替身与临时 PTY，覆盖网站上传、两轮续办、取消、消息回读、结果与二进制回收、认证重定向拒绝、schema 失败、旧结果拒绝与路径逃逸。模型、Jira 和 SSH 目标在测试中是替身；这不能替代 AI Factory、公司 SSH 机器和重启场景的真实验收。
+
+正式切换顺序：备份 8013 配置和数据库 → 在隔离副本验证历史绑定及升级 → 在 8013 容器验证公司 CA 和后台认证 → 验证 OpenCode 知识、Python、SSH 公钥及执行机预检查 → 使用不发评论的授权合成任务验证上传、续办、取消和恢复 → 再修改 8013 默认后端。后台认证未通时保留现有服务，不将 302 登录跳转当作健康。

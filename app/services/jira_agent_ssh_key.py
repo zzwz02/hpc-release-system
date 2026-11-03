@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from app.api.errors import ApiError
 from app.domain import jira_agent as domain
+from app.integrations import jira_executor
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
 from app.repositories.base import new_id
 from app.services.jira_agent_runner import load_groups
@@ -98,8 +99,8 @@ async def public_key(group: domain.AgentGroup) -> dict:
         raise ApiError(409, f"{group.display_name} 未配置 SSH_KEY_PATH（release_system.conf）")
     path = f"{group.ssh_key_path}.pub"
     try:
-        async with CodexAppServerClient(
-            group.ws_url, group.ws_token, open_timeout=5, request_timeout=15
+        async with jira_executor.create_client(
+            group, open_timeout=5, request_timeout=15
         ) as client:
             data = await client.read_file(path)
         info = domain.ssh_public_key_info(data.decode("utf-8", "replace"))
@@ -149,7 +150,7 @@ class KeySessionManager:
         ):
             raise ApiError(409, "你已有一个进行中的上传会话，请先关闭它")
         key = await public_key(group)
-        client = CodexAppServerClient(group.ws_url, group.ws_token, open_timeout=5, request_timeout=30)
+        client = jira_executor.create_client(group, open_timeout=5, request_timeout=30)
         try:
             await client.connect()
             session = KeySession(

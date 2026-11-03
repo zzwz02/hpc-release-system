@@ -16,7 +16,7 @@ def group_for(conn, conversation, group):
     context = tests.context(conn, conversation['id'])
     jira_testing.verify(context)
     config = context['config']
-    if group.ws_url != config['endpoint']:
+    if group.endpoint != config['endpoint']:
         raise ValueError('测试批次的 Codex 地址已改变，请重新创建批次')
     return replace(group, turn_timeout_seconds=config['timeout_seconds'])
 
