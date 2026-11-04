@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.deps import get_db
+from app import runtime_config
+from app.deps import get_db, get_session_token
 from app.integrations import ldap as ldap_integration
 from app.services import auth_service
 
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/api", tags=["auth"])
 
 @router.get("/me")
 def get_me(
-    hpc_session: str | None = Cookie(default=None),
+    session_token: str | None = Depends(get_session_token),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> JSONResponse:
     """Return user info for the current session, or null if not logged in.
@@ -31,7 +32,7 @@ def get_me(
     Public endpoint — no auth required (mirrors server.py:327-329).
     Response: {"user": {username, role, display_name}} or {"user": null}
     """
-    user = auth_service.whoami(conn, hpc_session)
+    user = auth_service.whoami(conn, session_token)
     if user:
         # Match the old server's response shape: username, role, display_name only
         return JSONResponse({"user": {
@@ -61,10 +62,14 @@ def get_ldap_status() -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 @router.post("/login")
-async def post_login(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> JSONResponse:
+async def post_login(
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+    cookie_name: str = Depends(runtime_config.session_cookie_name),
+) -> JSONResponse:
     """Local username/password login.
 
-    Sets hpc_session cookie on success.
+    Sets this deployment's session cookie on success.
     Raises PermissionError (→ 401) on bad credentials.
 
     Mirrors server.py:540-546:
@@ -83,7 +88,7 @@ async def post_login(request: Request, conn: sqlite3.Connection = Depends(get_db
     token = result["token"]
     response = JSONResponse({"ok": True})
     response.set_cookie(
-        "hpc_session",
+        cookie_name,
         token,
         httponly=True,
         samesite="strict",
@@ -100,10 +105,11 @@ async def post_login(request: Request, conn: sqlite3.Connection = Depends(get_db
 async def post_login_ldap(
     request: Request,
     conn: sqlite3.Connection = Depends(get_db),
+    cookie_name: str = Depends(runtime_config.session_cookie_name),
 ) -> JSONResponse:
     """LDAP username/password login.
 
-    Sets hpc_session cookie on success.
+    Sets this deployment's session cookie on success.
     Raises PermissionError (→ 401) or RuntimeError (→ 400) on failure.
 
     Mirrors server.py:547-551:
@@ -120,7 +126,7 @@ async def post_login_ldap(
     token = auth_service.login_ldap(conn, uname, display, groups)
     response = JSONResponse({"ok": True})
     response.set_cookie(
-        "hpc_session",
+        cookie_name,
         token,
         httponly=True,
         samesite="strict",
@@ -135,22 +141,23 @@ async def post_login_ldap(
 
 @router.post("/logout")
 async def post_logout(
-    hpc_session: str | None = Cookie(default=None),
+    session_token: str | None = Depends(get_session_token),
     conn: sqlite3.Connection = Depends(get_db),
+    cookie_name: str = Depends(runtime_config.session_cookie_name),
 ) -> JSONResponse:
     """Invalidate the current session.
 
-    Clears hpc_session cookie regardless of whether session existed.
+    Clears only this deployment's cookie regardless of whether session existed.
 
     Mirrors server.py:553-555:
         core.logout_session(self.conn(), self.session_token())
         send_json({"ok": True}, cookies=["hpc_session=; ...; Max-Age=0"])
     """
-    if hpc_session:
-        auth_service.logout(conn, hpc_session)
+    if session_token:
+        auth_service.logout(conn, session_token)
     response = JSONResponse({"ok": True})
     response.set_cookie(
-        "hpc_session",
+        cookie_name,
         "",
         httponly=True,
         samesite="strict",

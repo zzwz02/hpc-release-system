@@ -1,6 +1,6 @@
 """Runtime service configuration — one sectioned INI file, release_system.conf.
 
-Sections: [ldap] [jira] [llm] [cicd_agent] [dingtalk] [proxy] [site] and one
+Sections: [auth] [ldap] [jira] [llm] [cicd_agent] [dingtalk] [proxy] [site] and one
 [jira_agent:<group>] per JIRA agent and [jira_learning:<group>] per learning service and [jira_evaluation:<group>] per evaluator;
 release_system.conf.example documents every
 key.  Accessors re-read the file on every call (it is a few KB), so an edit
@@ -13,6 +13,7 @@ naming it.  Optional keys left empty only switch their feature off.
 from __future__ import annotations
 
 import configparser
+import re
 from urllib.parse import urlsplit
 
 from app.config import settings
@@ -83,6 +84,25 @@ def required_int(section_name: str, values: dict[str, str], key: str) -> int:
         return int(raw)
     except ValueError as exc:
         raise ConfigError(f"release_system.conf [{section_name}] {key} 必须是整数，当前为 {raw!r}") from exc
+
+
+def session_cookie_name() -> str:
+    """Opt into deployment-specific cookies; absent [auth] keeps legacy behavior.
+
+    Once configured, the name is required and no legacy cookie is accepted.
+    Cookie scope does not include ports, so deployments on one host need
+    distinct names. Re-read on use, like the other runtime settings.
+    """
+    parser = _read()
+    if not parser.has_section("auth"):
+        return "hpc_session"
+    name = required("auth", _values(parser, "auth"), "SESSION_COOKIE_NAME")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+        raise ConfigError(
+            "release_system.conf [auth] SESSION_COOKIE_NAME 必须以英文字母开头，"
+            "且只包含英文字母、数字、下划线或连字符"
+        )
+    return name
 
 
 def proxy_url() -> str | None:

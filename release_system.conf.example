@@ -72,6 +72,16 @@ TIMEOUT_SECONDS = 90
 REPRO_GATEWAY_TOKEN =
 
 
+# ── 登录会话隔离 ──────────────────────────────────────────────
+# 可选整节：不配置 [auth] 时保留历史 hpc_session Cookie。
+# 配置本节后 SESSION_COOKIE_NAME 必填，不会读取或清除历史同名 Cookie。
+# 同一域名/IP 上的不同端口必须取不同名称，例如 hpc_session_8011 / hpc_session_8013。
+# 以英文字母开头，仅包含英文字母、数字、下划线或连字符。
+# 修改名称后用户需重新登录；本地登录、LDAP 登录、鉴权及退出均使用该名称。
+[auth]
+SESSION_COOKIE_NAME = hpc_session_release
+
+
 # ── 网站 ──────────────────────────────────────────────────────
 [site]
 # 可选：浏览器访问网站的对外地址；填写后 JIRA agent 的评论会附对话链接

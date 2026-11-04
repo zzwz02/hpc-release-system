@@ -88,6 +88,7 @@ def test_example_file_parses_into_every_section(monkeypatch: pytest.MonkeyPatch)
 
     assert ldap.current_ldap_config()["uri"].startswith("ldap://")
     assert runtime_config.section("jira")["JIRA_BASE_URL"]
+    assert runtime_config.session_cookie_name() == "hpc_session_release"
     assert runtime_config.section("llm")["LLM_MODEL"]
     assert cicd_agent._agent_timeout_seconds() == 90
     [group] = domain.groups_from_sections(runtime_config.agent_group_sections()).values()
