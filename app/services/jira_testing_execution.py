@@ -31,6 +31,9 @@ async def prepare(conn, client, conversation, turn_id):
 
     def progress(text, **extra):
         preparation_details.update(extra)
+        # Reserve the writer before add_event reads the current revision.
+        # A concurrent batch stop can otherwise invalidate that read snapshot.
+        conn.execute('BEGIN IMMEDIATE')
         with transaction(conn):
             agent.add_event(conn, conversation_id=conversation['id'], turn_id=turn_id,
                 item_id='test-preparation-' + turn_id, kind='status',
