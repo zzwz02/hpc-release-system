@@ -7,7 +7,7 @@ import { useAuth } from "../../../api/AuthContext";
 import { apiFetch, apiGet, apiPost, apiPostNdjson } from "../../../api/http";
 import { confirmDialog } from "../../../lib/confirm";
 import { toast } from "../../../lib/toast";
-import { JiraAgentPage } from "../JiraAgentPage";
+import { ConversationBody, JiraAgentPage } from "../JiraAgentPage";
 import { jiraAgentConversationKey, type AgentEvent } from "../jiraAgentApi";
 import { type LearningJob, type LearningProposal } from "../jiraLearningApi";
 
@@ -351,6 +351,27 @@ describe("JiraAgentPage", () => {
     });
     vi.mocked(confirmDialog).mockResolvedValue(true);
     mockUser("Owner");
+  });
+
+  it("shows live preparation progress while the test process is collapsed", async () => {
+    const runningTurn = { ...turn, status: "running", result: null, comment_body: "", delivery_status: "" };
+    const preparing = { ...conversation, state: "running", phase: "preparing", latest_turn: runningTurn };
+    const event = { ...detail.events[0], kind: "status", item_id: "test-preparation-jat_1",
+      payload: { status: "running", phase: "preparing", text: "正在准备测试知识包（177 个文件）" } };
+    vi.mocked(apiGet).mockImplementation(async (path) => path.includes("/events?")
+      ? { conversation: preparing, events: [{ ...event, rev: 2,
+          payload: { ...event.payload, text: "正在批量同步测试知识包（177 个文件）" } }], rev: 2 }
+      : { ...detail, conversation: preparing, turns: [runningTurn], events: [event], rev: 1 });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter>
+      <ConversationBody id="jac_1" onChanged={() => undefined}
+        testing={{ processOpen: false, onProcessToggle: () => undefined }} />
+    </MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByRole("status")).toHaveTextContent("正在准备测试知识包（177 个文件）");
+    const process = screen.getByText("agent 处理过程").closest("details");
+    expect(process).not.toHaveAttribute("open");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在批量同步测试知识包（177 个文件）"), { timeout: 3500 });
+    expect(process).not.toHaveAttribute("open");
   });
 
   it.each(["Owner", "RM"])("shows cybersecurity lock with %s permissions", async (role) => {

@@ -1045,10 +1045,16 @@ export function ConversationBody({ id, onChanged, testing }: {
     const files = detail.files.filter((file) => file.turn_id === turn?.id && file.source === "artifact");
     const inputs = detail.files.filter((file) => file.direction === "input");
     const pending = turn?.delivery_status === "collecting" || turn?.delivery_status === "incomplete";
+    const preparation = [...timelineEvents].reverse().find((item) => item.turn_id === turn?.id
+      && item.kind === "status" && item.payload.phase === "preparing");
+    const pendingText = conversation.state === "queued" ? "测试排队中，尚未开始执行。"
+      : conversation.phase === "preparing" ? String(preparation?.payload.text ?? "正在准备测试环境和输入文件。")
+      : conversation.phase === "starting" ? "测试准备完成，正在启动模型。"
+      : "agent 正在处理，尚未生成结论。";
     return <div className="test-conversation">
       {turn?.comment_body && <CommentCard key={`comment-${turn.id}`} body={turn.comment_body} result={result} />}
       {result ? <ResultCard key={`result-${turn?.id}`} title="分析结论" result={result} files={files} pending={pending} showFiles={false} showStatus={!turn?.comment_body} foldEvidence fold />
-        : <p className="muted">{active ? "agent 正在处理，尚未生成结论。" : "本次测试没有生成分析结论。"}</p>}
+        : <p className="muted" role="status">{active ? pendingText : "本次测试没有生成分析结论。"}</p>}
       {pending && <DeliveryEvent turn={turn} canRetry={conversation.can_write || conversation.source_kind === "test"} onChanged={onChanged} />}
       {result && <section className="test-delivery"><h3>交付文件</h3>
         {files.length > 0 && <ResultFiles result={result} files={files} fold />}

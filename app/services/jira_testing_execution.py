@@ -25,19 +25,40 @@ async def prepare(conn, client, conversation, turn_id):
     context = tests.context(conn, conversation['id'])
     jira_testing.verify(context)
     workspace = conversation['workspace']
-    # A project boundary avoids inheriting the deployed pack above this directory.
-    await client.create_directory(workspace + '/.git')
-    for folder in ('attachments', 'uploads', 'work', 'artifacts'):
-        await client.create_directory(workspace + '/' + folder)
-    for path, text in context['pack']['files'].items():
-        await client.create_directory(str(PurePosixPath(workspace, path).parent))
-        await client.write_file(workspace + '/' + path, text.encode())
+    files = context['pack']['files']
     executable = context['pack'].get('executable', [])
-    if executable:
-        result = await client.exec_command(
-            ['chmod', 'u+x', '--', *[workspace + '/' + path for path in executable]], timeout_ms=30000)
-        if result.get('exitCode') != 0:
-            raise ValueError('恢复 skill 脚本执行权限失败')
+    preparation_details = {}
+
+    def progress(text, **extra):
+        preparation_details.update(extra)
+        with transaction(conn):
+            agent.add_event(conn, conversation_id=conversation['id'], turn_id=turn_id,
+                item_id='test-preparation-' + turn_id, kind='status',
+                payload={'status': 'running', 'phase': 'preparing', 'text': text, **preparation_details})
+
+    progress(f'正在准备测试知识包（{len(files)} 个文件）')
+    restore = getattr(client, 'restore_snapshot', None)
+    if restore:
+        restored = await restore(workspace, files, executable, on_upload=lambda: progress(
+            f'正在批量同步测试知识包（{len(files)} 个文件）'))
+        progress('测试知识包已准备，正在同步工单和输入文件',
+                 cache_hit=restored['cache_hit'], cache_key=restored['cache_key'], files=len(files))
+    else:
+        # Codex has lightweight filesystem RPCs on its existing connection.
+        await client.create_directory(workspace + '/.git')
+        for folder in ('attachments', 'uploads', 'work', 'artifacts'):
+            await client.create_directory(workspace + '/' + folder)
+        for index, (path, text) in enumerate(files.items(), 1):
+            await client.create_directory(str(PurePosixPath(workspace, path).parent))
+            await client.write_file(workspace + '/' + path, text.encode())
+            if index % 25 == 0:
+                progress(f'正在准备测试知识包（{index}/{len(files)} 个文件）')
+        if executable:
+            result = await client.exec_command(
+                ['chmod', 'u+x', '--', *[workspace + '/' + path for path in executable]], timeout_ms=30000)
+            if result.get('exitCode') != 0:
+                raise ValueError('恢复 skill 脚本执行权限失败')
+        progress('测试知识包已准备，正在同步工单和输入文件')
     inputs = context['input']
     existing = agent.remote_paths(conn, conversation['id'])
     for file in inputs['files']:
@@ -55,6 +76,7 @@ async def prepare(conn, client, conversation, turn_id):
     await client.write_file(workspace + '/issue.md', markdown.encode())
     await client.write_file(workspace + '/issue.json', json.dumps(
         jira_agent.build_issue_snapshot(issue, paths, markdown), ensure_ascii=False).encode())
+    progress('测试输入与知识包准备完成，正在启动模型')
     return context
 
 

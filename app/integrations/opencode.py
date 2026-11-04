@@ -10,12 +10,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import gzip
+import hashlib
 import json
 import posixpath
 import secrets
 import shlex
 import ssl
 import time
+from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
@@ -26,6 +29,7 @@ from app.integrations.codex_app_server import CodexAppServerError, CodexTranspor
 
 _MAX_BYTES = 64 * 1024 * 1024
 _POLL_SECONDS = 1.0
+_SNAPSHOT_HELPER = (Path(__file__).parents[1] / 'resources/jira_agent/restore_snapshot.py').read_text()
 # Raw mode avoids the terminal's canonical line limit and echoing uploaded data.
 # The host timeout also bounds this helper if the website disappears.
 _COMMAND_HELPER = r'''
@@ -54,6 +58,7 @@ class OpenCodeClient:
                  password: str = '', ca_file: str = '', file_root: str = '', request_timeout: float = 60,
                  open_timeout: float = 15, client_name: str = '', **kwargs):
         self.url, self.directory = url.rstrip('/'), directory
+        self._snapshot_cache = posixpath.join(directory, '.jira-test-pack-cache-v1')
         self.file_root = file_root or directory
         self.agent, self.provider, self.model = agent, provider, model
         self.public_key_path = public_key_path
@@ -210,6 +215,43 @@ class OpenCodeClient:
             timeout_ms=120000, input_data=data)
         if result['exitCode']:
             raise CodexAppServerError('OpenCode 写入文件失败')
+
+    async def restore_snapshot(self, workspace, files, executable, *, on_upload=None):
+        """Restore frozen text files with one cache probe and at most one upload."""
+        if set(executable) - files.keys():
+            raise CodexAppServerError('知识包可执行文件不在快照中')
+        manifest = {name: {'sha256': hashlib.sha256(text.encode()).hexdigest(),
+                           'mode': 0o744 if name in executable else 0o644}
+                    for name, text in files.items()}
+        key = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        payload = {'workspace': workspace, 'cache_root': self._snapshot_cache,
+                   'manifest': manifest, 'key': key}
+
+        async def restore():
+            result = await self.exec_command(['python3', '-c', _SNAPSHOT_HELPER],
+                timeout_ms=120000, input_data=json.dumps(payload).encode())
+            if result['exitCode']:
+                raise CodexAppServerError('OpenCode 测试知识包恢复失败，未启动模型')
+            try:
+                value = json.loads(result['stdout'])
+                assert isinstance(value, dict) and value['cache_key'] == key
+                assert isinstance(value['ready'], bool)
+                if value['ready']:
+                    assert value['files'] == len(files) and isinstance(value['cache_hit'], bool)
+                return value
+            except (ValueError, KeyError, AssertionError) as exc:
+                raise CodexAppServerError('OpenCode 测试知识包恢复返回无效结果') from exc
+
+        result = await restore()
+        if not result['ready']:
+            if on_upload:
+                on_upload()
+            payload['archive'] = base64.b64encode(gzip.compress(
+                json.dumps(files, ensure_ascii=False).encode(), mtime=0)).decode()
+            result = await restore()
+        if not result['ready']:
+            raise CodexAppServerError('OpenCode 测试知识包尚未准备完成')
+        return result
 
     async def read_file(self, path):
         text = await self._python('import base64,pathlib,sys;p=pathlib.Path(sys.argv[1]);'

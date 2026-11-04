@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tests.test_jira_agent import env, _handover, _wait, _done, _latest, RESULT
+from tests.test_jira_testing import setup, start, forbid_jira
 from app.services import jira_agent_runner
 
 import pytest
@@ -34,6 +35,7 @@ class NativeServer:
         self.messages = {}
         self.busy = {}
         self.ptys = {}
+        self.pty_count = 0
         self.prompts = []
         self.hold = False
         self.complete_after_message_snapshot = False
@@ -110,6 +112,7 @@ class NativeServer:
 
         @app.post('/pty')
         async def create_pty(request: Request):
+            self.pty_count += 1
             body = await request.json()
             cwd = Path(body['cwd'])
             assert cwd.is_relative_to(self.root)
@@ -240,6 +243,87 @@ def test_binary_files_and_host_command_timeout(native):
             assert result['exitCode'] == 124
             failed = await client.exec_command(['python3', '-c', 'import sys;print("e",file=sys.stderr);sys.exit(7)'], timeout_ms=1000)
             assert failed == {'exitCode': 7, 'stdout': '', 'stderr': 'e\n'}
+    asyncio.run(run())
+
+
+def test_snapshot_cache_batches_transfers_and_isolates_mutable_workspaces(native):
+    files = {f'.agents/skills/test/reference/{i}.md': '中文内容\n' * 100 for i in range(175)}
+    files.update({'AGENTS.md': '# frozen\n', '.agents/skills/test/run.sh': '#!/bin/sh\necho ok\n'})
+    script = '.agents/skills/test/run.sh'
+
+    async def run():
+        async with native.client() as client:
+            first, second = native.root / 'first', native.root / 'second'
+            uploads = []
+            cold = await client.restore_snapshot(str(first), files, [script], on_upload=lambda: uploads.append(True))
+            assert not cold['cache_hit'] and cold['files'] == 177
+            assert native.pty_count <= 2  # Connection count must not grow with file count.
+            assert uploads == [True]
+            for name, text in files.items():
+                assert (first / name).read_bytes() == text.encode()
+            assert (first / script).stat().st_mode & 0o100
+            (first / 'AGENTS.md').write_text('modified by first test')
+            before = native.pty_count
+            warm = await client.restore_snapshot(str(second), files, [script], on_upload=lambda: uploads.append(True))
+            assert warm['cache_hit'] and warm['cache_key'] == cold['cache_key']
+            assert native.pty_count - before == 1 and uploads == [True]
+            cache = native.root / '.jira-test-pack-cache-v1' / cold['cache_key']
+            assert (cache / 'AGENTS.md').read_text() == (second / 'AGENTS.md').read_text() == files['AGENTS.md']
+            assert len({p.stat().st_ino for p in (first/'AGENTS.md', second/'AGENTS.md', cache/'AGENTS.md')}) == 3
+            (second / 'artifacts/keep').write_text('existing experiment')
+            await client.restore_snapshot(str(second), files, [script])
+            assert (second / 'artifacts/keep').read_text() == 'existing experiment'
+            changed = await client.restore_snapshot(str(native.root/'third'), {**files, 'AGENTS.md': 'version two'}, [])
+            assert changed['cache_key'] != warm['cache_key'] and not changed['cache_hit']
+            assert not (native.root/'third'/script).stat().st_mode & 0o100
+        assert not native.ptys and not native.prompts
+    asyncio.run(run())
+
+
+def test_snapshot_cache_repairs_corruption_and_serializes_concurrent_publication(native):
+    files = {'AGENTS.md': 'known version', '.agents/skills/test/run.sh': 'echo ok'}
+    script = '.agents/skills/test/run.sh'
+    async def run():
+        async with native.client() as client:
+            cold = await client.restore_snapshot(str(native.root/'seed'), files, [script])
+            cache = native.root / '.jira-test-pack-cache-v1' / cold['cache_key']
+            (cache/'AGENTS.md').write_text('damaged')
+            async with native.client() as other:
+                a, b = await asyncio.gather(
+                    client.restore_snapshot(str(native.root/'one'), files, [script]),
+                    other.restore_snapshot(str(native.root/'two'), files, [script]))
+            assert a['ready'] and b['ready']
+            assert a['cache_key'] == b['cache_key'] == cold['cache_key']
+            assert (cache/'AGENTS.md').read_text() == files['AGENTS.md']
+            for folder in ('one','two'):
+                assert (native.root/folder/'AGENTS.md').read_text() == files['AGENTS.md']
+            (cache/script).chmod(0o644)
+            repaired = await client.restore_snapshot(str(native.root/'three'), files, [script])
+            assert not repaired['cache_hit'] and (native.root/'three'/script).stat().st_mode & 0o100
+        assert not native.ptys
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('name', ['../escaped', '/tmp/escaped', '.agents/../../escaped'])
+def test_snapshot_rejects_escaping_paths_before_publication(native, name):
+    async def run():
+        async with native.client() as client:
+            with pytest.raises(CodexAppServerError, match='知识包恢复失败'):
+                await client.restore_snapshot(str(native.root/'task'), {name:'bad'}, [])
+        assert not (native.root/'escaped').exists() and not native.prompts
+    asyncio.run(run())
+
+
+def test_snapshot_does_not_follow_workspace_symlinks(native):
+    outside = native.root/'outside'
+    outside.mkdir(); (outside/'AGENTS.md').write_text('preserve')
+    workspace = native.root/'task'; workspace.mkdir()
+    (workspace/'AGENTS.md').symlink_to(outside/'AGENTS.md')
+    async def run():
+        async with native.client() as client:
+            with pytest.raises(CodexAppServerError, match='知识包恢复失败'):
+                await client.restore_snapshot(str(workspace), {'AGENTS.md':'changed'}, [])
+        assert (outside/'AGENTS.md').read_text() == 'preserve' and not native.prompts
     asyncio.run(run())
 
 
@@ -387,6 +471,37 @@ def test_website_runner_upload_result_delivery_followup_and_cancel(env, native, 
     detail = _wait(env, cid, _done, timeout=20)
     assert _latest(detail)['status'] == 'cancelled'
     assert not env.jira.comments
+
+
+def test_test_runner_restores_cached_pack_and_reports_preparation(setup, native, monkeypatch):
+    from app.integrations import knowledge_service
+    env, _, _, case = setup
+    group = replace(jira_agent_runner.load_groups()['HPC'], executor_backend='opencode',
+        opencode_url=native.url, workspace_root=str(native.root), opencode_auth_type='bearer',
+        opencode_token='test-token', opencode_agent='hpc-jira', opencode_provider='litellm', model='deepseek')
+    monkeypatch.setattr(jira_agent_runner, 'load_groups', lambda: {'HPC': group})
+    files = {'AGENTS.md': '# frozen', '.agents/skills/test/run.sh': '#!/bin/sh\necho ok\n'}
+    async def capture(*args, **kwargs):
+        return {'files': files, 'executable': ['.agents/skills/test/run.sh'], 'deployed_commit': ''}
+    monkeypatch.setattr(knowledge_service, 'capture', capture)
+    native.result = {**RESULT, 'comment': {'kind': 'fix', 'outcome': '接口测试', 'body': '保留证据',
+        'evidence_indices': [0], 'commands': [], 'link_text': '测试文件'}}
+    jira_calls = forbid_jira(monkeypatch)
+    for expected_hit in (False, True):
+        batch = start(env, case, model='deepseek', model_provider='litellm', effort='default')
+        detail = _wait(env, batch['runs'][0]['conversation_id'], _done, timeout=30)
+        assert _latest(detail)['status'] == 'completed', _latest(detail)
+        assert _latest(detail)['delivery_status'] == 'complete'
+        progress = [e for e in detail['events'] if e['payload'].get('phase') == 'preparing']
+        assert len(progress) == 1 and progress[0]['payload']['cache_hit'] is expected_hit
+        assert progress[0]['payload']['text'] == '测试输入与知识包准备完成，正在启动模型'
+        workspace = Path(detail['conversation']['workspace'])
+        assert (workspace/'uploads/input.txt').read_bytes() == b'original input'
+        assert (workspace/'AGENTS.md').read_text() == files['AGENTS.md']
+        assert (workspace/'.agents/skills/test/run.sh').stat().st_mode & 0o100
+        assert (workspace/'issue.json').is_file()
+        (workspace/'AGENTS.md').write_text('changed in this test')
+    assert not jira_calls
 
 
 def test_missing_current_result_never_reuses_previous_result(native):
