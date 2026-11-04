@@ -373,8 +373,11 @@ class OpenCodeClient:
 
     async def list_turns(self, thread_id, *, limit=1, items_view='full'):
         await self.resume_thread(thread_id)
-        messages = await self._api('GET', f'/session/{thread_id}/message')
+        # Read activity first: an older message snapshot followed by a newer
+        # idle status can misclassify a just-completed turn as interrupted.
+        # A stale busy status only defers completion to the next poll.
         busy = thread_id in await self._api('GET', '/session/status')
+        messages = await self._api('GET', f'/session/{thread_id}/message')
         meta = self._session['metadata']['jira_website']
         users = [m for m in messages if m['info']['role'] == 'user' and m['info']['id'] in meta['turns']]
         turns = []

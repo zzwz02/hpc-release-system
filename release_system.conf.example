@@ -98,7 +98,9 @@ EXECUTOR_BACKEND = codex
 # OPENCODE_PASSWORD = <service-password>
 # OPENCODE_CA_FILE = /tmp/host-ca.crt
 # CA_FILE 留空时沿用系统信任及 SSL_CERT_FILE；没有关闭 TLS 校验的选项。
-# 上述 basic/bearer 是客户端能力，不表示 AI Factory 已为该入口开放服务认证。
+# AI Factory 的个人 API Key（afpat_ 前缀）使用 bearer；按平台说明核对实例兼容性。
+# 网站还依赖原生 PTY，必须逐实例验证 HTTP、WebSocket 与文件往返，不能只检查健康接口。
+# basic 仅用于平台另外提供的服务身份，不使用个人 SSO 密码。
 # 不能填写浏览器 SSO Cookie、模型 API Key 或 SkillHub Token。
 # WORKSPACE_ROOT 改为 OpenCode 项目的工作目录根；SSH_KEY_PATH 指向 OpenCode 上的专用密钥。
 # 保留旧 CODEX_WS_URL/TOKEN 供已绑定的历史 Codex 对话使用，先备份并迁移旧对话绑定。

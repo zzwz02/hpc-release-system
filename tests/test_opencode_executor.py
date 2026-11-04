@@ -36,6 +36,7 @@ class NativeServer:
         self.ptys = {}
         self.prompts = []
         self.hold = False
+        self.complete_after_message_snapshot = False
         self.redirect = False
         self.result = {'answer': 'file result'}
         self.bin = root / 'bin'
@@ -84,6 +85,11 @@ class NativeServer:
 
         @app.get('/session/{sid}/message')
         async def messages(sid: str):
+            if self.complete_after_message_snapshot:
+                self.complete_after_message_snapshot = False
+                snapshot = json.loads(json.dumps(self.messages[sid]))
+                self.complete(sid)
+                return snapshot
             return self.messages[sid]
 
         @app.post('/session/{sid}/prompt_async')
@@ -266,6 +272,32 @@ def test_sessions_results_followup_reconnect_and_abort(native):
             assert (await restored.list_turns(first['id']))[0]['status'] == 'interrupted'
             other = await restored.start_thread(cwd=str(native.root))
             assert other['id'] != first['id']
+    asyncio.run(run())
+
+
+def test_completion_between_message_snapshot_and_status_is_not_interrupted(native):
+    native.hold = True
+
+    async def run():
+        async with native.client() as client:
+            thread = await client.start_thread(cwd=str(native.root))
+            turn = await client.start_turn(thread['id'], 'analyze')
+            client._poller.cancel()
+            await asyncio.gather(client._poller, return_exceptions=True)
+            # A tool step has finished, but the final assistant message is not
+            # yet present in this snapshot. The server finishes just after it.
+            native.messages[thread['id']].append({
+                'info': {'id': 'tool_step', 'role': 'assistant', 'parentID': turn['id'],
+                         'time': {'completed': time.time() * 1000}, 'finish': 'tool-calls'},
+                'parts': [],
+            })
+            native.complete_after_message_snapshot = True
+            first = (await client.list_turns(thread['id']))[0]
+            assert first['status'] == 'inProgress'
+            final = (await client.list_turns(thread['id']))[0]
+            assert final['id'] == turn['id'] and final['status'] == 'completed'
+            assert json.loads(final['items'][-1]['text']) == native.result
+
     asyncio.run(run())
 
 
