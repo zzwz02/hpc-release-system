@@ -374,6 +374,22 @@ describe("JiraAgentPage", () => {
     expect(process).not.toHaveAttribute("open");
   });
 
+  it.each([false, true])("opens the native session outside the collapsed process (testing=%s)", async (testing) => {
+    const url = "https://native.example/L3dvcms/session/ses_saved";
+    vi.mocked(apiGet).mockResolvedValue({ ...detail, conversation: { ...conversation, opencode_session_url: url } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter>
+      <ConversationBody id="jac_1" onChanged={() => undefined}
+        testing={testing ? { processOpen: false, onProcessToggle: () => undefined } : undefined} />
+    </MemoryRouter></QueryClientProvider>);
+    const link = await screen.findByRole("link", { name: "在 OpenCode 中查看" });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.closest("details")).toBeNull();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it.each(["Owner", "RM"])("shows cybersecurity lock with %s permissions", async (role) => {
     mockUser(role);
     mockBackend({ rm: role === "RM" });

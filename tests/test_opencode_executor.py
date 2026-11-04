@@ -414,6 +414,25 @@ def test_group_binding_survives_default_switch_and_rejects_other_host():
         jira_executor.for_conversation(replace(new, ws_url='ws://another'), conversation)
 
 
+def test_native_session_link_uses_saved_instance_and_utf8_workspace():
+    conversation = {'executor_binding_json': json.dumps({'backend': 'opencode', 'endpoint': 'https://original.example/native/'}),
+                    'workspace': '/work/测试 task', 'thread_id': 'ses_saved'}
+    url = jira_executor.opencode_session_url(conversation)
+    assert url.startswith('https://original.example/native/') and url.endswith('/session/ses_saved')
+    encoded = url.split('/')[-3]
+    assert base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode() == conversation['workspace']
+    for changes in ({'thread_id': ''}, {'executor_binding_json': '{}'},
+                    {'executor_binding_json': json.dumps({'backend': 'codex', 'endpoint': 'ws://old'})}):
+        assert jira_executor.opencode_session_url({**conversation, **changes}) == ''
+
+
+@pytest.mark.parametrize('endpoint', ['javascript:alert(1)', 'https://user:secret@example.test',
+                                     'https://example.test?token=secret', 'https://example.test#secret'])
+def test_native_session_link_never_exposes_credential_urls(endpoint):
+    assert jira_executor.opencode_session_url({'executor_binding_json': json.dumps({'backend': 'opencode', 'endpoint': endpoint}),
+                                              'workspace': '/work', 'thread_id': 'ses_saved'}) == ''
+
+
 def test_opencode_configuration_requires_auth_and_https():
     values = {'DISPLAY_NAME': 'HPC', 'WORKSPACE_ROOT': '/work', 'MAX_CONCURRENT': '1', 'TURN_TIMEOUT_SECONDS': '60',
               'EXECUTOR_BACKEND': 'opencode', 'OPENCODE_URL': 'https://native', 'OPENCODE_AUTH_TYPE': 'bearer',
@@ -447,6 +466,9 @@ def test_website_runner_upload_result_delivery_followup_and_cancel(env, native, 
     assert (workspace / 'uploads/input.bin').read_bytes() == payload
     assert not env.jira.comments
     sid = detail['conversation']['thread_id']
+    encoded = base64.urlsafe_b64encode(str(workspace).encode()).decode().rstrip('=')
+    assert detail['conversation']['opencode_session_url'] == f'{native.url}/{encoded}/session/{sid}'
+    assert 'test-token' not in json.dumps(detail)
     follow = env.client.post(f'/api/jira-agent/conversations/{cid}/messages', json={'text': '继续', 'post_comment': False})
     assert follow.status_code == 200, follow.text
     detail = _wait(env, cid, lambda d: _done(d) and _latest(d)['seq'] == 2, timeout=30)
@@ -496,6 +518,7 @@ def test_test_runner_restores_cached_pack_and_reports_preparation(setup, native,
         assert len(progress) == 1 and progress[0]['payload']['cache_hit'] is expected_hit
         assert progress[0]['payload']['text'] == '测试输入与知识包准备完成，正在启动模型'
         workspace = Path(detail['conversation']['workspace'])
+        assert detail['conversation']['opencode_session_url'].endswith('/session/' + detail['conversation']['thread_id'])
         assert (workspace/'uploads/input.txt').read_bytes() == b'original input'
         assert (workspace/'AGENTS.md').read_text() == files['AGENTS.md']
         assert (workspace/'.agents/skills/test/run.sh').stat().st_mode & 0o100

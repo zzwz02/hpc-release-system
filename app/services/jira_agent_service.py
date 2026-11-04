@@ -267,6 +267,7 @@ def conversation_view(conn: sqlite3.Connection, user: dict, conversation: dict) 
         "risk_locked": locked,
         "read_only": not can_write or conversation["source_kind"] == "test",
         "can_write": can_write and conversation["source_kind"] != "test",
+        "opencode_session_url": jira_executor.opencode_session_url(conversation),
         "browse_url": (jira.browse_url() + conversation["issue_key"] if jira.browse_url() else "") if conversation["source_kind"] == "jira" else "",
     }
 

@@ -969,6 +969,7 @@ export function ConversationBody({ id, onChanged, testing }: {
         if (
           response.conversation.state !== conversation.state
           || response.conversation.phase !== conversation.phase
+          || response.conversation.opencode_session_url !== conversation.opencode_session_url
           || after?.id !== before?.id
           || after?.status !== before?.status
           || after?.comment_status !== before?.comment_status
@@ -997,6 +998,10 @@ export function ConversationBody({ id, onChanged, testing }: {
   }
 
   const timelineEvents = events.length ? events : detail.events;
+  const nativeSessionLink = conversation.opencode_session_url && <div className="actions">
+    <a className="btn sm" href={conversation.opencode_session_url} target="_blank" rel="noopener noreferrer"
+      title="在新标签页查看此任务的 OpenCode 对话">在 OpenCode 中查看</a>
+  </div>;
   const latestTurn = conversation.latest_turn;
   const pendingTurn = ["queued", "running"].includes(conversation.state)
     && !timelineEvents.some((event) => event.turn_id === latestTurn?.id && event.kind === "result")
@@ -1052,6 +1057,7 @@ export function ConversationBody({ id, onChanged, testing }: {
       : conversation.phase === "starting" ? "测试准备完成，正在启动模型。"
       : "agent 正在处理，尚未生成结论。";
     return <div className="test-conversation">
+      {nativeSessionLink}
       {turn?.comment_body && <CommentCard key={`comment-${turn.id}`} body={turn.comment_body} result={result} />}
       {result ? <ResultCard key={`result-${turn?.id}`} title="分析结论" result={result} files={files} pending={pending} showFiles={false} showStatus={!turn?.comment_body} foldEvidence fold />
         : <p className="muted" role="status">{active ? pendingText : "本次测试没有生成分析结论。"}</p>}
@@ -1069,6 +1075,7 @@ export function ConversationBody({ id, onChanged, testing }: {
   }
   return (
     <>
+      {nativeSessionLink}
       {timeline}
       {conversation.can_write && <Composer conversation={conversation} limits={detail.upload_limits} onSent={onChanged} />}
     </>

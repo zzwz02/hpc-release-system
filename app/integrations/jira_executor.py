@@ -1,6 +1,9 @@
 """Select the native executor and keep existing conversations on their host."""
+import base64
 import json
+import re
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
 from app.integrations.opencode import OpenCodeClient
@@ -10,6 +13,35 @@ def binding(group):
     return {'backend': group.executor_backend, 'endpoint': group.endpoint,
             'workspace_root': group.workspace_root, 'ssh_key_path': group.ssh_key_path,
             'model_catalogs': list(group.model_catalogs), 'model': group.model}
+
+
+def opencode_session_url(conversation):
+    """Link to the saved native instance; never put backend credentials in a URL."""
+    try:
+        saved = json.loads(conversation.get('executor_binding_json') or '{}')
+    except (ValueError, TypeError):
+        return ''
+    if not isinstance(saved, dict) or saved.get('backend') != 'opencode':
+        return ''
+    endpoint = saved.get('endpoint')
+    workspace = conversation.get('workspace')
+    session = conversation.get('thread_id')
+    if not all(isinstance(value, str) and value for value in (endpoint, workspace, session)):
+        return ''
+    if not workspace.startswith('/') or not re.fullmatch(r'ses_[A-Za-z0-9_-]+', session):
+        return ''
+    if any(char.isspace() or ord(char) < 32 for char in endpoint):
+        return ''
+    try:
+        parsed = urlsplit(endpoint)
+        if (parsed.scheme not in ('https', 'http') or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment or '\\' in endpoint):
+            return ''
+        parsed.port  # Reject malformed ports without exposing the configured value.
+    except ValueError:
+        return ''
+    directory = base64.urlsafe_b64encode(workspace.encode('utf-8')).decode('ascii').rstrip('=')
+    return f'{endpoint.rstrip("/")}/{directory}/session/{session}'
 
 
 def for_conversation(group, conversation):

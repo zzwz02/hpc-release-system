@@ -48,6 +48,8 @@
 
 新对话持久化后端、端点、工作目录根及 SSH 密钥路径、模型目录等非密钥配置，不保存凭据。调度、恢复、文件回收和删除按该绑定选择执行服务；端点发生变化时拒绝把旧 session 发到新实例。旧库在切换前必须备份，在原配置仍有效时为历史对话填入 `executor_binding_json`，并保留其 Codex 连接项。迁移工具 `deploy/jira-agent/bind_legacy_executors.py --database <库路径> --config <原配置路径>` 默认只预览；停站后加 `--apply --backup <新备份路径>` 才备份并写入，遇到活动任务、目录不匹配或已切换配置会拒绝。未绑定的旧对话在默认后端已改为 OpenCode 后不能执行；查看历史不受影响。历史 Codex 与新 OpenCode 会话不互相迁移。
 
+普通工单和测试任务的详情中，在原生会话创建后显示“在 OpenCode 中查看”，点击后在新标签页打开该任务的原生对话，无需手动添加项目目录。链接按对话保存的实例地址、工作目录和 session ID 生成，不跟随默认执行后端切换，也不携带 API Token；浏览器仍使用 AI Factory 自身登录和权限。历史 Codex 对话、尚未创建原生会话的任务不显示入口。按钮位于处理过程折叠区域之外，链接变化通过现有事件轮询触发刷新。
+
 OpenCode 通过原生 session API 执行；每次 prompt 的用户 message ID 对应一个网站轮次。会话 metadata 保存网站指令与各轮结果路径，网站重启后从消息历史回读并接管。每轮交付写入独立的 `artifacts/results/<message-id>.json`，外部读取后验证 schema，再交由现有业务结果检查和产物回收流程处理。聊天文字不能代替结果文件，缺少本轮结果文件时不复用旧的 `artifacts/result.json`。
 
 文件与命令使用原生 PTY；传输数据经 stdin 的 Base64 帧保留二进制和末尾换行，避免 `/file/content` 的文本转换与操作系统 argv 长度限制。命令包装有服务端超时，PTY 输入等待与结果回收也有限时；只清理本客户端创建的 PTY。OpenCode 镜像仍需有完整 python3、timeout、SSH 工具及可用的专用 SSH 密钥。现有执行机器预检查、公钥上传、网站权限与 Jira 评论开关继续有效，不将平台容器默认当作 HPC 执行机。

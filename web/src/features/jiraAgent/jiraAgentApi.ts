@@ -83,6 +83,8 @@ export interface AgentConversation {
   owner: string;
   created_by: string;
   thread_id: string;
+  /** Native session link, available only after an OpenCode session is created. */
+  opencode_session_url?: string;
   workspace: string;
   /** "" = the agent picks from the system machine list; else user@host. */
   machine: string;
