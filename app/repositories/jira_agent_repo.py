@@ -63,6 +63,7 @@ def create_conversation(
     source_kind: str = "jira",
     execution_config: dict | None = None,
     execution_snapshot: dict | None = None,
+    executor_binding: dict | None = None,
 ) -> dict:
     now = beijing_timestamp()
     conn.execute(
@@ -75,6 +76,9 @@ def create_conversation(
         (conversation_id, issue_key, issue_summary, agent_group, owner,
          created_by, workspace, machine, now, now, model_provider, source_kind),
     )
+    if executor_binding is not None:
+        conn.execute("UPDATE jira_agent_conversations SET executor_binding_json=? WHERE id=?",
+                     (dumps_json(executor_binding), conversation_id))
     if execution_config is not None:
         conn.execute("UPDATE jira_agent_conversations SET execution_config_json=?, execution_snapshot_json=? WHERE id=?",
                      (dumps_json(execution_config), dumps_json(execution_snapshot or {}), conversation_id))

@@ -163,6 +163,20 @@ class AgentGroup:
     # Provider -> absolute Codex model catalog path on server B.
     model_catalogs: tuple[tuple[str, str], ...] = ()
     dataset_policy: dict = field(default_factory=dict)
+    # Empty legacy config means Codex; new deployments specify this explicitly.
+    executor_backend: str = "codex"
+    opencode_url: str = ""
+    opencode_agent: str = ""
+    opencode_provider: str = ""
+    opencode_auth_type: str = ""
+    opencode_token: str = field(default="", repr=False)
+    opencode_username: str = ""
+    opencode_password: str = field(default="", repr=False)
+    opencode_ca_file: str = ""
+
+    @property
+    def endpoint(self) -> str:
+        return self.opencode_url if self.executor_backend == "opencode" else self.ws_url
 
 
 def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, AgentGroup]:
@@ -198,8 +212,42 @@ def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, Agent
             raise runtime_config.ConfigError(
                 f"release_system.conf [{where}] MODEL_CATALOGS 必须是 provider 到 B 上绝对路径的 JSON 对象"
             ) from exc
-        ws_url = runtime_config.required(where, values, "CODEX_WS_URL")
-        validate_ws_url(ws_url, where)
+        backend = values.get("EXECUTOR_BACKEND") or "codex"
+        if backend not in {"codex", "opencode"}:
+            raise runtime_config.ConfigError(f"release_system.conf [{where}] EXECUTOR_BACKEND 必须是 codex 或 opencode")
+        ws_url = values.get("CODEX_WS_URL", "")
+        ws_token = values.get("CODEX_WS_TOKEN", "")
+        opencode = {}
+        if backend == "codex":
+            ws_url = runtime_config.required(where, values, "CODEX_WS_URL")
+            ws_token = runtime_config.required(where, values, "CODEX_WS_TOKEN")
+        else:
+            endpoint = runtime_config.required(where, values, "OPENCODE_URL")
+            try:
+                parsed = urlsplit(endpoint)
+                valid = (parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username
+                         and not parsed.password and not parsed.query and not parsed.fragment
+                         and not any(c.isspace() for c in endpoint)
+                         and (parsed.port is None or 0 < parsed.port <= 65535))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OPENCODE_URL 必须是 HTTPS 地址且不含凭据、查询或片段")
+            auth = runtime_config.required(where, values, "OPENCODE_AUTH_TYPE")
+            if auth not in {"basic", "bearer"}:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OPENCODE_AUTH_TYPE 必须是 basic 或 bearer")
+            opencode = dict(opencode_url=endpoint.rstrip("/"), opencode_auth_type=auth,
+                opencode_agent=runtime_config.required(where, values, "OPENCODE_AGENT"),
+                opencode_provider=runtime_config.required(where, values, "OPENCODE_PROVIDER"),
+                opencode_token=runtime_config.required(where, values, "OPENCODE_TOKEN") if auth == "bearer" else "",
+                opencode_username=runtime_config.required(where, values, "OPENCODE_USERNAME") if auth == "basic" else "",
+                opencode_password=runtime_config.required(where, values, "OPENCODE_PASSWORD") if auth == "basic" else "",
+                opencode_ca_file=values.get("OPENCODE_CA_FILE", ""))
+            runtime_config.required(where, values, "MODEL")
+            if catalogs:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OpenCode 使用原生模型目录，不能配置 MODEL_CATALOGS")
+        if ws_url:
+            validate_ws_url(ws_url, where)
         timeout = runtime_config.required_int(where, values, "TURN_TIMEOUT_SECONDS")
         if timeout <= 0:
             raise runtime_config.ConfigError(f"release_system.conf [{where}] TURN_TIMEOUT_SECONDS 必须大于 0")
@@ -207,7 +255,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, Agent
             name=name,
             display_name=runtime_config.required(where, values, "DISPLAY_NAME"),
             ws_url=ws_url,
-            ws_token=runtime_config.required(where, values, "CODEX_WS_TOKEN"),
+            ws_token=ws_token, executor_backend=backend, **opencode,
             workspace_root=root,
             components=tuple(
                 c.strip() for c in values.get("COMPONENTS", "").split(",") if c.strip()

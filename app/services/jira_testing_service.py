@@ -2,6 +2,7 @@
 import copy
 import json
 
+from app.integrations import jira_executor
 from app.api.errors import ApiError
 from app.db.connection import transaction
 from app.domain import jira_testing as domain, jira_agent, jira_test_package, jira_execution
@@ -169,7 +170,7 @@ def run_config(group, receipt, selection):
     config, snapshot = receipt['execution'], receipt['snapshot']
     model, effort, provider = selection
     machines = [{'ssh_target': r['target'], 'description': ''} for r in snapshot['results']]
-    return {'agent_group': group.name, 'endpoint': group.ws_url, 'model_provider': provider, 'model': model,
+    return {'agent_group': group.name, 'endpoint': group.endpoint, 'model_provider': provider, 'model': model,
             'effort': effort, 'machine': jira_execution.legacy_machine(config), 'machines': machines,
             'execution': config, 'execution_snapshot': snapshot, 'timeout_seconds': group.turn_timeout_seconds}
 
@@ -196,7 +197,8 @@ def enqueue(conn, user, version, group, pack, settings):
                               agent_group=group.name, owner=user['username'], created_by=user['username'],
                               workspace=f'{group.workspace_root}/tests/{cid}', machine=config['machine'], source_kind='test',
                               model_provider=config.get('model_provider', ''),
-                              execution_config=config.get('execution'), execution_snapshot=config.get('execution_snapshot'))
+                              execution_config=config.get('execution'), execution_snapshot=config.get('execution_snapshot'),
+                              executor_binding=jira_executor.binding(group))
     conn.execute('INSERT INTO jira_test_runs VALUES(?,?,?)', (cid, bid, 1))
     turn = agent.create_turn(conn, conversation_id=cid, trigger='handover', created_by=user['username'],
                              input_text=version['input']['note'], post_comment=False,

@@ -28,6 +28,7 @@ from app.db.jira_agent_connection import connect_jira_agent
 from app.domain import jira_agent as domain
 from app.domain import jira_execution
 from app.integrations import jira
+from app.integrations import jira_executor
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexTransportError
 from app.repositories import jira_agent_repo as repo, jira_testing_repo
 from app.services import jira_testing_execution
@@ -384,7 +385,7 @@ class JiraAgentRunner:
 
     async def upload_to_active(self, active: ActiveTurn, remote_path: str, data: bytes) -> None:
         if active.client is None:
-            raise CodexAppServerError("本轮尚未连接 Codex app-server")
+            raise CodexAppServerError("本轮尚未连接执行服务")
         await active.client.write_file(remote_path, data)
 
     async def stop_turn(self, turn_id: str, reason: str) -> bool:
@@ -430,7 +431,8 @@ class JiraAgentRunner:
             if group is None:
                 return
             try:
-                async with CodexAppServerClient(group.ws_url, group.ws_token) as client:
+                group = jira_executor.for_conversation(group, conversation)
+                async with jira_executor.create_client(group) as client:
                     await client.archive_thread(conversation["thread_id"])
             except CodexAppServerError as exc:
                 logger.warning("archive thread of %s failed: %s", conversation_id, exc)
@@ -475,7 +477,7 @@ class JiraAgentRunner:
         while True:
             try:
                 if active.client is None:
-                    active.client = CodexAppServerClient(group.ws_url, group.ws_token,
+                    active.client = jira_executor.create_client(group, workspace=conversation["workspace"],
                                                        open_timeout=max(.1, min(15, deadline - time.monotonic())))
                     await active.client.connect()
                 if run == self._start:
@@ -546,6 +548,7 @@ class JiraAgentRunner:
         cid, tid = active.conversation_id, active.turn_id
         try:
             conversation = repo.get_conversation(conn, cid)
+            group = jira_executor.for_conversation(group, conversation)
             group = jira_testing_execution.group_for(conn, conversation, group)
             if conversation["source_kind"] == "test" and not conversation.get("execution_config_json"):
                 historical = jira_testing_repo.context(conn, cid)["config"]
@@ -564,7 +567,7 @@ class JiraAgentRunner:
             active.machines_used = tuple(json.loads(repo.get_turn(conn, tid).get("machines_used_json", "[]")))
             deadline = _deadline(repo.get_turn(conn, tid), group)
             if recover:
-                text, run = "网站已重启，正在重新连接 Codex 查看本轮", self._reattach
+                text, run = "网站已重启，正在重新连接执行服务查看本轮", self._reattach
             elif conversation['source_kind'] == 'test' and repo.get_turn(conn, tid)['resume_from']:
                 active.phase = 'recovering'
                 text, run = "正在恢复测试，核对原任务及工作目录", self._resume_test
@@ -597,13 +600,13 @@ class JiraAgentRunner:
                 elif recover:
                     final_status = "interrupted"
                     error = (
-                        "网站重启期间 Codex 本轮已中断（app-server 可能重启过）；"
+                        "网站重启期间远端本轮已中断（执行服务可能重启过）；"
                         "发送消息可继续处理"
                     )
                 else:
-                    final_status, error = "interrupted", "Codex 本轮被中断"
+                    final_status, error = "interrupted", "远端本轮被中断"
             else:
-                error = turn_error or "Codex 本轮执行失败"
+                error = turn_error or "远端本轮执行失败"
         except asyncio.CancelledError:
             cancelled = True
             if repo.get_turn(conn, tid)["status"] == "completed":
@@ -615,7 +618,7 @@ class JiraAgentRunner:
             else:
                 # The turn keeps running on the app-server without this
                 # connection; the next start re-attaches to it.
-                final_status, error = "running", "网站停止；本轮仍在 Codex 上运行，重启后重新接管"
+                final_status, error = "running", "网站停止；本轮仍在执行服务上运行，重启后重新接管"
         except Exception as exc:
             logger.exception("JIRA agent turn %s failed", tid)
             error = _error_text(exc)
@@ -872,7 +875,7 @@ class JiraAgentRunner:
                 return "failed", "无法确认远端恢复尝试的身份，未启动新实验", ""
         target = latest[0] if latest and self._is_this_turn(latest[0], turn) else None
         if target is None:
-            return "requeue", "网站重启，本轮尚未在 Codex 上开始，已重新排队", ""
+            return "requeue", "网站重启，本轮尚未在执行服务上开始，已重新排队", ""
         active.codex_turn_id = target["id"]
         if turn["codex_turn_id"] != target["id"]:
             with transaction(conn):
@@ -895,7 +898,7 @@ class JiraAgentRunner:
             return status, ((target.get("error") or {}).get("message") or ""), final_text
 
         active.phase = "running"
-        text = "已重新接管 Codex 上仍在运行的本轮"
+        text = "已重新接管执行服务上仍在运行的本轮"
         _event(conn, cid, tid, "status", {"status": "running", "text": text})
         if active.stop_reason:
             await self._interrupt(active)
@@ -926,7 +929,7 @@ class JiraAgentRunner:
         leftover = next((t for t in turns if t.get("status") == "inProgress"), None)
         if leftover is None:
             return
-        text = "Codex 上本对话还有未结束的上一轮，先中断它"
+        text = "执行服务上本对话还有未结束的上一轮，先中断它"
         _event(conn, cid, tid, "status", {"status": "running", "text": text})
         try:
             await client.interrupt_turn(active.thread_id, leftover["id"])  # type: ignore[union-attr]
@@ -938,7 +941,7 @@ class JiraAgentRunner:
             if message and message.get("method") == "turn/completed":
                 if ((message.get("params") or {}).get("turn") or {}).get("id") == leftover["id"]:
                     return
-        raise CodexAppServerError("Codex 上的上一轮未能在限时内中断，请稍后再发送")
+        raise CodexAppServerError("执行服务上的上一轮未能在限时内中断，请稍后再发送")
 
     async def _sync_inputs(self, conn, active: ActiveTurn, conversation: dict, issue: dict) -> list[str]:
         """Write issue.md, new JIRA attachments and pending uploads to the workspace."""
@@ -1047,7 +1050,7 @@ class JiraAgentRunner:
                     active.failure_kind = 'model'
                 return turn.get("status") or "failed", ((turn.get("error") or {}).get("message") or ""), final_text
             elif method == "error" and not params.get("willRetry"):
-                _event(conn, cid, tid, "error", {"text": (params.get("error") or {}).get("message", "Codex 错误")})
+                _event(conn, cid, tid, "error", {"text": (params.get("error") or {}).get("message", "执行服务错误")})
             elif method == "client/serverRequestRejected":
                 _event(conn, cid, tid, "error", {
                     "text": f"app-server 请求了网站不处理的交互 {params.get('method')}，请检查 B 的 approval_policy",
@@ -1157,7 +1160,8 @@ class JiraAgentRunner:
         active = ActiveTurn(turn_id=turn["id"], conversation_id=conversation["id"],
                             group=group.name, workspace=conversation["workspace"], phase="finishing")
         # File methods need no thread/start, thread/resume or turn/start.
-        active.client = CodexAppServerClient(group.ws_url, group.ws_token)
+        group = jira_executor.for_conversation(group, conversation)
+        active.client = jira_executor.create_client(group, workspace=conversation["workspace"])
         try:
             try:
                 await active.client.connect()
@@ -1263,15 +1267,16 @@ async def check_health() -> list[dict]:
         entry = {
             "group": group.name,
             "display_name": group.display_name,
-            "ws_url": group.ws_url,
+            "ws_url": group.endpoint,
+            "executor_backend": group.executor_backend,
             "max_concurrent": group.max_concurrent,
             "running": runner.running_count(group.name),
             "ok": False,
             "error": "",
         }
         try:
-            async with CodexAppServerClient(
-                group.ws_url, group.ws_token, open_timeout=5, request_timeout=10
+            async with jira_executor.create_client(
+                group, open_timeout=5, request_timeout=10
             ):
                 entry["ok"] = True
         except CodexAppServerError as exc:

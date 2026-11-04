@@ -3,7 +3,7 @@ import json
 import posixpath
 
 from app.integrations import knowledge_repository as repository
-from app.integrations.codex_app_server import CodexAppServerClient
+from app.integrations import jira_executor
 from app.timeutil import beijing_timestamp
 
 # A fixed read-only command. No user input is interpolated into executable text.
@@ -57,7 +57,7 @@ else:
 
 async def capture(config, *, complete: bool = False) -> dict:
     root = posixpath.dirname(config.workspace_root.rstrip('/'))
-    async with CodexAppServerClient(config.ws_url, config.ws_token, client_name='knowledge_snapshot') as client:
+    async with jira_executor.create_client(config, client_name='knowledge_snapshot') as client:
         # The script already limits pack size; the server's default output cap
         # can truncate a valid snapshot before its JSON has finished.
         result = await client.request('command/exec', {
@@ -81,6 +81,6 @@ async def capture(config, *, complete: bool = False) -> dict:
     if any(path not in files for path in executable):
         raise ValueError('分析服务返回的脚本路径无效')
     return {
-        'executable': executable, 'files': files, 'hashes': repository.hashes(files), 'server': config.ws_url,
+        'executable': executable, 'files': files, 'hashes': repository.hashes(files), 'server': config.endpoint,
         'captured_at': beijing_timestamp(), 'deployed_commit': data.get('deployed_commit') or '',
     }

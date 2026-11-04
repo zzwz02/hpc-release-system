@@ -420,6 +420,10 @@ def test_pack_resources_and_scripts_are_preserved(setup):
     detail = _wait(env, batch['runs'][0]['conversation_id'], _done)
     assert detail['turns'][0]['status'] == 'completed'
     workspace = detail['conversation']['workspace']
+    progress = [e for e in detail['events'] if e['payload'].get('phase') == 'preparing']
+    assert len(progress) == 1
+    assert progress[0]['payload']['text'] == '测试输入与知识包准备完成，正在启动模型'
+    assert progress[0]['rev'] > progress[0]['seq']
     assert env.fake.files[f'{workspace}/{resource}'] == b'{"required":true}'
     assert ['chmod', 'u+x', '--', f'{workspace}/{script}'] in [item['command'] for item in env.fake.params('command/exec')]
 

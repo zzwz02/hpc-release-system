@@ -315,6 +315,7 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
                 REFERENCES jira_agent_preflights(id)
         );
     """)
+    _ensure_column(conn, "jira_agent_conversations", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS jira_agent_comment_drafts (
             turn_id TEXT PRIMARY KEY REFERENCES jira_agent_turns(id) ON DELETE CASCADE,
