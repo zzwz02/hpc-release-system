@@ -776,7 +776,7 @@ class JiraAgentRunner:
         active.phase = 'recovering'
         saved = repo.get_turn(conn, active.turn_id)
         previous = repo.get_turn(conn, saved['resume_from'])
-        if not previous or not conversation['thread_id']:
+        if not previous or previous['conversation_id'] != conversation['id'] or not conversation['thread_id']:
             raise ValueError('原对话不可恢复，请重新运行测试')
         if saved['codex_turn_id']:
             return await self._reattach(conn, active, group, conversation, deadline)
@@ -797,6 +797,17 @@ class JiraAgentRunner:
             raise ValueError('原对话执行记录不可用，请重新运行测试')
         same = self._is_this_turn(target, previous)
         accepted = not same and self._is_this_turn(target, saved)
+        # A failed resume may never have sent a remote prompt. Follow only its
+        # explicit ancestry, stopping at the first known native turn. A lost
+        # start reply must still be adopted via the timestamp check above.
+        visited = {saved['id'], previous['id']}
+        while not same and not accepted and not previous['codex_turn_id'] and previous['resume_from']:
+            ancestor = repo.get_turn(conn, previous['resume_from'])
+            if not ancestor or ancestor['id'] in visited or ancestor['conversation_id'] != conversation['id']:
+                raise ValueError('恢复记录无法核对，未启动新的执行')
+            visited.add(ancestor['id'])
+            previous = ancestor
+            same = self._is_this_turn(target, previous)
         if not same and not accepted:
             raise ValueError('远端对话已有其他轮次，无法确认恢复位置，请重新运行测试')
         await jira_testing_execution.check_workspace(conn, active.client, conversation)
@@ -894,7 +905,7 @@ class JiraAgentRunner:
             if status not in ("completed", "failed", "interrupted"):
                 status = "interrupted"  # left inProgress by an app-server that restarted
             if status in ('failed', 'interrupted'):
-                active.failure_kind = 'model'
+                active.failure_kind = 'response' if target.get('failure_kind') == 'response' else 'model'
             return status, ((target.get("error") or {}).get("message") or ""), final_text
 
         active.phase = "running"
@@ -1047,7 +1058,7 @@ class JiraAgentRunner:
                 if turn.get("id") != active.codex_turn_id:
                     continue
                 if turn.get('status') in ('failed', 'interrupted'):
-                    active.failure_kind = 'model'
+                    active.failure_kind = 'response' if turn.get('failure_kind') == 'response' else 'model'
                 return turn.get("status") or "failed", ((turn.get("error") or {}).get("message") or ""), final_text
             elif method == "error" and not params.get("willRetry"):
                 _event(conn, cid, tid, "error", {"text": (params.get("error") or {}).get("message", "执行服务错误")})

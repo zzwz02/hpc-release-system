@@ -30,6 +30,35 @@ from app.integrations.codex_app_server import CodexAppServerError, CodexTranspor
 _MAX_BYTES = 64 * 1024 * 1024
 _POLL_SECONDS = 1.0
 _SNAPSHOT_HELPER = (Path(__file__).parents[1] / 'resources/jira_agent/restore_snapshot.py').read_text()
+# Return a fixed error code, never raw stderr or file contents in error messages.
+_READ_FILE_HELPER = r'''
+import base64,json,pathlib,stat,sys
+def fail(code):
+ print(json.dumps({'error':code}));sys.exit(1)
+try:
+ p=pathlib.Path(sys.argv[1]);root=pathlib.Path(sys.argv[2]).resolve()
+ if not (p.resolve().is_relative_to(root) or str(p)==sys.argv[3]):fail('outside')
+ info=p.stat()
+ if not stat.S_ISREG(info.st_mode):fail('not_file')
+ if info.st_size>33554432:fail('too_large')
+ with p.open('rb') as f:data=f.read(33554433)
+ if len(data)>33554432:fail('too_large')
+ print(base64.b64encode(data).decode())
+except FileNotFoundError:fail('missing')
+except PermissionError:fail('permission')
+except OSError:fail('io')
+'''
+
+
+class OpenCodeFileError(CodexAppServerError):
+    def __init__(self, path, code):
+        self.code = code
+        reason = {'missing': '文件不存在', 'permission': '没有读取权限',
+                  'outside': '超出允许读取范围', 'not_file': '不是普通文件',
+                  'too_large': '文件超过 32 MiB', 'io': '文件系统读取异常'}.get(code, '读取命令执行失败')
+        super().__init__(f'OpenCode 读取文件失败：{reason}（{path}）')
+
+
 # Raw mode avoids the terminal's canonical line limit and echoing uploaded data.
 # The host timeout also bounds this helper if the website disappears.
 _COMMAND_HELPER = r'''
@@ -254,12 +283,15 @@ class OpenCodeClient:
         return result
 
     async def read_file(self, path):
-        text = await self._python('import base64,pathlib,sys;p=pathlib.Path(sys.argv[1]);'
-            'root=pathlib.Path(sys.argv[2]).resolve();'
-            'assert p.resolve().is_relative_to(root) or str(p)==sys.argv[3];'
-            'assert p.stat().st_size<=33554432;print(base64.b64encode(p.read_bytes()).decode())',
-            path, self.file_root, self.public_key_path)
-        return base64.b64decode(text.strip(), validate=True)
+        result = await self.exec_command(['python3', '-c', _READ_FILE_HELPER,
+            path, self.file_root, self.public_key_path], timeout_ms=120000)
+        if result['exitCode']:
+            try:
+                code = json.loads(result['stdout'])['error']
+            except (ValueError, KeyError, TypeError):
+                code = 'command'
+            raise OpenCodeFileError(path, code if isinstance(code, str) else 'command')
+        return base64.b64decode(result['stdout'].strip(), validate=True)
 
     async def start_process(self, process_id, argv, *, timeout_ms, rows=24, cols=120):
         marker = 'JIRA_EXIT_' + secrets.token_hex(12) + ':'
@@ -433,13 +465,34 @@ class OpenCodeClient:
                 'completed' if complete else 'inProgress' if busy or not assistants else 'interrupted')
             items = [item for message in assistants for part in message.get('parts', [])
                      if (item := self._item(part)) is not None]
+            failure_kind = ''
             if status == 'completed':
-                # Unique result path prevents a previous turn's result being reused.
-                result = await self.read_file(self.directory + '/' + meta['turns'][uid]['result_path'])
-                check_result_schema(json.loads(result), meta['turns'][uid].get('schema', {}))
-                items.append({'id': uid + ':result', 'type': 'agentMessage', 'text': result.decode('utf-8')})
+                # A busy snapshot can precede the final message/file becoming visible.
+                if busy and uid == users[-1]['info']['id']:
+                    status = 'inProgress'
+                else:
+                    # Missing/invalid output is a terminal response failure, not a
+                    # failure to list the session. Preserve items and allow resume.
+                    result_path = meta['turns'][uid]['result_path']
+                    try:
+                        result = await self.read_file(self.directory + '/' + result_path)
+                        text = result.decode('utf-8')
+                        check_result_schema(json.loads(text), meta['turns'][uid].get('schema', {}))
+                    except OpenCodeFileError as exc:
+                        if exc.code != 'missing':
+                            raise
+                        error = {'data': {'message': 'OpenCode 已结束，但未生成本轮结论文件：' +
+                                 result_path + '；可继续原会话补充结论'}}
+                        status, failure_kind = 'failed', 'response'
+                    except ValueError:
+                        error = {'data': {'message': 'OpenCode 本轮结论文件不符合约定的 JSON 格式或字段：' +
+                                 result_path + '；可继续原会话修正结论'}}
+                        status, failure_kind = 'failed', 'response'
+                    else:
+                        items.append({'id': uid + ':result', 'type': 'agentMessage', 'text': text})
             turns.append({'id': uid, 'status': status, 'startedAt': user['info']['time']['created'] / 1000,
-                'items': items, 'error': {'message': (error or {}).get('data', {}).get('message', '')}})
+                'items': items, 'failure_kind': failure_kind,
+                'error': {'message': (error or {}).get('data', {}).get('message', '')}})
             if status == 'inProgress':
                 self._watch(thread_id, uid)
         return turns

@@ -41,6 +41,7 @@ class NativeServer:
         self.complete_after_message_snapshot = False
         self.redirect = False
         self.result = {'answer': 'file result'}
+        self.result_mode = 'valid'
         self.bin = root / 'bin'
         self.bin.mkdir()
         ssh = self.bin / 'ssh'
@@ -197,10 +198,10 @@ class NativeServer:
         user = [m for m in self.messages[sid] if m['info']['role'] == 'user'][-1]
         mid = user['info']['id']
         meta = self.sessions[sid]['metadata']['jira_website']['turns'][mid]
-        if not aborted:
+        if not aborted and self.result_mode != 'missing':
             path = Path(self.sessions[sid]['directory'], meta['result_path'])
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(self.result))
+            path.write_text('not JSON' if self.result_mode == 'invalid_json' else json.dumps(self.result))
             Path(self.sessions[sid]['directory'], 'artifacts/fix.patch').write_bytes(b'patch\x00\n')
         self.messages[sid].append({'info': {'id': 'assistant_' + mid, 'role': 'assistant', 'parentID': mid,
             'time': {'created': time.time() * 1000, 'completed': time.time() * 1000}, 'finish': 'stop',
@@ -538,8 +539,14 @@ def test_missing_current_result_never_reuses_previous_result(native):
             path = native.sessions[thread['id']]['metadata']['jira_website']['turns'][turn['id']]['result_path']
             (native.root / path).unlink()
             (native.root / 'artifacts/result.json').write_text(json.dumps(native.result))
-            with pytest.raises(CodexAppServerError, match='文件操作失败'):
-                await client.list_turns(thread['id'])
+            recovered = (await client.list_turns(thread['id']))[0]
+            assert recovered['id'] == turn['id'] and recovered['status'] == 'failed'
+            assert recovered['failure_kind'] == 'response'
+            assert '未生成本轮结论文件' in recovered['error']['message']
+            assert path in recovered['error']['message']
+            assert recovered['items'][-1]['text'] == 'This final prose is deliberately not JSON.'
+            assert not any(i['id'].endswith(':result') for i in recovered['items'])
+            assert len(native.prompts) == 1
     asyncio.run(run())
 
 
@@ -552,12 +559,77 @@ def test_result_schema_and_symlink_escape_are_rejected(native, tmp_path):
                 'required': ['required_value'], 'additionalProperties': False})
             client._poller.cancel()
             await asyncio.gather(client._poller, return_exceptions=True)
-            with pytest.raises(ValueError, match='missing'):
-                await client.list_turns(thread['id'])
+            recovered = (await client.list_turns(thread['id']))[0]
+            assert recovered['status'] == 'failed' and recovered['failure_kind'] == 'response'
+            assert '结论文件不符合约定' in recovered['error']['message']
             link = native.root / 'escape'
             link.symlink_to('/etc/hostname')
-            with pytest.raises(CodexAppServerError, match='文件操作失败'):
+            with pytest.raises(CodexAppServerError, match='超出允许读取范围'):
                 await client.read_file(str(link))
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode', ['missing', 'invalid_json'])
+def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native, monkeypatch, mode):
+    from app.integrations import knowledge_service
+    from tests.test_jira_testing_resume import resume
+    env, _, _, case = setup
+    group = replace(jira_agent_runner.load_groups()['HPC'], executor_backend='opencode',
+        opencode_url=native.url, workspace_root=str(native.root), opencode_auth_type='bearer',
+        opencode_token='test-token', opencode_agent='hpc-jira', opencode_provider='litellm', model='deepseek')
+    monkeypatch.setattr(jira_agent_runner, 'load_groups', lambda: {'HPC': group})
+    async def capture(*args, **kwargs):
+        return {'files': {'AGENTS.md': '# frozen'}, 'executable': [], 'deployed_commit': ''}
+    monkeypatch.setattr(knowledge_service, 'capture', capture)
+    calls = forbid_jira(monkeypatch)
+    native.result_mode = mode
+    batch = start(env, case, model='deepseek', model_provider='litellm', effort='default')
+    cid = batch['runs'][0]['conversation_id']
+    initial = _wait(env, cid, _done, timeout=30)
+    failed = _latest(initial)
+    assert failed['status'] == 'failed' and failed['failure_kind'] == 'response', failed
+    assert any(e['kind'] == 'agent_message' and 'deliberately' in e['payload'].get('text', '')
+               for e in initial['events'])
+    workspace = Path(initial['conversation']['workspace'])
+    original_files = {p: (workspace/p).read_bytes() for p in ('AGENTS.md', 'uploads/input.txt', 'issue.json')}
+    # Reproduce the two historical resumes that failed before creating a native turn.
+    async def old_broken_read(*args, **kwargs):
+        raise CodexAppServerError('模拟旧版读取失败')
+    with monkeypatch.context() as patch:
+        patch.setattr(OpenCodeClient, 'list_turns', old_broken_read)
+        for _ in range(2):
+            assert resume(env, cid, failed).status_code == 200
+            detail = _wait(env, cid, _done, timeout=30)
+            failed = _latest(detail)
+            assert failed['status'] == 'failed' and not failed['codex_turn_id']
+    assert len(native.prompts) == 1
+    previous_attempts = detail['turns']
+    native.result_mode = 'valid'
+    native.result = {**RESULT, 'comment': {'kind': 'fix', 'outcome': '接口测试', 'body': '保留证据',
+        'evidence_indices': [0], 'commands': [], 'link_text': '测试文件'}}
+    assert resume(env, cid, failed).status_code == 200
+    done = _wait(env, cid, _done, timeout=30)
+    assert _latest(done)['status'] == 'completed', _latest(done)
+    assert _latest(done)['delivery_status'] == 'complete'
+    assert done['turns'][:-1] == previous_attempts
+    assert done['conversation']['thread_id'] == initial['conversation']['thread_id']
+    assert len(native.sessions) == 1 and len(native.prompts) == 2
+    assert {p: (workspace/p).read_bytes() for p in original_files} == original_files
+    assert not calls and not env.jira.comments
+
+
+def test_read_file_distinguishes_missing_directory_and_size_limit(native):
+    async def run():
+        async with native.client() as client:
+            with pytest.raises(CodexAppServerError, match='文件不存在'):
+                await client.read_file(str(native.root/'missing'))
+            with pytest.raises(CodexAppServerError, match='不是普通文件'):
+                await client.read_file(str(native.root))
+            large = native.root/'large'
+            with large.open('wb') as file:
+                file.truncate(33554433)
+            with pytest.raises(CodexAppServerError, match='超过 32 MiB'):
+                await client.read_file(str(large))
     asyncio.run(run())
 
 
