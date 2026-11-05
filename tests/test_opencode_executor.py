@@ -42,6 +42,7 @@ class NativeServer:
         self.redirect = False
         self.result = {'answer': 'file result'}
         self.result_mode = 'valid'
+        self.providers = {'connected': ['litellm'], 'all': [{'id': 'litellm', 'models': {'deepseek': {'name': 'DeepSeek'}}}], 'default': {'litellm': 'deepseek'}}
         self.bin = root / 'bin'
         self.bin.mkdir()
         ssh = self.bin / 'ssh'
@@ -63,7 +64,7 @@ class NativeServer:
 
         @app.get('/provider')
         async def providers():
-            return {'connected': ['litellm'], 'all': [{'id': 'litellm', 'models': {'deepseek': {'name': 'DeepSeek'}}}], 'default': {'litellm': 'deepseek'}}
+            return self.providers
 
         @app.post('/session')
         async def create(request: Request):

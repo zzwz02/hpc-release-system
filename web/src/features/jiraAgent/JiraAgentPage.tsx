@@ -768,6 +768,7 @@ function IssueView({
               <span>owner：{conversation.owner}</span>
               <span>交单人：{conversation.created_by}</span>
               <span>数字员工：{conversation.agent_group}</span>
+              <span>执行后端：{conversation.executor_backend === "opencode" ? "OpenCode" : "Codex"}</span>
               {conversation.model_provider && <span>服务商：{conversation.model_provider}</span>}
               <span>机器：{machineText(conversation)}</span>
               {conversation.latest_turn?.model && <span>模型：{conversation.latest_turn.model} · {conversation.latest_turn.effort}</span>}
@@ -919,7 +920,7 @@ function HandoverComposer({ preview, onCreated }: { preview: IssuePreview; onCre
         </AttachmentInput>
         {recovering && <p className="jira-agent-warning">{RECOVERING_TEXT}</p>}
       </div>
-      {uploading && machine?.mode === "custom" && <ExecutionPreflightDialog agentGroup={preview.agent_group} execution={machine}
+      {uploading && machine?.mode === "custom" && <ExecutionPreflightDialog key={selection.executor_backend} executorBackend={selection.executor_backend} agentGroup={preview.agent_group} execution={machine}
         context={{ kind: "jira", issue_key: preview.issue.key }} onReady={handover} onClose={() => setUploading(false)} />}
 
     </div>
@@ -1610,12 +1611,13 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
   const savedModel = conversation.latest_turn?.model || "";
   const savedEffort = conversation.latest_turn?.effort || "";
   const savedProvider = conversation.model_provider || "";
-  const [selection, setSelection] = useState<ModelSelection>({ model_provider: savedProvider, model: savedModel, effort: savedEffort });
+  const savedBackend = conversation.executor_backend || "codex";
+  const [selection, setSelection] = useState<ModelSelection>({ executor_backend: savedBackend, model_provider: savedProvider, model: savedModel, effort: savedEffort });
   const [modelChanged, setModelChanged] = useState(false);
   useEffect(() => {
-    setSelection({ model_provider: savedProvider, model: savedModel, effort: savedEffort });
+    setSelection({ executor_backend: savedBackend, model_provider: savedProvider, model: savedModel, effort: savedEffort });
     setModelChanged(false);
-  }, [conversation.id, savedProvider, savedModel, savedEffort]);
+  }, [conversation.id, savedBackend, savedProvider, savedModel, savedEffort]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const activeTurn = conversation.state === "running" || conversation.state === "queued"
@@ -1659,7 +1661,7 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <ModelChoice group={conversation.agent_group} value={selection} lockProvider onChange={(value) => { setSelection(value); setModelChanged(true); }} disabled={busy || Boolean(activeTurn) || recovering || delivering} />
+        <ModelChoice group={conversation.agent_group} conversationId={conversation.id} value={selection} lockProvider onChange={(value) => { setSelection(value); setModelChanged(true); }} disabled={busy || Boolean(activeTurn) || recovering || delivering} />
         <AttachmentInput files={attachments} onChange={setAttachments} limits={limits} disabled={busy || recovering || delivering}>
           <button
             type="button"

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from app.config import settings
 
 AGENT_GROUP_PREFIX = "jira_agent:"
+EXECUTOR_PREFIX = "jira_executor:"
 LEARNING_GROUP_PREFIX = "jira_learning:"
 
 
@@ -59,6 +60,14 @@ def agent_group_sections() -> dict[str, dict[str, str]]:
         if name.startswith(AGENT_GROUP_PREFIX)
     }
 
+
+def agent_execution_sections() -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+    """Read group policy and executor profiles from one configuration snapshot."""
+    parser = _read()
+    def sections(prefix):
+        return {name[len(prefix):]: _values(parser, name)
+                for name in parser.sections() if name.startswith(prefix)}
+    return sections(AGENT_GROUP_PREFIX), sections(EXECUTOR_PREFIX)
 
 
 def learning_group_sections() -> dict[str, dict[str, str]]:

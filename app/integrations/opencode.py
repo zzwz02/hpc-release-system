@@ -368,18 +368,22 @@ class OpenCodeClient:
                 future.set_result(1)
 
     async def model_settings(self, cwd):
+        response = await self._api('GET', '/provider', directory=cwd)
         return {'provider': self.provider, 'model': self.model, 'effort': 'default',
-                'providers': {self.provider: {'name': self.provider}}}
+                'providers': {p['id']: {'name': 'MetaX LLM' if p['id'] == 'litellm' else p.get('name') or p['id']}
+                              for p in response['all'] if p['id'] in response['connected']}}
 
     async def list_models(self):
         response = await self._api('GET', '/provider')
         provider = next((p for p in response['all'] if p['id'] == self.provider), None)
         if not provider or self.provider not in response['connected']:
             raise CodexAppServerError('OpenCode 配置的模型服务商未连接')
-        return [{'model': key, 'displayName': value.get('name') or key,
+        return [{'model': key, 'provider': p['id'], 'displayName': value.get('name') or key,
+                 'isDefault': response.get('default', {}).get(p['id']) == key,
                  'defaultReasoningEffort': 'default', 'supportedReasoningEfforts': [
                      {'reasoningEffort': 'default', 'description': '由 OpenCode 模型配置决定'}]}
-                for key, value in provider['models'].items()]
+                for p in response['all'] if p['id'] in response['connected']
+                for key, value in p['models'].items()]
 
     async def start_thread(self, *, cwd, developer_instructions='', model='', model_provider='', **kwargs):
         if kwargs.get('tools'):

@@ -12,7 +12,7 @@ import hashlib
 import json
 import posixpath
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from app import runtime_config
@@ -173,19 +173,54 @@ class AgentGroup:
     opencode_username: str = ""
     opencode_password: str = field(default="", repr=False)
     opencode_ca_file: str = ""
+    executors: tuple[AgentGroup, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def endpoint(self) -> str:
         return self.opencode_url if self.executor_backend == "opencode" else self.ws_url
 
 
-def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, AgentGroup]:
+def groups_from_sections(sections: dict[str, dict[str, str]],
+                         executor_sections: dict[str, dict[str, str]] | None = None) -> dict[str, AgentGroup]:
     """Build groups from the [jira_agent:<group>] sections, one per digital employee.
 
     MODEL, COMPONENTS, JIRA_MEMBERS_GROUP and SSH_KEY_PATH are optional (empty
     switches that feature off); every other key is required.
     """
     from app.domain.jira_execution import dataset_policy
+    if executor_sections:
+        # Business policy stays on the group; connection fields never leak from
+        # one backend's profile into the other backend's profile.
+        execution_keys = {
+            'EXECUTOR_BACKEND', 'CODEX_WS_URL', 'CODEX_WS_TOKEN', 'WORKSPACE_ROOT',
+            'SSH_KEY_PATH', 'MODEL', 'MODEL_CATALOGS', 'OPENCODE_URL', 'OPENCODE_AGENT',
+            'OPENCODE_PROVIDER', 'OPENCODE_AUTH_TYPE', 'OPENCODE_TOKEN',
+            'OPENCODE_USERNAME', 'OPENCODE_PASSWORD', 'OPENCODE_CA_FILE',
+        }
+        profiles: dict[str, dict[str, AgentGroup]] = {}
+        for profile, values in executor_sections.items():
+            group_name, separator, backend = profile.rpartition(':')
+            where = runtime_config.EXECUTOR_PREFIX + profile
+            if not separator or group_name not in sections or backend not in {'codex', 'opencode'}:
+                raise runtime_config.ConfigError(f'无效执行配置 [{where}]')
+            if set(values) - (execution_keys - {'EXECUTOR_BACKEND'}):
+                raise runtime_config.ConfigError(f'[{where}] 只能配置连接、工作目录、SSH 和模型字段')
+            runtime_config.required(where, values, 'WORKSPACE_ROOT')
+            common = {k: v for k, v in sections[group_name].items() if k not in execution_keys}
+            try:
+                configured = groups_from_sections({group_name: {**common, **values, 'EXECUTOR_BACKEND': backend}})[group_name]
+            except runtime_config.ConfigError as exc:
+                raise runtime_config.ConfigError(str(exc).replace(runtime_config.AGENT_GROUP_PREFIX + group_name, where)) from exc
+            profiles.setdefault(group_name, {})[backend] = configured
+        result = {}
+        for name, values in sections.items():
+            default = values.get('EXECUTOR_BACKEND') or 'codex'
+            available = profiles.get(name, {})
+            if default not in available:
+                available[default] = groups_from_sections({name: values})[name]
+            primary = available[default]
+            result[name] = replace(primary, executors=tuple(available.values()))
+        return result
     groups: dict[str, AgentGroup] = {}
     for name, values in sections.items():
         where = f"{runtime_config.AGENT_GROUP_PREFIX}{name}"

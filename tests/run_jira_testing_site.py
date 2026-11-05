@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--evaluation', action='store_true')
     parser.add_argument('--learning', action='store_true')
     parser.add_argument('--providers', action='store_true')
+    parser.add_argument('--executors', action='store_true')
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='jira-testing-browser-'))
     for key, value in {
@@ -82,7 +83,27 @@ def main():
         setattr(jira, name, getattr(source, name))
     with (folder / 'runtime.conf').open('a') as config:
         config.write('\n[jira]\nJIRA_BASE_URL = https://jira.example.test\n')
+    native = None
+    if args.executors:
+        from types import SimpleNamespace
+        from tests.test_opencode_executor import NativeServer
+        from tests.test_jira_executor_switch import configure, switch_default
+        native_root = folder / 'native'
+        native_root.mkdir()
+        import shutil
+        shutil.copy2(fake.pack_root / 'AGENTS.md', folder / 'AGENTS.md')
+        shutil.copytree(fake.pack_root / '.agents', folder / '.agents')
+        native = NativeServer(native_root)
+        local = SimpleNamespace(conf=folder / 'runtime.conf', fake=fake)
+        configure(local, native, patch)
     app = create_app()
+    if args.executors:
+        @app.post('/api/_testing/executor-default')
+        def executor_default(backend: str):
+            assert backend in ('codex', 'opencode')
+            switch_default(local, backend)
+            return {'ok': True}
+        app.router.routes.insert(0, app.router.routes.pop())
     faults = {'missing_artifacts': False, 'missing_inputs': False}
     publication = {'accepted_timeout': False, 'post_calls': 0}
     def post_comment(key, body):
@@ -179,6 +200,8 @@ def main():
         uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
     finally:
         fake.stop()
+        if native:
+            native.close()
         if evaluator:
             evaluator.stop()
         if learner:

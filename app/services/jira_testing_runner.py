@@ -76,6 +76,11 @@ class TestingRunner:
         try:
             config = json.loads(suite['config_json'])
             group = execution.load_groups().get(config['agent_group'])
+            if group and config.get('executor_binding'):
+                from app.integrations import jira_executor
+                group = jira_executor.for_conversation(group, {
+                    'executor_binding_json': json.dumps(config['executor_binding']),
+                    'model_provider': config.get('model_provider', '')})
             if not group or group.endpoint != config['endpoint']:
                 raise ValueError('分析服务配置已改变，请重新创建批次')
             async with asyncio.timeout(180):

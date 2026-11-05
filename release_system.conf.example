@@ -94,7 +94,10 @@ PUBLIC_BASE_URL = http://release.example.com:8000
 # COMPONENTS、JIRA_MEMBERS_GROUP、SSH_KEY_PATH、MODEL、MODEL_CATALOGS 可选，其余键必须填写。
 [jira_agent:HPC]
 DISPLAY_NAME = HPC 数字员工
-# 部署时选择默认执行后端。旧配置缺省值 codex 仅用于向后兼容。
+# 默认执行后端；RM 可在新建任务时选择已配置的其他后端。
+# 同时启用两种后端时，将连接字段分别放入 [jira_executor:HPC:codex] /
+# [jira_executor:HPC:opencode]；完整示例见 docs/jira-agent-executors.md。
+# profile 不继承本节的连接、模型或路径字段；旧单后端配置仍兼容。
 EXECUTOR_BACKEND = codex
 # OpenCode 接入示例（改为 opencode 前先验证平台支持的后台认证）：
 # OPENCODE_URL = https://your-instance.agent.example.com

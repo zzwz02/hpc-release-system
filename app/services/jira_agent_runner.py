@@ -57,7 +57,7 @@ def open_db():
 
 
 def load_groups() -> dict[str, domain.AgentGroup]:
-    return domain.groups_from_sections(runtime_config.agent_group_sections())
+    return domain.groups_from_sections(*runtime_config.agent_execution_sections())
 
 
 def conversation_url(conversation_id: str) -> str:

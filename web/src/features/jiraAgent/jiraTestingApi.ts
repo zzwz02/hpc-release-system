@@ -58,7 +58,7 @@ export interface TestBatch {
   version_id: string;
   version: number;
   created_at: string;
-  config: { execution?: ExecutionConfig; model_provider?: string; model: string; effort: string; machine: string; skill_commit: string; skill_source?: string; skill_sha256: string; input_sha256: string };
+  config: { executor_backend?: string; execution?: ExecutionConfig; model_provider?: string; model: string; effort: string; machine: string; skill_commit: string; skill_source?: string; skill_sha256: string; input_sha256: string };
   counts: Record<keyof typeof REVIEW_LABELS, number>;
   runs: TestRun[];
 }

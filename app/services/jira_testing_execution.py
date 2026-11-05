@@ -7,17 +7,19 @@ from pathlib import PurePosixPath
 
 from app.db.connection import transaction
 from app.domain import jira_agent, jira_testing
+from app.integrations import jira_executor
 from app.repositories import jira_agent_repo as agent, jira_testing_repo as tests
 
 
 def group_for(conn, conversation, group):
     if conversation['source_kind'] != 'test':
         return group
+    group = jira_executor.for_conversation(group, conversation)
     context = tests.context(conn, conversation['id'])
     jira_testing.verify(context)
     config = context['config']
     if group.endpoint != config['endpoint']:
-        raise ValueError('测试批次的 Codex 地址已改变，请重新创建批次')
+        raise ValueError('测试批次的执行服务地址已改变，请重新创建批次')
     return replace(group, turn_timeout_seconds=config['timeout_seconds'])
 
 

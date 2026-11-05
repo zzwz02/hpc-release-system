@@ -30,7 +30,9 @@ def _db():
 
 
 def policy_hash(group):
-    return domain.digest({"endpoint": group.endpoint, "key": group.ssh_key_path, "dataset": group.dataset_policy})
+    return domain.digest({"backend": group.executor_backend, "endpoint": group.endpoint,
+                          "workspace": group.workspace_root, "agent": group.opencode_agent,
+                          "key": group.ssh_key_path, "dataset": group.dataset_policy})
 
 
 def test_scope(conn, kind, body):
@@ -57,6 +59,7 @@ async def prepare(user, body):
     group = load_groups().get(body["agent_group"])
     if not group:
         raise ApiError(404, "数字员工组不存在")
+    group = service.execution_group(user, group, body.get("executor_backend", ""))
     with _db() as conn:
         if kind == "jira":
             issue = await service.fetch_issue(context.get("issue_key", ""))

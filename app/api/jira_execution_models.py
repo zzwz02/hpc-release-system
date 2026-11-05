@@ -25,12 +25,14 @@ class PreflightContext(BaseModel):
 
 class PreflightBody(BaseModel):
     agent_group: str
+    executor_backend: Literal['', 'codex', 'opencode'] = ''
     context: PreflightContext
     execution: ExecutionConfig
     key_sessions: dict[str, str] = Field(default_factory=dict)
 
 
 class ExecutionSubmission(BaseModel):
+    executor_backend: Literal['', 'codex', 'opencode'] = ''
     preflight_id: str = ""
     request_id: str = Field(default="", max_length=100)
     acknowledged_issue_ids: list[str] = Field(default_factory=list, max_length=1000)

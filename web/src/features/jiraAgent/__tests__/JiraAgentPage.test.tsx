@@ -259,15 +259,16 @@ function mockBackend({
   proposals?: LearningProposal[];
 } = {}) {
   vi.mocked(apiGet).mockImplementation(async (path: string) => {
-    if (path === "/api/jira-agent/models?group=HPC") return {
+    if (path.startsWith("/api/jira-agent/models?group=HPC")) return {
       default_provider: "openai", default_model: "default-model", default_effort: "medium", errors: [],
       providers: [{ id: "openai", name: "OpenAI", default_model: "default-model", default_effort: "medium" }], models: ["default-model", "other-model"].map((model) => ({
         model, provider: "openai", displayName: model, defaultReasoningEffort: "medium",
         supportedReasoningEfforts: ["medium", "high"].map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })),
       })),
     };
+    if (path === "/api/jira-agent/executors?group=HPC") return { executors: [{ id: "codex", name: "Codex" }, { id: "opencode", name: "OpenCode" }], default_executor: "codex" };
     if (path === "/api/jira-agent/machines") return { ...machinesResponse, can_manage: rm };
-    if (path === "/api/jira-agent/ssh-key-info?group=HPC") return keyInfoResponse;
+    if (path.startsWith("/api/jira-agent/ssh-key-info?group=HPC")) return keyInfoResponse;
     if (path === "/api/jira-agent/issues?scope=handled") return handledResponse();
     if (path.startsWith("/api/jira-agent/learning/jobs?")) {
       const key = new URL(path, "http://test").searchParams.get("issue_key");
@@ -1066,7 +1067,7 @@ describe("JiraAgentPage", () => {
       latest_turn: { ...turn, model: "deepseek-flash", effort: "high", post_comment: false },
     };
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
-      if (path === "/api/jira-agent/models?group=HPC") {
+      if (path.startsWith("/api/jira-agent/models?group=HPC")) {
         const original = await base(path) as { providers: unknown[]; models: unknown[] };
         return {
           ...original,
@@ -1087,7 +1088,7 @@ describe("JiraAgentPage", () => {
     if (followup) {
       expect(provider).toBeDisabled();
       expect(provider).toHaveValue("deepseek");
-      expect(screen.getByText("切换服务商需新建对话")).toBeInTheDocument();
+      expect(screen.getByText("切换执行后端或服务商需新建对话")).toBeInTheDocument();
     } else {
       await waitFor(() => expect(provider).toBeEnabled());
       expect(provider).toHaveValue("openai");

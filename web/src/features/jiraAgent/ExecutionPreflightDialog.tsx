@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { SshKeyUploadDialog } from "./SshKeyUploadDialog";
 import { checkExecution, executionRequestId, getSshKeyInfo, jiraAgentSshKeyInfoKey, type ExecutionConfig, type ExecutionPreflight, type ExecutionSubmission, type ExecutionTargetResult, type PreflightContext } from "./jiraAgentApi";
 
-export function ExecutionPreflightDialog({ agentGroup, execution, context, onReady, onClose }: {
-  agentGroup: string; execution: ExecutionConfig; context: PreflightContext;
+export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", execution, context, onReady, onClose }: {
+  agentGroup: string; executorBackend?: string; execution: ExecutionConfig; context: PreflightContext;
   onReady: (submission: ExecutionSubmission) => Promise<void>; onClose: () => void;
 }) {
   const [sessions, setSessions] = useState<Record<string, string>>({});
@@ -16,14 +16,14 @@ export function ExecutionPreflightDialog({ agentGroup, execution, context, onRea
   const [error, setError] = useState("");
   const controller = useRef<AbortController>();
   const requestId = useRef(executionRequestId());
-  const keyQuery = useQuery({ queryKey: jiraAgentSshKeyInfoKey(agentGroup), queryFn: () => getSshKeyInfo(agentGroup) });
+  const keyQuery = useQuery({ queryKey: jiraAgentSshKeyInfoKey(agentGroup, executorBackend), queryFn: () => getSshKeyInfo(agentGroup, executorBackend) });
   useEffect(() => () => controller.current?.abort(), []);
 
   async function submit(value: ExecutionPreflight) {
     if (value.expires_at * 1000 <= Date.now()) { setError("预检查已过期，请重新检查"); return; }
     setSubmitting(true); setError("");
     try {
-      await onReady({ preflight_id: value.id, request_id: requestId.current, acknowledged_issue_ids: value.snapshot.warning_ids });
+      await onReady({ executor_backend: executorBackend || undefined, preflight_id: value.id, request_id: requestId.current, acknowledged_issue_ids: value.snapshot.warning_ids });
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setSubmitting(false); }
   }
@@ -36,7 +36,7 @@ export function ExecutionPreflightDialog({ agentGroup, execution, context, onRea
     const abort = new AbortController(); controller.current = abort;
     let completed: ExecutionPreflight | undefined;
     try {
-      await checkExecution({ agent_group: agentGroup, context, execution, key_sessions: keys }, item => {
+      await checkExecution({ agent_group: agentGroup, executor_backend: executorBackend || undefined, context, execution, key_sessions: keys }, item => {
         if (item.type === "error") throw new Error(item.error);
         if (item.type === "target") setResults(old => [...old.filter(r => r.target !== item.result.target), item.result]);
         if (item.type === "completed") { completed = item.result; setReceipt(item.result); setResults(item.result.snapshot.results); }

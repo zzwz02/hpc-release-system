@@ -2880,10 +2880,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .test-dialog-body { padding: 18px 20px; }
 .test-dialog-body .test-controls { margin-top: 0; }
 .test-dialog-body .test-controls input { max-width: 100%; }
-.test-dialog-body .jira-agent-model-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.test-dialog-body .jira-agent-model-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .test-dialog-body .jira-agent-model-choice label { flex-direction: column; align-items: stretch; }
 .test-dialog-body .jira-agent-model-choice select { width: 100%; min-width: 0; max-width: 100%; }
-.test-dialog-body .jira-agent-model-choice .muted { grid-column: 1 / 3; align-self: center; }
+.test-dialog-body .jira-agent-model-choice .muted { grid-column: 1 / 2; align-self: center; }
 .test-dialog-body .jira-agent-model-choice > button { justify-self: end; }
 .test-dialog-body .jira-agent-model-choice .error { grid-column: 1 / -1; }
 .test-dialog-body .dialog-actions { margin-top: 18px; }

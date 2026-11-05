@@ -10,7 +10,7 @@ from app.integrations import knowledge_service
 from app.repositories import jira_testing_repo as repo, jira_agent_repo as agent, jira_test_evaluation_repo as evaluations
 from app.repositories.base import dumps_json, new_id
 from app.services import jira_agent_runner as execution
-from app.services.jira_agent_service import assignee_name, _model_choice
+from app.services.jira_agent_service import assignee_name, _model_choice, execution_group
 from app.services import jira_agent_preflight as preflight
 from app.timeutil import beijing_timestamp
 
@@ -145,6 +145,7 @@ async def run(user, case_id, body):
     group = execution.load_groups().get(body['agent_group'])
     if not group:
         raise ValueError('请选择有效的分析组')
+    group = execution_group(user, group, body.get('executor_backend', ''))
     with execution.open_db() as conn:
         prior = preflight.previous(conn, user, body)
         if prior:
@@ -170,7 +171,9 @@ def run_config(group, receipt, selection):
     config, snapshot = receipt['execution'], receipt['snapshot']
     model, effort, provider = selection
     machines = [{'ssh_target': r['target'], 'description': ''} for r in snapshot['results']]
-    return {'agent_group': group.name, 'endpoint': group.endpoint, 'model_provider': provider, 'model': model,
+    return {'agent_group': group.name, 'endpoint': group.endpoint,
+            'executor_backend': group.executor_backend, 'executor_binding': jira_executor.binding(group),
+            'model_provider': provider, 'model': model,
             'effort': effort, 'machine': jira_execution.legacy_machine(config), 'machines': machines,
             'execution': config, 'execution_snapshot': snapshot, 'timeout_seconds': group.turn_timeout_seconds}
 

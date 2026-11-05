@@ -95,7 +95,7 @@ RM 可在新建对话时选择服务商（例如 OpenAI / DeepSeek）、模型�
 
 实现入口：[jira_agent_service.py](app/services/jira_agent_service.py)（交单与对话规则）、[jira_agent_runner.py](app/services/jira_agent_runner.py)（排队与执行）、[codex_app_server.py](app/integrations/codex_app_server.py)（通用 Codex 协议客户端）、[jira_agent.py](app/domain/jira_agent.py)（结论 schema、提示词、评论格式）、[JiraAgentPage.tsx](web/src/features/jiraAgent/JiraAgentPage.tsx)，B 侧知识包与启动脚本在 [deploy/jira-agent/](deploy/jira-agent/)。
 
-AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCode 迁移说明](docs/jira-agent-opencode.md)。通过 `EXECUTOR_BACKEND` 选择新对话的执行后端；会话绑定保留历史后端。启用前需验证平台后台认证及执行机连接；知识学习服务保持独立。
+AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCode 迁移说明](docs/jira-agent-opencode.md)。支持 RM 在新建任务时选择 Codex / OpenCode，再选择对应服务商和模型；公司 `litellm` 显示为 MetaX LLM。通过独立执行 profile 配置两种服务，`EXECUTOR_BACKEND` 指定默认值，历史对话保留原后端。配置和行为见 [执行后端切换说明](docs/jira-agent-executors.md)。启用前需验证平台后台认证及执行机连接；知识学习服务保持独立。
 
 后续阶段（尚未实现）：按 component 路由到其他组的数字员工、适配类与优化类任务。
 

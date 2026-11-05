@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -48,6 +49,7 @@ class HandoverBody(ExecutionSubmission):
 
 
 class MessageBody(BaseModel):
+    executor_backend: Literal['', 'codex', 'opencode'] = ''
     text: str = ""
     files: list[UploadBody] = Field(default_factory=list)
     # Legacy input ignored; publishing requires the separate reviewed-send endpoint.
@@ -64,6 +66,7 @@ class MachineBody(BaseModel):
 
 
 class KeySessionBody(BaseModel):
+    executor_backend: Literal['', 'codex', 'opencode'] = ''
     agent_group: str
     target: str
 
@@ -128,8 +131,14 @@ async def health(user: dict = Depends(require_jira_agent_access)) -> dict:
 
 
 @router.get("/models")
-async def models(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
-    return await service.list_models(user, group)
+async def models(group: str, executor_backend: str = '', conversation_id: str = '',
+                 user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await service.list_models(user, group, executor_backend, conversation_id)
+
+
+@router.get('/executors')
+def executors(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
+    return service.list_executors(user, group)
 
 
 @router.get("/issues")
@@ -231,13 +240,13 @@ async def delete_machine(machine_id: str, user: dict = Depends(require_jira_agen
 
 
 @router.get("/ssh-key-info")
-async def ssh_key_info(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
-    return await jira_agent_ssh_key.key_info(group)
+async def ssh_key_info(group: str, executor_backend: str = '', user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await jira_agent_ssh_key.key_info(group, executor_backend, user)
 
 
 @router.post("/ssh-key-sessions")
 async def start_key_session(body: KeySessionBody, user: dict = Depends(require_jira_agent_access)) -> dict:
-    return await jira_agent_ssh_key.sessions.start(user, body.agent_group, body.target)
+    return await jira_agent_ssh_key.sessions.start(user, body.agent_group, body.target, body.executor_backend)
 
 
 @router.get("/ssh-key-sessions/{session_id}")

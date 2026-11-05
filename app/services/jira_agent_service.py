@@ -259,6 +259,7 @@ def conversation_view(conn: sqlite3.Connection, user: dict, conversation: dict) 
     return {
         **{k: v for k, v in conversation.items() if k not in ("execution_config_json", "execution_snapshot_json")},
         "execution": jira_execution.configuration(conversation),
+        "executor_backend": loads_json(conversation.get('executor_binding_json') or '{}', {}).get('backend', 'codex'),
         "execution_snapshot": loads_json(conversation.get("execution_snapshot_json", ""), {}),
         "machines_used": loads_json(latest.get("machines_used_json", "[]"), []) if latest else [],
         "state": _state(conversation, latest),
@@ -643,18 +644,44 @@ async def _finish_close(conn, conversation, reason, running_turn_id):
     runner.schedule_archive(conversation["id"])
 
 
-async def list_models(user: dict, group_name: str) -> dict:
+def execution_group(user: dict, group: domain.AgentGroup, backend: str = '') -> domain.AgentGroup:
+    if backend and backend != group.executor_backend and not _is_rm(user):
+        raise AuthzError('只有 RM 可以选择执行后端')
+    return jira_executor.select(group, backend)
+
+
+def list_executors(user: dict, group_name: str) -> dict:
+    if not _is_rm(user):
+        raise AuthzError('只有 RM 可以选择执行后端')
+    group = runner_module.load_groups().get(group_name)
+    if group is None:
+        raise ValueError('数字员工组不存在')
+    return {'executors': jira_executor.choices(group), 'default_executor': group.executor_backend}
+
+
+async def list_models(user: dict, group_name: str, executor_backend: str = '', conversation_id: str = '') -> dict:
     if not _is_rm(user):
         raise AuthzError("只有 RM 可以选择模型和 effort")
-    return (await _model_catalog(group_name)).view()
+    conversation = None
+    if conversation_id:
+        with open_db() as conn:
+            conversation = _get_visible(conn, user, conversation_id)
+        if conversation['agent_group'] != group_name:
+            raise ApiError(409, '对话所属组不一致')
+    return (await _model_catalog(group_name, conversation, executor_backend)).view()
 
 
-async def _model_catalog(group_name: str, conversation: dict | None = None) -> jira_agent_models.ModelCatalog:
+async def _model_catalog(group_name: str, conversation: dict | None = None,
+                         executor_backend: str = '') -> jira_agent_models.ModelCatalog:
     group = runner_module.load_groups().get(group_name)
     if group is None:
         raise ValueError("数字员工组不存在")
     if conversation is not None:
         group = jira_executor.for_conversation(group, conversation)
+        if executor_backend and executor_backend != group.executor_backend:
+            raise ApiError(409, '同一对话固定执行后端，切换请新建对话')
+    else:
+        group = jira_executor.select(group, executor_backend)
     try:
         async with jira_executor.create_client(group) as client:
             return await jira_agent_models.read_catalog(client, group)
@@ -671,7 +698,10 @@ async def _model_choice(
         raise AuthzError("只有 RM 可以选择服务商、模型和 effort")
     if fixed_provider and provider and provider != fixed_provider:
         raise ApiError(409, "同一对话固定服务商，切换 GPT/DeepSeek 请新建对话")
-    catalog = await _model_catalog(group_name, conversation)
+    backend = (body.get('executor_backend') or '').strip()
+    if backend and not _is_rm(user):
+        execution_group(user, runner_module.load_groups()[group_name], backend)
+    catalog = await _model_catalog(group_name, conversation, backend)
     provider = fixed_provider or provider or catalog.default_provider
     model, effort = catalog.select(provider, model, effort)
     return model, effort, provider
@@ -723,6 +753,7 @@ async def handover(user: dict, body: dict) -> dict:
     uploads = _decode_uploads(body.get("files"))
     post_comment = False
     group = domain.group_for_issue(runner_module.load_groups(), issue["components"])
+    group = execution_group(user, group, body.get('executor_backend', ''))
 
     model, effort, provider = await _model_choice(user, group.name, body)
     conn = open_db()
@@ -824,6 +855,10 @@ async def send_message(user: dict, conversation_id: str, body: dict) -> dict:
 
         previous = repo.latest_turn(conn, conversation_id) or {}
         post_comment = False
+        if body.get('executor_backend'):
+            bound = jira_executor.for_conversation(runner_module.load_groups()[conversation['agent_group']], conversation)
+            if body['executor_backend'] != bound.executor_backend:
+                raise ApiError(409, '同一对话固定执行后端，切换请新建对话')
         changing_model = any(key in body for key in ("model", "effort", "model_provider"))
         if changing_model:
             if not _is_rm(user):

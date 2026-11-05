@@ -48,7 +48,7 @@
 
 网站现有队列可通过 `[jira_agent:<组>] EXECUTOR_BACKEND = codex | opencode` 选择默认执行后端；缺省仅为兼容历史 Codex 配置。OpenCode 连接项见 `release_system.conf.example`，不会通过改 WebSocket 地址自动切换协议。配置必须提供 HTTPS 地址、已获平台支持的后台认证、agent、provider、model 与工作目录。公司 CA 验证服务器证书，不代替平台账号或服务身份认证。AI Factory 的个人 API Key 使用 Bearer；Basic 仅用于平台另行提供的服务身份。
 
-新对话持久化后端、端点、工作目录根及 SSH 密钥路径、模型目录等非密钥配置，不保存凭据。调度、恢复、文件回收和删除按该绑定选择执行服务；端点发生变化时拒绝把旧 session 发到新实例。旧库在切换前必须备份，在原配置仍有效时为历史对话填入 `executor_binding_json`，并保留其 Codex 连接项。迁移工具 `deploy/jira-agent/bind_legacy_executors.py --database <库路径> --config <原配置路径>` 默认只预览；停站后加 `--apply --backup <新备份路径>` 才备份并写入，遇到活动任务、目录不匹配或已切换配置会拒绝。未绑定的旧对话在默认后端已改为 OpenCode 后不能执行；查看历史不受影响。历史 Codex 与新 OpenCode 会话不互相迁移。
+需要同时配置两种执行服务、在网页选择后端和模型时，见 [执行后端切换说明](jira-agent-executors.md)。新对话持久化后端、端点、工作目录根及 SSH 密钥路径、模型目录等非密钥配置，不保存凭据。调度、恢复、文件回收和删除按该绑定选择执行服务；端点发生变化时拒绝把旧 session 发到新实例。旧库在切换前必须备份，在原配置仍有效时为历史对话填入 `executor_binding_json`，并保留其 Codex 连接项。迁移工具 `deploy/jira-agent/bind_legacy_executors.py --database <库路径> --config <原配置路径>` 默认只预览；停站后加 `--apply --backup <新备份路径>` 才备份并写入，遇到活动任务、目录不匹配或已切换配置会拒绝。未绑定的旧对话在默认后端已改为 OpenCode 后不能执行；查看历史不受影响。历史 Codex 与新 OpenCode 会话不互相迁移。
 
 普通工单和测试任务的详情中，在原生会话创建后显示“在 OpenCode 中查看”，点击后在新标签页打开该任务的原生对话，无需手动添加项目目录。链接按对话保存的实例地址、工作目录和 session ID 生成，不跟随默认执行后端切换，也不携带 API Token；浏览器仍使用 AI Factory 自身登录和权限。历史 Codex 对话、尚未创建原生会话的任务不显示入口。按钮位于处理过程折叠区域之外，链接变化通过现有事件轮询触发刷新。
 

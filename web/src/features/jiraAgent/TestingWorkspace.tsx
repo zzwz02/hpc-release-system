@@ -196,13 +196,13 @@ export function TestingWorkspace() {
       {configuring && <>
         {(options.data?.groups.length ?? 0) > 1 && <label>分析组<select aria-label="分析组" value={group?.name ?? ""} onChange={(event) => { setGroupName(event.target.value); setMachine(defaultExecution()); setSelection({}); }}>{options.data?.groups.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}
         {group && <MachineChoice key={group.name} agentGroup={group.name} initialValue={machine ?? undefined} disabled={busy} onChange={setMachine} />}
-        {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy}
+        {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy || uploading}
           hint="设置应用于下一次提交的整批测试。" />}
         <p className="hint">使用分析服务当前的 skill。</p>
         <div className="dialog-actions"><button className="btn primary" disabled={machine === null || !group} onClick={() => setConfiguring(false)}>完成</button></div>
       </>}
     </TestDialog>
-    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog agentGroup={group.name} execution={machine}
+    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog key={selection.executor_backend} executorBackend={selection.executor_backend} agentGroup={group.name} execution={machine}
       context={{ kind: "suite", case_ids: pending.current }} onReady={submission => start(pending.current, submission)} onClose={() => setUploading(false)} />}
 
   </section>;
@@ -248,7 +248,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     <TestingEvaluation run={run} refresh={refresh} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
     <details className="test-run-config"><summary>本次配置</summary>
-      <p>{batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
+      <p>执行后端：{batch.config.executor_backend === "opencode" ? "OpenCode" : "Codex"} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
       <p>选机方式：{batch.config.execution?.targets.map(t => t.target).join("、") || batch.config.machine || "agent 自动选择机器"}</p>
       {(run.machines_used?.length || run.machine_used) && <p>实际执行机器：{run.machines_used?.join("、") || run.machine_used}</p>}
       <p>{batch.config.skill_source === "analysis_service" ? "skill 服务快照" : "skill 仓库提交"}：<code>{batch.config.skill_source === "analysis_service" ? batch.config.skill_sha256 : batch.config.skill_commit}</code></p>
