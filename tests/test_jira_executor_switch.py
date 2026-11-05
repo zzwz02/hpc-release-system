@@ -43,7 +43,8 @@ SSH_KEY_PATH = {native.root}/ssh/key
     (native.root / 'ssh').mkdir()
     (native.root / 'ssh/key.pub').write_bytes(PUBKEY)
     native.providers['all'] += [
-        {'id': 'moonshot', 'name': 'Moonshot', 'models': {'kimi-test': {'name': 'Kimi test'}}},
+        {'id': 'moonshot', 'name': 'Moonshot', 'models': {'kimi-test': {'name': 'Kimi test',
+         'variants': {'low': {'effort': 'low'}, 'high': {'effort': 'high'}, 'max': {'effort': 'max'}}}}},
         {'id': 'offline', 'models': {'unavailable': {}}},
     ]
     native.providers['connected'].append('moonshot')
@@ -89,15 +90,18 @@ def test_tasks_route_models_files_and_continuations_to_bound_backend(env, native
     catalog = env.client.get('/api/jira-agent/models?group=HPC&executor_backend=opencode').json()
     assert {p['id']: p['name'] for p in catalog['providers']} == {'litellm': 'MetaX LLM', 'moonshot': 'Moonshot'}
     assert {m['model'] for m in catalog['models']} == {'deepseek', 'kimi-test'}
+    kimi = next(m for m in catalog['models'] if m['model'] == 'kimi-test')
+    assert [e['reasoningEffort'] for e in kimi['supportedReasoningEfforts']] == ['default', 'low', 'high', 'max']
     codex = _handover(env, 'MC3-1', executor_backend='codex')['conversation']
     assert _latest(_wait(env, codex['id'], _done))['status'] == 'completed'
-    native_task = _handover(env, 'MC3-2', executor_backend='opencode', model_provider='moonshot',
+    native_task = _handover(env, 'MC3-2', executor_backend='opencode', model_provider='moonshot', effort='max',
                             files=[{'filename': 'input.txt', 'content_base64': 'dGVzdA=='}])['conversation']
     done = _wait(env, native_task['id'], _done, timeout=30)
     assert _latest(done)['status'] == 'completed', _latest(done)
     assert done['conversation']['executor_backend'] == 'opencode'
     assert done['conversation']['model_provider'] == 'moonshot'
     assert native.prompts[-1]['model'] == {'providerID': 'moonshot', 'modelID': 'kimi-test'}
+    assert native.prompts[-1]['variant'] == 'max' and _latest(done)['effort'] == 'max'
     assert (Path(native_task['workspace']) / 'uploads/input.txt').read_bytes() == b'test'
     assert 'test-token' not in json.dumps(done) and not env.jira.comments
     switch_default(env, 'opencode')
@@ -109,11 +113,13 @@ def test_tasks_route_models_files_and_continuations_to_bound_backend(env, native
     assert env.client.get(query).json()['default_provider'] == 'openai'
     assert env.client.get(query + '&executor_backend=opencode').status_code == 409
     for task in (codex, native_task):
-        response = env.client.post(f"/api/jira-agent/conversations/{task['id']}/messages", json={'text': '继续'})
+        body = {'text': '继续', **({'effort': 'high'} if task is native_task else {})}
+        response = env.client.post(f"/api/jira-agent/conversations/{task['id']}/messages", json=body)
         assert response.status_code == 200, response.text
         value = _wait(env, task['id'], lambda d: _done(d) and _latest(d)['seq'] == 2, timeout=30)
         assert _latest(value)['status'] == 'completed', _latest(value)
     assert len(native.sessions) == 1 and len(native.prompts) == 2
+    assert native.prompts[-1]['variant'] == 'high'
     assert env.fake.turns == 2
     reject = env.client.post(f"/api/jira-agent/conversations/{codex['id']}/messages",
                              json={'text': '换后端', 'executor_backend': 'opencode'})

@@ -361,6 +361,41 @@ def test_sessions_results_followup_reconnect_and_abort(native):
     asyncio.run(run())
 
 
+def test_native_variants_are_filtered_and_default_does_not_send_variant(native):
+    native.providers['all'][0]['models']['deepseek']['variants'] = {
+        'low': {'effort': 'low', 'internal': 'must-not-be-exposed'},
+        'max': {'effort': 'max'}, 'hidden': {'disabled': True},
+        'default': {}, 'invalid': None,
+    }
+    async def run():
+        async with native.client() as client:
+            models = await client.list_models()
+            assert [v['reasoningEffort'] for v in models[0]['supportedReasoningEfforts']] == ['default', 'low', 'max']
+            assert 'must-not-be-exposed' not in json.dumps(models)
+            thread = await client.start_thread(cwd=str(native.root))
+            for effort in ['low', 'max', 'default', '']:
+                await client.start_turn(thread['id'], 'synthetic task', effort=effort)
+                if effort in ('', 'default'):
+                    assert 'variant' not in native.prompts[-1]
+                else:
+                    assert native.prompts[-1]['variant'] == effort
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('effort', ['hidden', 'unknown'])
+def test_unknown_or_disabled_variant_is_rejected_before_writing(native, effort):
+    native.providers['all'][0]['models']['deepseek']['variants'] = {'hidden': {'disabled': True}}
+    async def run():
+        async with native.client() as client:
+            thread = await client.start_thread(cwd=str(native.root))
+            with pytest.raises(CodexAppServerError, match='不支持该推理档位'):
+                await client.start_turn(thread['id'], 'must not submit', effort=effort)
+            assert not native.prompts
+            assert not (native.root / 'HANDOFF.md').exists()
+            assert not native.sessions[thread['id']]['metadata']['jira_website']['turns']
+    asyncio.run(run())
+
+
 def test_completion_between_message_snapshot_and_status_is_not_interrupted(native):
     native.hold = True
 

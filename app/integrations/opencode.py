@@ -79,6 +79,15 @@ sys.stdin.buffer.readline()
 '''
 
 
+def _variant_names(model):
+    variants = model.get('variants')
+    if not isinstance(variants, dict):
+        return []
+    return [name for name, options in variants.items()
+            if isinstance(name, str) and name and name != 'default'
+            and isinstance(options, dict) and not options.get('disabled')]
+
+
 class OpenCodeClient:
     supports_steer = False  # prompt_async has no atomic expected-turn guard.
 
@@ -381,7 +390,9 @@ class OpenCodeClient:
         return [{'model': key, 'provider': p['id'], 'displayName': value.get('name') or key,
                  'isDefault': response.get('default', {}).get(p['id']) == key,
                  'defaultReasoningEffort': 'default', 'supportedReasoningEfforts': [
-                     {'reasoningEffort': 'default', 'description': '由 OpenCode 模型配置决定'}]}
+                     {'reasoningEffort': 'default', 'description': '由 OpenCode 模型配置决定'},
+                     *[{'reasoningEffort': variant, 'description': 'OpenCode 模型档位：' + variant}
+                       for variant in _variant_names(value)]]}
                 for p in response['all'] if p['id'] in response['connected']
                 for key, value in p['models'].items()]
 
@@ -421,14 +432,20 @@ class OpenCodeClient:
         await self._api('PATCH', f'/session/{thread_id}', {'time': {'archived': int(time.time() * 1000)}})
 
     async def start_turn(self, thread_id, text, *, output_schema=None, model='', effort='', **kwargs):
-        if effort not in ('', 'default'):
-            raise CodexAppServerError('OpenCode 当前适配只支持模型默认推理设置')
         await self.resume_thread(thread_id)
         if thread_id in await self._api('GET', '/session/status'):
             raise CodexAppServerError('OpenCode 会话仍在运行，不能重复提交')
+        meta = self._session['metadata']['jira_website']
+        selected_model = model or meta['model']
+        if effort not in ('', 'default'):
+            catalog = await self._api('GET', '/provider')
+            provider = next((p for p in catalog['all'] if p['id'] == meta['provider']
+                             and p['id'] in catalog['connected']), None)
+            selected = (provider or {}).get('models', {}).get(selected_model, {})
+            if effort not in _variant_names(selected):
+                raise CodexAppServerError('OpenCode 所选模型不支持该推理档位，请刷新模型列表')
         mid = 'msg_' + f'{int(time.time() * 1000):012x}' + secrets.token_hex(8)
         result_path = f'artifacts/results/{mid}.json'
-        meta = self._session['metadata']['jira_website']
         await self.write_file(self.directory + '/HANDOFF.md', (meta['instructions'] + '\n\n' + text).encode())
         meta['turns'][mid] = {'result_path': result_path, 'started': time.time(), 'schema': output_schema or {}}
         await self._api('PATCH', f'/session/{thread_id}', {'metadata': self._session['metadata']})
@@ -437,7 +454,8 @@ class OpenCodeClient:
             instruction += '\n结果必须满足以下 schema：\n' + json.dumps(output_schema, ensure_ascii=False)
         await self._api('POST', f'/session/{thread_id}/prompt_async', {
             'messageID': mid, 'agent': self.agent,
-            'model': {'providerID': meta['provider'], 'modelID': model or meta['model']},
+            'model': {'providerID': meta['provider'], 'modelID': selected_model},
+            **({'variant': effort} if effort not in ('', 'default') else {}),
             'system': meta['instructions'], 'parts': [{'type': 'text', 'text': text + instruction}]})
         self._watch(thread_id, mid)
         return {'id': mid, 'status': 'inProgress'}

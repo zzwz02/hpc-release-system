@@ -58,7 +58,7 @@ OpenCode 通过原生 session API 执行；每次 prompt 的用户 message ID �
 
 文件与命令使用原生 PTY；传输数据经 stdin 的 Base64 帧保留二进制和末尾换行，避免 `/file/content` 的文本转换与操作系统 argv 长度限制。命令包装有服务端超时，PTY 输入等待与结果回收也有限时；只清理本客户端创建的 PTY。OpenCode 镜像仍需有完整 python3、timeout、SSH 工具及可用的专用 SSH 密钥。现有执行机器预检查、公钥上传、网站权限与 Jira 评论开关继续有效，不将平台容器默认当作 HPC 执行机。
 
-当前限制：运行中追加消息返回 409，要求本轮结束后续办；原生 `prompt_async` 尚未验证与 Codex `expectedTurnId` 相同的原子追加语义。模型 effort 仅显示默认设置。知识学习与自动评价仍使用独立 Codex 服务，其动态工具、只读隔离不在本次替换范围内。session 的目录及工具权限规则不等于操作系统级多租户隔离。
+当前限制：运行中追加消息返回 409，要求本轮结束后续办；原生 `prompt_async` 尚未验证与 Codex `expectedTurnId` 相同的原子追加语义。模型 effort 显示原生模型目录声明的 `variants`，未声明时只有默认设置；选择值经校验后作为 `variant` 传给原生会话，具体参数由 OpenCode 模型配置决定。知识学习与自动评价仍使用独立 Codex 服务，其动态工具、只读隔离不在本次替换范围内。session 的目录及工具权限规则不等于操作系统级多租户隔离。
 
 本地验证使用真实 HTTP/WebSocket 接口替身与临时 PTY，覆盖网站上传、两轮续办、取消、消息回读、结果与二进制回收、认证重定向拒绝、schema 失败、旧结果拒绝与路径逃逸。模型、Jira 和 SSH 目标在测试中是替身；这不能替代 AI Factory、公司 SSH 机器和重启场景的真实验收。
 
