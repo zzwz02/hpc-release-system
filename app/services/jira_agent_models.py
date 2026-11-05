@@ -112,12 +112,14 @@ async def read_catalog(client: CodexAppServerClient, group: AgentGroup) -> Model
             available = [m for m in models if m['provider'] == provider]
             if not available:
                 continue
-            default = (group.model or settings['model']) if provider == default_provider else next(
-                (m['model'] for m in default_models if m['provider'] == provider and m.get('isDefault')), available[0]['model'])
+            default = (group.model or settings['model']) if provider == default_provider else (
+                details.get('default_model') or next(
+                    (m['model'] for m in default_models if m['provider'] == provider and m.get('isDefault')), available[0]['model']))
             if default not in {m['model'] for m in available}:
                 raise ValueError('默认模型不在 OpenCode 模型列表中，请检查 MODEL 配置')
             providers.append({'id': provider, 'name': details['name'],
-                              'default_model': default, 'default_effort': 'default'})
+                              'default_model': default, 'default_effort': next(
+                                  m['defaultReasoningEffort'] for m in available if m['model'] == default)})
         catalog = ModelCatalog(models, providers, default_provider, [])
         catalog.provider(default_provider)
         return catalog

@@ -151,6 +151,30 @@ def test_ssh_authorization_and_preflight_cannot_cross_backends(env, native, monk
     assert env.client.get('/api/jira-agent/models?group=HPC&executor_backend=codex').status_code == 200
 
 
+def test_native_config_defaults_drive_provider_and_effort_without_changing_site_default(env, native, monkeypatch):
+    configure(env, native, monkeypatch)
+    env.as_user('carol')
+    switch_default(env, 'opencode')
+    kimi = next(p for p in native.providers['all'] if p['id'] == 'moonshot')
+    kimi['models']['new-kimi'] = {'name': 'New Kimi', 'options': {'effort': 'max'},
+                                'variants': {'high': {'effort': 'high'}, 'max': {'effort': 'max'}}}
+    native.config['model'] = 'moonshot/new-kimi'
+    native.config['private'] = 'must-not-be-exposed'
+    default = native.providers['all'][0]['models']['deepseek']
+    default.update(options={'reasoningEffort': 'max'}, variants={'max': {'reasoningEffort': 'max'}})
+    catalog = env.client.get('/api/jira-agent/models?group=HPC&executor_backend=opencode').json()
+    assert catalog['default_provider'] == 'litellm' and catalog['default_model'] == 'deepseek'
+    assert catalog['default_effort'] == 'max'
+    other = next(p for p in catalog['providers'] if p['id'] == 'moonshot')
+    assert (other['default_model'], other['default_effort']) == ('new-kimi', 'max')
+    assert 'must-not-be-exposed' not in json.dumps(catalog)
+    task = _handover(env, 'MC3-2', executor_backend='opencode', model_provider='moonshot')['conversation']
+    done = _wait(env, task['id'], _done, timeout=30)
+    assert _latest(done)['status'] == 'completed'
+    assert (_latest(done)['model'], _latest(done)['effort']) == ('new-kimi', 'max')
+    assert native.prompts[-1]['model']['modelID'] == 'new-kimi' and native.prompts[-1]['variant'] == 'max'
+
+
 def test_pending_suite_keeps_selected_backend_after_default_changes(setup, native, monkeypatch):
     env, _, _, case = setup
     configure(env, native, monkeypatch)

@@ -42,6 +42,7 @@ class NativeServer:
         self.redirect = False
         self.result = {'answer': 'file result'}
         self.result_mode = 'valid'
+        self.config = {'model': 'litellm/deepseek'}
         self.providers = {'connected': ['litellm'], 'all': [{'id': 'litellm', 'models': {'deepseek': {'name': 'DeepSeek'}}}], 'default': {'litellm': 'deepseek'}}
         self.bin = root / 'bin'
         self.bin.mkdir()
@@ -65,6 +66,10 @@ class NativeServer:
         @app.get('/provider')
         async def providers():
             return self.providers
+
+        @app.get('/config')
+        async def config():
+            return self.config
 
         @app.post('/session')
         async def create(request: Request):
@@ -362,6 +367,7 @@ def test_sessions_results_followup_reconnect_and_abort(native):
 
 
 def test_native_variants_are_filtered_and_default_does_not_send_variant(native):
+    native.providers['all'][0]['models']['deepseek']['options'] = {'reasoningEffort': 'max'}
     native.providers['all'][0]['models']['deepseek']['variants'] = {
         'low': {'effort': 'low', 'internal': 'must-not-be-exposed'},
         'max': {'effort': 'max'}, 'hidden': {'disabled': True},
@@ -370,6 +376,7 @@ def test_native_variants_are_filtered_and_default_does_not_send_variant(native):
     async def run():
         async with native.client() as client:
             models = await client.list_models()
+            assert models[0]['defaultReasoningEffort'] == 'max'
             assert [v['reasoningEffort'] for v in models[0]['supportedReasoningEfforts']] == ['default', 'low', 'max']
             assert 'must-not-be-exposed' not in json.dumps(models)
             thread = await client.start_thread(cwd=str(native.root))

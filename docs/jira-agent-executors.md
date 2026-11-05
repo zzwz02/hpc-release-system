@@ -15,6 +15,8 @@
 
 「已连接」表示实例已有服务商配置，不等于所有模型都经过推理实测。网络、额度、模型权限仍由相应模型服务决定。
 
+OpenCode 的模型 `options.reasoningEffort` 或 `options.effort` 与已声明的 variant 匹配时，网站将其显示并采用为默认档位。额外服务商的默认模型优先读取原生 `/config` 的 `model`；网站默认服务商及其默认模型仍由执行 profile 决定，因此可以让网站默认 MetaX LLM，同时让切换到 Kimi Code 时默认选中其指定模型。
+
 ## 配置两个执行服务
 
 `release_system.conf` 中，`[jira_agent:HPC]` 保留工单归属、机器检查、超时和并发等共同规则，并指定默认后端。连接地址、认证、工作目录、SSH 密钥路径和模型配置分别放在 `[jira_executor:HPC:codex]`、`[jira_executor:HPC:opencode]`。

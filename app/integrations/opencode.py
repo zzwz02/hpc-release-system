@@ -88,6 +88,14 @@ def _variant_names(model):
             and isinstance(options, dict) and not options.get('disabled')]
 
 
+def _default_effort(model):
+    options = model.get('options') or {}
+    for key in ('reasoningEffort', 'effort'):
+        if options.get(key) in _variant_names(model):
+            return options[key]
+    return 'default'
+
+
 class OpenCodeClient:
     supports_steer = False  # prompt_async has no atomic expected-turn guard.
 
@@ -378,8 +386,11 @@ class OpenCodeClient:
 
     async def model_settings(self, cwd):
         response = await self._api('GET', '/provider', directory=cwd)
+        config = await self._api('GET', '/config', directory=cwd)
+        configured_provider, _, configured_model = (config.get('model') or '').partition('/')
         return {'provider': self.provider, 'model': self.model, 'effort': 'default',
-                'providers': {p['id']: {'name': 'MetaX LLM' if p['id'] == 'litellm' else p.get('name') or p['id']}
+                'providers': {p['id']: {'name': 'MetaX LLM' if p['id'] == 'litellm' else p.get('name') or p['id'],
+                                       'default_model': configured_model if p['id'] == configured_provider else ''}
                               for p in response['all'] if p['id'] in response['connected']}}
 
     async def list_models(self):
@@ -389,7 +400,7 @@ class OpenCodeClient:
             raise CodexAppServerError('OpenCode 配置的模型服务商未连接')
         return [{'model': key, 'provider': p['id'], 'displayName': value.get('name') or key,
                  'isDefault': response.get('default', {}).get(p['id']) == key,
-                 'defaultReasoningEffort': 'default', 'supportedReasoningEfforts': [
+                 'defaultReasoningEffort': _default_effort(value), 'supportedReasoningEfforts': [
                      {'reasoningEffort': 'default', 'description': '由 OpenCode 模型配置决定'},
                      *[{'reasoningEffort': variant, 'description': 'OpenCode 模型档位：' + variant}
                        for variant in _variant_names(value)]]}
