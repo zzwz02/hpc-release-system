@@ -86,6 +86,8 @@ class FakeCodex:
         self.remove_failure = False
         self.threads = 0
         self.turns = 0
+        self.usage_updates = False
+        self.usage_by_turn = {}
         self.turn_state: dict[str, dict] = {}  # turn id -> Turn as thread/turns/list returns it
         self.thread_turns: dict[str, list[str]] = {}
         # command/exec: tty processes ask for a password (ssh-copy-id); other
@@ -365,6 +367,19 @@ class FakeCodex:
             state.update(status="failed", error={"message": "The model is at capacity"})
             await self._send(thread_id, {"method": "turn/completed", "params": {"threadId": thread_id, "turn": dict(state)}})
 
+        async def usage(multiplier):
+            if not self.usage_updates:
+                return
+            self.usage_by_turn[turn_id] = {key: value * multiplier for key, value in {
+                'inputTokens': 50, 'outputTokens': 20, 'totalTokens': 70,
+                'cachedInputTokens': 15, 'cacheWriteInputTokens': 5, 'reasoningOutputTokens': 10}.items()}
+            total = {key: sum(self.usage_by_turn.get(t, {}).get(key, 0) for t in self.thread_turns[thread_id])
+                     for key in self.usage_by_turn[turn_id]}
+            # The protocol sends cumulative snapshots, including duplicate updates.
+            for _ in range(2):
+                await notify('thread/tokenUsage/updated', {'tokenUsage': {'total': total, 'last': self.usage_by_turn[turn_id]}})
+
+        await usage(1)
         if plan in ("cyber_warning", "cyber_error", "cyber_failed"):
             message = "Your request was flagged for potential cybersecurity risk."
             if plan == "cyber_failed":
@@ -417,6 +432,7 @@ class FakeCodex:
             }}
             await notify("item/completed", {"item": {"type": "agentMessage", "id": f"final_{turn_id}", "text": 'invalid JSON' if plan == 'invalid_result' else json.dumps(result, ensure_ascii=False), "phase": "final_answer"}, "completedAtMs": 4})
             status = "completed"
+        await usage(2)
         state["status"] = status
         await self._send(thread_id, {"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": status, "items": [], "error": None}}})
 

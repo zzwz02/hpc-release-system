@@ -25,6 +25,7 @@ import httpx
 import websockets
 
 from app.domain.result_schema import check as check_result_schema
+from app.domain.jira_usage import opencode_usage
 from app.integrations.codex_app_server import CodexAppServerError, CodexTransportError
 
 _MAX_BYTES = 64 * 1024 * 1024
@@ -478,6 +479,16 @@ class OpenCodeClient:
         await self._api('POST', f'/session/{thread_id}/abort')
         self._watch(thread_id, turn_id)
 
+    async def read_session_usage(self, thread_id):
+        """Read retained accounting only; never start/resume a model generation."""
+        await self.resume_thread(thread_id)
+        messages = await self._api('GET', f'/session/{thread_id}/message')
+        bound = self._session['metadata']['jira_website']['turns']
+        users = [m['info']['id'] for m in messages if m['info']['role'] == 'user' and m['info']['id'] in bound]
+        usage = opencode_usage(messages, bound)
+        busy = thread_id in await self._api('GET', '/session/status')
+        return {'usage': usage, 'remote_turn_id': users[-1] if users else '', 'busy': busy}
+
     async def list_turns(self, thread_id, *, limit=1, items_view='full'):
         await self.resume_thread(thread_id)
         # Read activity first: an older message snapshot followed by a newer
@@ -487,6 +498,7 @@ class OpenCodeClient:
         messages = await self._api('GET', f'/session/{thread_id}/message')
         meta = self._session['metadata']['jira_website']
         users = [m for m in messages if m['info']['role'] == 'user' and m['info']['id'] in meta['turns']]
+        usage = opencode_usage(messages, meta['turns'])
         turns = []
         for user in reversed(users[-limit:]):
             uid = user['info']['id']
@@ -524,7 +536,7 @@ class OpenCodeClient:
                     else:
                         items.append({'id': uid + ':result', 'type': 'agentMessage', 'text': text})
             turns.append({'id': uid, 'status': status, 'startedAt': user['info']['time']['created'] / 1000,
-                'items': items, 'failure_kind': failure_kind,
+                'items': items, 'failure_kind': failure_kind, 'sessionUsage': usage,
                 'error': {'message': (error or {}).get('data', {}).get('message', '')}})
             if status == 'inProgress':
                 self._watch(thread_id, uid)
@@ -558,6 +570,9 @@ class OpenCodeClient:
                     turns = await self.list_turns(thread_id)
                     target = next((t for t in turns if t['id'] == turn_id), None)
                     if target:
+                        if target.get('sessionUsage') is not None:
+                            self._events.put_nowait({'method': 'session/usage', 'params': {
+                                'threadId': thread_id, 'turnId': turn_id, 'usage': target['sessionUsage']}})
                         for item in target['items']:
                             digest = json.dumps(item, sort_keys=True)
                             if self._seen.get(item['id']) == digest:

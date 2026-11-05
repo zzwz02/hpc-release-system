@@ -7,6 +7,7 @@ import { Markdown } from "../../components/Markdown";
 import { toast } from "../../lib/toast";
 import { TestingEvaluation } from "./TestingEvaluation";
 import { TestingRecords } from "./TestingRecords";
+import { TestingMetrics } from "./TestingMetrics";
 import { TestingImport } from "./TestingImport";
 import { ConversationBody } from "./JiraAgentPage";
 import { MachineChoice } from "./MachineChoice";
@@ -15,7 +16,7 @@ import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
 import { cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
 import {
   getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun,
-  exportTestPackage, previewTestPackage,
+  exportTestPackage, previewTestPackage, refreshTestUsage,
   type CaseDraft, type CaseVersion, type ReviewDecision, type TestBatch, type TestRun, type TestInput,
 } from "./jiraTestingApi";
 
@@ -236,6 +237,11 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     try { await resumeTestRun(run.conversation_id, run.turn_id); refresh(); }
     catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
   }
+  async function refreshUsage() {
+    setBusy(true);
+    try { await refreshTestUsage(run.conversation_id); refresh(); }
+    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+  }
   return <section id="test-run-detail" className="test-run-detail" aria-label="测试详情">
     <div className="test-run-heading test-detail-heading"><h3>{title}</h3><div className="actions">
       {run.can_resume && <button className="btn primary sm" disabled={busy} onClick={() => void resume()}>{busy ? "正在提交…" : "继续执行"}</button>}
@@ -243,6 +249,10 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
       <button className="test-text-button" onClick={close}>收起详情</button></div>
     </div>
     <RunReview run={run} refresh={refresh} draft={review} update={setReview} />
+    <TestingMetrics metrics={run.metrics} />
+    {batch.config.executor_backend === "opencode" && !["queued", "running"].includes(run.status)
+      && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
+        {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
     {run.error && (run.can_resume ? <details className="jira-agent-warning"><summary>模型调用或响应处理失败，可继续执行</summary><p>{run.error}</p></details>
       : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
     <TestingEvaluation run={run} refresh={refresh} />

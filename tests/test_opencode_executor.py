@@ -42,6 +42,7 @@ class NativeServer:
         self.redirect = False
         self.result = {'answer': 'file result'}
         self.result_mode = 'valid'
+        self.report_tokens = True
         self.config = {'model': 'litellm/deepseek'}
         self.providers = {'connected': ['litellm'], 'all': [{'id': 'litellm', 'models': {'deepseek': {'name': 'DeepSeek'}}}], 'default': {'litellm': 'deepseek'}}
         self.bin = root / 'bin'
@@ -210,6 +211,8 @@ class NativeServer:
             path.write_text('not JSON' if self.result_mode == 'invalid_json' else json.dumps(self.result))
             Path(self.sessions[sid]['directory'], 'artifacts/fix.patch').write_bytes(b'patch\x00\n')
         self.messages[sid].append({'info': {'id': 'assistant_' + mid, 'role': 'assistant', 'parentID': mid,
+            **({'tokens': {'input': 100, 'output': 20, 'reasoning': 30, 'cache': {'read': 40, 'write': 10}}}
+               if self.report_tokens else {}),
             'time': {'created': time.time() * 1000, 'completed': time.time() * 1000}, 'finish': 'stop',
             **({'error': {'name': 'MessageAbortedError', 'data': {'message': 'aborted'}}} if aborted else {})},
             'parts': [{'id': 'part_' + mid, 'type': 'text', 'text': 'This final prose is deliberately not JSON.'}]})
@@ -631,6 +634,8 @@ def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native
     initial = _wait(env, cid, _done, timeout=30)
     failed = _latest(initial)
     assert failed['status'] == 'failed' and failed['failure_kind'] == 'response', failed
+    stats = env.client.get(f'/api/jira-agent/testing/cases/{case["id"]}/batches').json()['batches'][0]['runs'][0]['metrics']
+    assert stats['tokens']['total_tokens'] == 200
     assert any(e['kind'] == 'agent_message' and 'deliberately' in e['payload'].get('text', '')
                for e in initial['events'])
     workspace = Path(initial['conversation']['workspace'])
@@ -657,6 +662,30 @@ def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native
     assert done['turns'][:-1] == previous_attempts
     assert done['conversation']['thread_id'] == initial['conversation']['thread_id']
     assert len(native.sessions) == 1 and len(native.prompts) == 2
+    stats = env.client.get(f'/api/jira-agent/testing/cases/{case["id"]}/batches').json()['batches'][0]['runs'][0]['metrics']
+    assert stats['tokens']['total_tokens'] == 400 and stats['tokens']['status'] == 'reported'
+    assert stats['tokens']['input_tokens'] == 300 and stats['tokens']['output_tokens'] == 100
+    assert stats['duration_seconds'] is not None
+    # Historical backfill is accounting-only: no prompt or filesystem command.
+    from app.db.connection import transaction
+    with jira_agent_runner.open_db() as conn, transaction(conn):
+        conn.execute('DELETE FROM jira_agent_usage WHERE conversation_id=?', (cid,))
+    ptys, prompts = native.pty_count, len(native.prompts)
+    url = f'/api/jira-agent/testing/runs/{cid}/usage/refresh'
+    for _ in range(2):
+        response = env.client.post(url)
+        assert response.status_code == 200, response.text
+        assert response.json()['tokens']['total_tokens'] == 400
+    assert native.pty_count == ptys and len(native.prompts) == prompts
+    native.busy[done['conversation']['thread_id']] = {'type': 'busy'}
+    assert env.client.post(url).status_code == 409
+    native.busy.clear()
+    for message in native.messages[done['conversation']['thread_id']]:
+        message['info'].pop('tokens', None)
+    assert env.client.post(url).status_code == 409  # missing data must not erase the previous snapshot
+    assert env.client.get(f'/api/jira-agent/testing/cases/{case["id"]}/batches').json()['batches'][0]['runs'][0]['metrics']['tokens']['total_tokens'] == 400
+    env.as_user('alice')
+    assert env.client.post(url).status_code == 403
     assert {p: (workspace/p).read_bytes() for p in original_files} == original_files
     assert not calls and not env.jira.comments
 

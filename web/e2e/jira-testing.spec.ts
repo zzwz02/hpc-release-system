@@ -91,6 +91,7 @@ test("batch selection, AI verdict, optional review and foldable process share on
   const reviewedTitle = await rows(page).first().locator('td').first().innerText();
   await openRun(page);
   await expect(detail(page).getByTestId("jira-agent-result")).toHaveCount(1);
+  await detail(page).getByTestId("jira-agent-result").locator(":scope > summary").click();
   await expect(detail(page).locator('.test-result-evidence')).not.toHaveAttribute('open');
   await detail(page).locator('.test-result-evidence > summary').click();
   await expect(detail(page).locator('.test-result-evidence')).toContainText('PASS exit=0');

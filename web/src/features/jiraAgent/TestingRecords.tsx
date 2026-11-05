@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { durationLabel, tokensLabel } from "./testingMetrics";
 import { currentResult, resultLabel, suiteSummary, SUITE_LABELS, type TestBatch, type TestSuite } from "./jiraTestingApi";
 
 const STATUS: Record<string, string> = { queued: "排队中", running: "执行中", completed: "已完成", failed: "执行失败", cancelled: "已取消", interrupted: "已中断" };
@@ -28,7 +29,7 @@ export function TestingRecords({ records, caseId, suite, selected, selectSuite, 
       {suite.error && <p role="alert" className="jira-agent-warning">{suite.error}</p>}
     </div>}
     {!entries.length ? <p className="empty">尚无测试记录。勾选左侧用例后开始测试。</p> : <div className="test-table-wrap"><table className="test-runs-table test-case-runs" aria-label="测试记录">
-      <thead><tr><th>{caseId ? "测试时间" : "用例"}</th>{caseId && <th>测试配置</th>}<th>执行</th><th>评价</th><th>详情</th></tr></thead>
+      <thead><tr><th>{caseId ? "测试时间" : "用例"}</th>{caseId && <th>测试配置</th>}<th>执行</th><th>执行耗时</th><th>Token</th><th>评价</th><th>详情</th></tr></thead>
       <tbody>{entries.flatMap((item) => item.batch ? item.batch.runs.map((run) => {
         const active = ["queued", "running"].includes(run.status) || run.delivery_status === "collecting";
         const result = currentResult(run);
@@ -37,10 +38,11 @@ export function TestingRecords({ records, caseId, suite, selected, selectSuite, 
           <td className={caseId ? "" : "test-run-name"}>{caseId ? item.record.created_at : <strong>{item.title}</strong>}</td>
           {caseId && <td>{configuration(item.batch?.config)}</td>}
           <td><span className={`test-run-status ${active ? "test-running" : run.status === "failed" ? "test-failed" : "muted"}`}>{STATUS[run.status] ?? run.status}{run.delivery_status === "collecting" ? " · 回收文件中" : run.delivery_status === "incomplete" ? " · 交付不完整" : ""}</span></td>
+          <td>{durationLabel(run.metrics)}</td><td>{tokensLabel(run.metrics)}</td>
           <td className="test-run-verdict"><span className={`test-run-review pill ${{ pass: "ok", fail: "bad", partial: "warn" }[result.decision] ?? ""}`}>{active ? "—" : result.source === "system" && evaluating ? "初评中" : resultLabel(run)}</span></td>
           <td><button className="test-text-button" aria-expanded={selected === run.conversation_id} aria-controls="test-run-detail" onClick={() => selectRun(selected === run.conversation_id ? "" : run.conversation_id)}>{selected === run.conversation_id ? "收起" : "展开"}</button></td>
         </tr>;
-      }) : [<tr key={`${item.record.id}:${item.case_id}`}><td className={caseId ? "" : "test-run-name"}>{caseId ? item.record.created_at : item.title}</td>{caseId && <td>{suiteConfiguration(item.record)}</td>}<td>{item.record.status === "stopped" ? "已取消" : item.record.status === "failed" ? "准备失败" : "准备中"}</td><td>—</td><td>—</td></tr>])}</tbody>
+      }) : [<tr key={`${item.record.id}:${item.case_id}`}><td className={caseId ? "" : "test-run-name"}>{caseId ? item.record.created_at : item.title}</td>{caseId && <td>{suiteConfiguration(item.record)}</td>}<td>{item.record.status === "stopped" ? "已取消" : item.record.status === "failed" ? "准备失败" : "准备中"}</td><td>—</td><td>未记录</td><td>—</td><td>—</td></tr>])}</tbody>
     </table></div>}
     {children}
   </section>;

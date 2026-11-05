@@ -45,6 +45,7 @@ def main():
         settings.jira_testing_cases_dir.mkdir()
 
     fake = FakeCodex().start()
+    fake.usage_updates = True
     fake.files[f'{KEY_PATH}.pub'] = PUBKEY
     _write_conf(folder / 'runtime.conf', fake.url)
     with (folder / 'runtime.conf').open('a') as config:
@@ -97,6 +98,12 @@ def main():
         local = SimpleNamespace(conf=folder / 'runtime.conf', fake=fake)
         configure(local, native, patch)
     app = create_app()
+    @app.post('/api/_testing/clear-usage/{cid}')
+    def clear_usage(cid: str):
+        with connect_jira_agent(settings.jira_agent_database_url) as conn, transaction(conn):
+            conn.execute('DELETE FROM jira_agent_usage WHERE conversation_id=?', (cid,))
+        return {'ok': True}
+    app.router.routes.insert(0, app.router.routes.pop())
     if args.executors:
         @app.post('/api/_testing/executor-default')
         def executor_default(backend: str):

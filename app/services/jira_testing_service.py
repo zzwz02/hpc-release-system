@@ -8,6 +8,7 @@ from app.db.connection import transaction
 from app.domain import jira_testing as domain, jira_agent, jira_test_package, jira_execution
 from app.integrations import knowledge_service
 from app.repositories import jira_testing_repo as repo, jira_agent_repo as agent, jira_test_evaluation_repo as evaluations
+from app.repositories import jira_usage_repo
 from app.repositories.base import dumps_json, new_id
 from app.services import jira_agent_runner as execution
 from app.services.jira_agent_service import assignee_name, _model_choice, execution_group
@@ -39,6 +40,40 @@ def listing():
 def batches(case_id):
     with execution.open_db() as conn:
         return {'batches': repo.batches(conn, case_id)}
+
+
+async def refresh_usage(cid):
+    """Explicitly backfill retained native usage without rerunning the test."""
+    with execution.open_db() as conn:
+        conversation = agent.get_conversation(conn, cid)
+        if not conversation or conversation['source_kind'] != 'test':
+            raise ApiError(404, '测试运行不存在')
+        turn = agent.latest_turn(conn, cid)
+        if turn['status'] in ('queued', 'running'):
+            raise ApiError(409, '测试正在执行，用量会自动更新')
+        group = execution.load_groups().get(conversation['agent_group'])
+        if not group:
+            raise ApiError(409, '原执行服务尚未配置')
+        group = jira_executor.for_conversation(group, conversation)
+        if group.executor_backend != 'opencode' or not conversation['thread_id']:
+            raise ApiError(409, '仅支持从已绑定的 OpenCode 会话补录历史用量')
+    async with jira_executor.create_client(group, workspace=conversation['workspace']) as client:
+        snapshot = await client.read_session_usage(conversation['thread_id'])
+    if snapshot['busy']:
+        raise ApiError(409, 'OpenCode 会话仍在执行，请结束后再补录')
+    if snapshot['usage'] is None:
+        raise ApiError(409, 'OpenCode 未保留可用的 Token 数据，不能补录为零')
+    with execution.open_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        with transaction(conn):
+            latest = agent.latest_turn(conn, cid)
+            current = agent.get_conversation(conn, cid)
+            if (not current or current['thread_id'] != conversation['thread_id'] or not latest
+                    or latest['id'] != turn['id'] or latest['status'] in ('queued', 'running')):
+                raise ApiError(409, '测试状态已改变，请刷新后再试')
+            jira_usage_repo.save(conn, cid, conversation['thread_id'], snapshot['remote_turn_id'],
+                                 snapshot['usage'], finalized=True)
+            return jira_usage_repo.metrics(conn, cid)
 
 
 def resume(user, cid, turn_id):

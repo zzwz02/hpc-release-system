@@ -35,6 +35,7 @@ export const REVIEW_LABELS = {
 };
 export type ReviewDecision = Exclude<keyof typeof REVIEW_LABELS, "pending">;
 export interface TestRun {
+  metrics?: TestMetrics;
   conversation_id: string;
   turn_id?: string;
   can_resume?: boolean;
@@ -52,6 +53,22 @@ export interface TestRun {
   evaluation?: Evaluation | null;
   current?: { decision: string; source: "human" | "ai" | "system"; note: string };
   reviews: { current?: boolean; id: string; decision: ReviewDecision; note: string; reviewer: string; created_at: string }[];
+}
+export interface TestMetrics {
+  duration_seconds: number | null;
+  duration_partial: boolean;
+  running: boolean;
+  tokens: null | {
+    status: "reported" | "partial";
+    input_tokens: number | null;
+    output_tokens: number | null;
+    total_tokens: number | null;
+    cache_read_tokens: number | null;
+    cache_write_tokens: number | null;
+    reasoning_tokens: number | null;
+    sources: string[];
+    updated_at: string;
+  };
 }
 export interface TestBatch {
   id: string;
@@ -89,6 +106,7 @@ export const startTestBatch = (id: string, body: ModelSelection & {
 export const reviewTestRun = (id: string, decision: ReviewDecision, note: string, extra: { confirm_ai?: boolean; evaluation_id?: string; evidence_key?: string } = {}) => apiPost(`${base}/runs/${id}/review`, { decision, note, ...extra });
 export const cancelTestBatch = (id: string) => apiPost(`${base}/batches/${id}/cancel`, {});
 export const resumeTestRun = (id: string, turn_id: string) => apiPost(`${base}/runs/${id}/resume`, { turn_id });
+export const refreshTestUsage = (id: string) => apiPost<TestMetrics>(`${base}/runs/${id}/usage/refresh`, {});
 
 export interface Evaluation {
   id: string; status: string; error: string; created_at: string; finished_at: string;

@@ -27,10 +27,12 @@ from app.db.connection import transaction
 from app.db.jira_agent_connection import connect_jira_agent
 from app.domain import jira_agent as domain
 from app.domain import jira_execution
+from app.domain.jira_usage import codex_usage
 from app.integrations import jira
 from app.integrations import jira_executor
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexTransportError
 from app.repositories import jira_agent_repo as repo, jira_testing_repo
+from app.repositories import jira_usage_repo
 from app.services import jira_testing_execution
 from app.repositories.base import dumps_json
 from app.services import jira_agent_models
@@ -888,6 +890,9 @@ class JiraAgentRunner:
         if target is None:
             return "requeue", "网站重启，本轮尚未在执行服务上开始，已重新排队", ""
         active.codex_turn_id = target["id"]
+        with transaction(conn):
+            jira_usage_repo.save(conn, cid, active.thread_id, target['id'], target.get('sessionUsage'),
+                                 finalized=target.get('status') != 'inProgress')
         if turn["codex_turn_id"] != target["id"]:
             with transaction(conn):
                 repo.update_turn(conn, tid, codex_turn_id=target["id"])
@@ -1047,7 +1052,13 @@ class JiraAgentRunner:
                 warning = (params.get("error") or {}).get("message") or params.get("message") or ""
                 if domain.is_cybersecurity_risk_warning(warning):
                     _event(conn, cid, tid, "warning", {"text": warning})
-            if method in ("item/started", "item/completed"):
+            if method in ('thread/tokenUsage/updated', 'session/usage'):
+                if params.get('threadId') != active.thread_id or params.get('turnId') != active.codex_turn_id:
+                    continue
+                usage = codex_usage(params.get('tokenUsage')) if method == 'thread/tokenUsage/updated' else params.get('usage')
+                with transaction(conn):
+                    jira_usage_repo.save(conn, cid, active.thread_id, active.codex_turn_id, usage)
+            elif method in ("item/started", "item/completed"):
                 if params.get("turnId") and params["turnId"] != active.codex_turn_id:
                     continue
                 text = self._record_item(conn, active, params.get("item") or {}, method == "item/completed")
@@ -1057,6 +1068,9 @@ class JiraAgentRunner:
                 turn = params.get("turn") or {}
                 if turn.get("id") != active.codex_turn_id:
                     continue
+                with transaction(conn):
+                    jira_usage_repo.save(conn, cid, active.thread_id, active.codex_turn_id, turn.get('sessionUsage'))
+                    jira_usage_repo.finish(conn, cid, active.thread_id, active.codex_turn_id)
                 if turn.get('status') in ('failed', 'interrupted'):
                     active.failure_kind = 'response' if turn.get('failure_kind') == 'response' else 'model'
                 return turn.get("status") or "failed", ((turn.get("error") or {}).get("message") or ""), final_text

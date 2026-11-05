@@ -141,6 +141,11 @@ def resume(conversation_id: str, body: ResumeBody, user: dict = Depends(reviewer
     return service.resume(user, conversation_id, body.turn_id)
 
 
+@router.post('/runs/{conversation_id}/usage/refresh')
+async def refresh_usage(conversation_id: str):
+    return await service.refresh_usage(conversation_id)
+
+
 @router.post('/batches/{batch_id}/cancel')
 async def cancel_batch(batch_id: str):
     return await service.cancel_batch(batch_id)

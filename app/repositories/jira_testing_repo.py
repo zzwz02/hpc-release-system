@@ -4,6 +4,7 @@ import json
 from app.config import settings
 from app.domain import jira_testing as domain
 from app.repositories import jira_test_evaluation_repo as evaluations
+from app.repositories import jira_usage_repo
 from app.repositories.base import dumps_json, new_id
 from app.timeutil import beijing_timestamp
 
@@ -204,6 +205,7 @@ def batches(conn, case_id, batch_id=""):
             WHERE r.batch_id=? ORDER BY r.ordinal""",
                                (batch['id'],)):
             item = dict(run)
+            item['metrics'] = jira_usage_repo.metrics(conn, item['conversation_id'])
             item['can_resume'] = domain.resumable(item) and bool(item['thread_id']) and item['conversation_status'] == 'open'
             for key in ('failure_kind', 'result_json', 'thread_id', 'conversation_status'):
                 item.pop(key)
