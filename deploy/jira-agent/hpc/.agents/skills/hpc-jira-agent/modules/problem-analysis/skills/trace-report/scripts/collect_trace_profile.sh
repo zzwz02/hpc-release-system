@@ -821,19 +821,19 @@ pydpg_bulk_available() {
     return 1
   }
   [[ -f "$share_dir/pydpg_bulk.cpp" ]] || {
-    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because pydpg_bulk.cpp is missing under $share_dir; run scripts/install_cycle_trace_pydpg_bulk.sh before collecting source-latency if kernel-probe is too slow." >&2
+    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because pydpg_bulk.cpp is missing under $share_dir; kernel-probe will use the slower Python path. No installation or SDK modification was performed." >&2
     return 1
   }
   [[ -s "$share_dir/pydpg_bulk.so" ]] || {
-    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because pydpg_bulk.so is missing or empty under $share_dir; run scripts/install_cycle_trace_pydpg_bulk.sh before collecting source-latency if kernel-probe is too slow." >&2
+    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because pydpg_bulk.so is missing or empty under $share_dir; kernel-probe will use the slower Python path. No installation or SDK modification was performed." >&2
     return 1
   }
   grep -q 'CYCLE_TRACE_USE_PYDPG_BULK' "$code_mapper" || {
-    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because code_mapper.py is not patched with CYCLE_TRACE_USE_PYDPG_BULK; run scripts/install_cycle_trace_pydpg_bulk.sh before collecting source-latency if kernel-probe is too slow." >&2
+    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because code_mapper.py is not patched with CYCLE_TRACE_USE_PYDPG_BULK; kernel-probe will use the slower Python path. No installation or SDK modification was performed." >&2
     return 1
   }
   grep -q 'pydpg_bulk.apply_mapped_tokens' "$code_mapper" || {
-    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because code_mapper.py does not call pydpg_bulk.apply_mapped_tokens; run scripts/install_cycle_trace_pydpg_bulk.sh before collecting source-latency if kernel-probe is too slow." >&2
+    echo "[collect_trace_profile] warning: pydpg bulk fast path is not enabled because code_mapper.py does not call pydpg_bulk.apply_mapped_tokens; kernel-probe will use the slower Python path. No installation or SDK modification was performed." >&2
     return 1
   }
 

@@ -1,5 +1,7 @@
 # AI Factory OpenCode 迁移试用
 
+通过 SkillHub 发布网站运行技能的构建、边界和验证步骤见 [SkillHub 发布说明](jira-agent-skillhub.md)。
+
 本页说明独立知识包与网站执行适配。知识包可直接在 AI Factory OpenCode 会话中使用；网站适配在 A 侧将原生 HTTP/PTY 接入现有任务队列，不要求在 B 上部署协议转换服务。启用条件和尚未完成的线上验收见下文。
 
 ## 构建

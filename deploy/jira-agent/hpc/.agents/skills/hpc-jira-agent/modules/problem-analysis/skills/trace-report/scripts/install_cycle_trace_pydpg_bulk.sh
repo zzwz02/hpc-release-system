@@ -172,7 +172,12 @@ fi
 
 WORKDIR="$(mktemp -d /tmp/pydpg-bulk-install.XXXXXX)"
 cleanup() {
-  rm -rf "${WORKDIR}"
+  # This installer produces exactly two temporary files. Never recursively
+  # remove a directory or erase unexpected files supplied by another process.
+  if [[ -d "${WORKDIR}" && ! -L "${WORKDIR}" ]]; then
+    rm -f -- "${WORKDIR}/pydpg_bulk.cpp" "${WORKDIR}/pydpg_bulk.so"
+    rmdir -- "${WORKDIR}" || log "temporary directory retained because it is not empty: ${WORKDIR}"
+  fi
 }
 trap cleanup EXIT
 

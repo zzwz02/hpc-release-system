@@ -26,4 +26,4 @@ python3 <skill-dir>/scripts/load_issue.py --issue-id <JIRA-ID> --source local --
 
 按[网站交付规范](references/result-delivery.md)生成 `REPORT.md`、补丁和必要日志，放入当前对话的 `artifacts/`，最终输出网站要求的 JSON 结论。
 
-独立 Jira 工具保留用于上游维护与离线回归，本部署不执行；维护说明见[独立输入模式](references/standalone-input.md)及其工具入口。
+独立 Jira 工具与配套测试保留在完整源码中，网站运行包不包含，也不在网站会话中补装；维护说明见[独立输入模式](references/standalone-input.md)及其工具入口。

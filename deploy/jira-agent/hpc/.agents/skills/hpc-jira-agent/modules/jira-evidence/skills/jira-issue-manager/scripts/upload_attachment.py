@@ -9,7 +9,7 @@ from typing import Tuple
 
 import requests
 
-from common import DEFAULT_BASE_URL, emit_json, approve_write
+from common import DEFAULT_BASE_URL, emit_json, approve_write, read_failure
 
 
 def build_url(base_url: str, issue_id: str) -> str:
@@ -55,8 +55,10 @@ def main() -> int:
 
     try:
         resp = requests.post(url, headers=headers, files=files, timeout=args.timeout, allow_redirects=False)
-    except requests.RequestException as e:
-        return emit_json({"success": False, "error": f"请求失败: {e}"})
+    except requests.RequestException as error:
+        # Exception messages may include request URLs or server diagnostics.
+        return emit_json({"success": False, "error": "附件请求失败；请核对连接和超时",
+                          "error_code": read_failure(error)})
 
     if 200 <= resp.status_code < 300:
         data = {

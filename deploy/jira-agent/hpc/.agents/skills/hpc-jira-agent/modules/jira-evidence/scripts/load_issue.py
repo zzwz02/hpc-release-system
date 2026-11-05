@@ -606,6 +606,9 @@ def main() -> int:
                                 for name in ("issue.json", "issue.md")) else "jira"
     if source == "local":
         return emit(local_snapshot(args.issue_id, bundle, args.max_file_bytes))
+    if not DETAILS.is_file():
+        return emit({"success": False, "error_code": "jira_client_not_packaged",
+                     "detail": "This package uses website-provided material; select --source local."})
     if source == "jira":
         return emit(api_snapshot(args.issue_id, args.base_url, args.timeout))
     return emit(hybrid_snapshot(args.issue_id, bundle, args.base_url, args.timeout, args.max_file_bytes))
