@@ -732,3 +732,34 @@ def test_legacy_binding_migration_backs_up_and_preserves_session(tmp_path):
         conn.execute("UPDATE jira_agent_turns SET status='running'")
     with pytest.raises(ValueError, match='active execution'):
         module.migrate(db, config)
+
+
+def test_retry_start_creates_one_native_session_after_connection_failure(setup, native, monkeypatch):
+    from app.integrations import knowledge_service
+    from tests.test_jira_testing_resume import startup_failure, resume
+    env, _, _, case = setup
+    group = replace(jira_agent_runner.load_groups()['HPC'], executor_backend='opencode',
+        opencode_url=native.url, workspace_root=str(native.root), opencode_auth_type='bearer',
+        opencode_token='test-token', opencode_agent='hpc-jira', opencode_provider='litellm', model='deepseek')
+    monkeypatch.setattr(jira_agent_runner, 'load_groups', lambda: {'HPC': group})
+    async def capture(*args, **kwargs):
+        return {'files': {'AGENTS.md': '# frozen before failure'}, 'executable': [], 'deployed_commit': ''}
+    monkeypatch.setattr(knowledge_service, 'capture', capture)
+    native.result = {**RESULT, 'comment': {'kind': 'fix', 'outcome': '接口测试', 'body': '保留证据',
+        'evidence_indices': [0], 'commands': [], 'link_text': '测试文件'}}
+    calls = forbid_jira(monkeypatch)
+    env, cid, fault = startup_failure(setup, monkeypatch, model='deepseek', model_provider='litellm', effort='default')
+    failed = _wait(env, cid, _done)['turns'][-1]
+    assert not native.sessions and not native.prompts
+    fault['enabled'] = False
+    response = resume(env, cid, failed)
+    assert response.status_code == 200, response.text
+    assert resume(env, cid, failed).json() == response.json()
+    done = _wait(env, cid, _done, timeout=30)
+    assert done['turns'][-1]['status'] == 'completed', done['turns'][-1]
+    assert done['turns'][0] == failed
+    assert len(native.sessions) == len(native.prompts) == 1
+    workspace = Path(done['conversation']['workspace'])
+    assert (workspace/'uploads/input.txt').read_bytes() == b'original input'
+    assert (workspace/'AGENTS.md').read_text() == '# frozen before failure'
+    assert not calls and not env.jira.comments

@@ -26,7 +26,7 @@ from app.config import settings
 from app.db.connection import transaction
 from app.db.jira_agent_connection import connect_jira_agent
 from app.domain import jira_agent as domain
-from app.domain import jira_execution
+from app.domain import jira_execution, jira_testing
 from app.domain.jira_usage import codex_usage
 from app.integrations import jira
 from app.integrations import jira_executor
@@ -572,7 +572,9 @@ class JiraAgentRunner:
                 text, run = "网站已重启，正在重新连接执行服务查看本轮", self._reattach
             elif conversation['source_kind'] == 'test' and repo.get_turn(conn, tid)['resume_from']:
                 active.phase = 'recovering'
-                text, run = "正在恢复测试，核对原任务及工作目录", self._resume_test
+                text = ("正在恢复测试，核对原任务及工作目录" if conversation['thread_id'] else
+                        "正在重试启动，沿用原测试输入和配置")
+                run = self._resume_test
             else:
                 text, run = f"开始执行（{group.display_name}）", self._start
             _event(conn, cid, tid, "status", {"status": "running", "text": text})
@@ -633,9 +635,13 @@ class JiraAgentRunner:
             elif active.stop_reason in _STOP_TEXT:
                 final_status = "cancelled"
                 error = f"{_STOP_TEXT[active.stop_reason]}（{error}）"
+            elif isinstance(exc, CodexAppServerError) and not repo.get_conversation(conn, cid)['thread_id']:
+                active.failure_kind = 'startup'
+                error = f"执行服务启动失败，尚未取得会话 ID（{error}）；可重试启动"
             elif active.phase == "recovering" and not repo.get_turn(conn, tid)['resume_from']:
                 final_status = "interrupted"
-                error = f"网站重启后未能重新接管本轮（{error}）；发送消息可继续处理"
+                context = '网站重启后未能重新接管本轮' if recover else '连接中断后未能恢复本轮'
+                error = f"{context}（{error}）；发送消息可继续处理"
         finally:
             if active.client is not None:
                 await active.client.close()
@@ -674,7 +680,9 @@ class JiraAgentRunner:
         cid, tid = active.conversation_id, active.turn_id
         from app.services import jira_agent_preflight as preflight
         turn = repo.get_turn(conn, tid)
-        snapshot = await preflight.refresh(group, conversation, first_turn=turn["seq"] == 1)
+        first_execution = turn['seq'] == 1 or (conversation['source_kind'] == 'test' and
+            not any(t['codex_turn_id'] for t in repo.list_turns(conn, cid)))
+        snapshot = await preflight.refresh(group, conversation, first_turn=first_execution)
         active.machine_targets = tuple(snapshot["available_targets"])
         with transaction(conn):
             repo.update_turn(conn, tid, execution_snapshot_json=dumps_json(snapshot))
@@ -778,8 +786,15 @@ class JiraAgentRunner:
         active.phase = 'recovering'
         saved = repo.get_turn(conn, active.turn_id)
         previous = repo.get_turn(conn, saved['resume_from'])
-        if not previous or previous['conversation_id'] != conversation['id'] or not conversation['thread_id']:
+        if not previous or previous['conversation_id'] != conversation['id']:
             raise ValueError('原对话不可恢复，请重新运行测试')
+        startup_retry = jira_testing.recovery_action(previous, '', conversation['status'],
+            has_remote_turn=any(t['codex_turn_id'] for t in repo.list_turns(conn, conversation['id']))) == 'start'
+        if not conversation['thread_id']:
+            if not startup_retry:
+                raise ValueError('原会话缺失且无法确认尚未执行，未重试启动')
+            active.phase = 'preparing'
+            return await self._start(conn, active, group, conversation, deadline)
         if saved['codex_turn_id']:
             return await self._reattach(conn, active, group, conversation, deadline)
         active.thread_id = conversation['thread_id']
@@ -787,7 +802,13 @@ class JiraAgentRunner:
             thread = await active.client.resume_thread(
                 active.thread_id, model=saved['model'], model_provider=conversation['model_provider'],
                 config=jira_agent_models.thread_config(group, conversation['model_provider']))
-            latest = await active.client.list_turns(active.thread_id)
+            try:
+                latest = await active.client.list_turns(active.thread_id)
+            except CodexAppServerError as exc:
+                if startup_retry and 'not materialized' in str(exc).casefold():
+                    latest = []  # Codex has no turns before the first user prompt.
+                else:
+                    raise
         except CodexAppServerError as exc:
             if any(text in str(exc).casefold() for text in ('not found', 'no such file', 'not materialized')):
                 raise ValueError('原对话不可用，请重新运行测试') from exc
@@ -796,6 +817,12 @@ class JiraAgentRunner:
             raise ValueError('原模型服务商已改变，请重新运行测试')
         target = next(iter(latest), None)
         if not target:
+            # A website restart may occur after a startup retry created its
+            # session but before it sent any model prompt. Reuse that empty
+            # session only after checking that no previous experiment exists.
+            if startup_retry and (thread.get('status') or {}).get('type') == 'idle':
+                active.phase = 'preparing'
+                return await self._start(conn, active, group, conversation, deadline)
             raise ValueError('原对话执行记录不可用，请重新运行测试')
         same = self._is_this_turn(target, previous)
         accepted = not same and self._is_this_turn(target, saved)

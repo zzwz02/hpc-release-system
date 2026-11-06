@@ -90,11 +90,12 @@ def resume(user, cid, turn_id):
             turn = agent.latest_turn(conn, cid)
             if turn['id'] != turn_id:
                 raise ApiError(409, '测试记录已更新，请刷新后再操作')
-            if not domain.resumable(turn):
-                raise ApiError(409, '仅模型调用或响应处理失败的测试可以继续执行')
             conversation = agent.get_conversation(conn, cid)
-            if conversation['status'] != 'open' or not conversation['thread_id']:
-                raise ApiError(409, '原对话不可恢复，请重新运行测试')
+            action = domain.recovery_action(turn, conversation['thread_id'], conversation['status'],
+                has_remote_turn=any(t['codex_turn_id'] for t in agent.list_turns(conn, cid)))
+            if not action:
+                raise ApiError(409, '本次测试不能恢复，请重新运行测试')
+            label = '重试启动' if action == 'start' else '继续执行'
             if turn['id'] in execution.runner._active:
                 raise ApiError(409, '上次执行仍在收尾，请稍后再试')
             evaluation = evaluations.latest(conn, cid)
@@ -109,12 +110,13 @@ def resume(user, cid, turn_id):
             from app.services.jira_testing_execution import group_for
             group_for(conn, conversation, group)
             resumed = agent.create_turn(conn, conversation_id=cid, trigger='followup', created_by=user['username'],
-                                        input_text='继续执行：先核对已有实验和产物，再完成原测试。',
+                                        input_text=('重试启动：沿用原测试输入和配置。' if action == 'start' else
+                                                    '继续执行：先核对已有实验和产物，再完成原测试。'),
                                         post_comment=False, model=turn['model'], effort=turn['effort'])
             agent.update_turn(conn, resumed['id'], resume_from=turn_id,
                               execution_snapshot_json=turn['execution_snapshot_json'], machines_used_json=turn['machines_used_json'])
             agent.add_event(conn, conversation_id=cid, turn_id=resumed['id'], kind='status', payload={
-                'status': 'queued', 'text': f"{user['username']} 请求继续执行，已加入队列；上次中断：{turn['error']}",
+                'status': 'queued', 'text': f"{user['username']} 请求{label}，已加入队列；上次失败：{turn['error']}",
                 'resume_from': turn_id})
             if evaluation and evaluation['status'] == 'awaiting':
                 evaluations.update(conn, evaluation['id'], status='skipped', error='上次执行未形成结论，已请求继续执行', finished_at=beijing_timestamp())

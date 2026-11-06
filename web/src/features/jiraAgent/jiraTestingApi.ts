@@ -39,6 +39,7 @@ export interface TestRun {
   conversation_id: string;
   turn_id?: string;
   can_resume?: boolean;
+  can_retry_start?: boolean;
   resume_count?: number;
   ordinal: number;
   status: string;

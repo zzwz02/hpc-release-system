@@ -13,11 +13,22 @@ def resumable(turn):
     if turn['status'] not in ('failed', 'interrupted') or turn.get('result_json'):
         return False
     if turn.get('failure_kind'):
-        return turn['failure_kind'] in ('model', 'response')
+        return turn['failure_kind'] in ('model', 'response', 'startup')
     # Older records have no failure source. Recognize explicit upstream errors only.
     error = turn.get('error', '').casefold()
     return ('model' in error and any(word in error for word in ('capacity', 'overloaded', 'not supported'))
             or 'stream disconnected before completion' in error)
+
+
+def recovery_action(turn, thread_id, conversation_status, *, has_remote_turn=False):
+    if conversation_status != 'open' or not resumable(turn):
+        return ''
+    if thread_id:
+        return 'resume'
+    # A missing session must never replay an experiment previously sent remotely.
+    if not has_remote_turn and not turn.get('codex_turn_id'):
+        return 'start'
+    return ''
 
 
 def criteria_items(text):

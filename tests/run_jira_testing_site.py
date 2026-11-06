@@ -111,7 +111,18 @@ def main():
             switch_default(local, backend)
             return {'ok': True}
         app.router.routes.insert(0, app.router.routes.pop())
-    faults = {'missing_artifacts': False, 'missing_inputs': False}
+    faults = {'missing_artifacts': False, 'missing_inputs': False, 'startup_failure': False}
+    from app.integrations import jira_executor
+    from app.integrations.codex_app_server import CodexTransportError
+    original_client = jira_executor.create_client
+    def create_client(group, *, workspace='', **kwargs):
+        client = original_client(group, workspace=workspace, **kwargs)
+        if workspace and faults['startup_failure']:
+            async def unavailable():
+                raise CodexTransportError('Local test: connection failed before session creation')
+            client.connect = unavailable
+        return client
+    patch.setattr(jira_executor, 'create_client', create_client)
     publication = {'accepted_timeout': False, 'post_calls': 0}
     def post_comment(key, body):
         publication['post_calls'] += 1
@@ -140,12 +151,13 @@ def main():
     fake._result = result
 
     @app.post('/api/_testing/plan')
-    def prepare(plan: str = 'complete', read_delay: float = 0, missing_artifacts: bool = False, missing_inputs: bool = False):
+    def prepare(plan: str = 'complete', read_delay: float = 0, missing_artifacts: bool = False, missing_inputs: bool = False, startup_failure: bool = False):
         # Local fixture only; production create_app() has no such route.
         assert plan in ('complete', 'hold', 'capacity_after_tool', 'stream_error', 'auth_error', 'invalid_result')
         assert 0 <= read_delay <= 5
         faults['missing_artifacts'] = missing_artifacts
         faults['missing_inputs'] = missing_inputs
+        faults['startup_failure'] = startup_failure
         fake.plans = [plan]
         fake.read_delay = read_delay
         return {'ok': True}

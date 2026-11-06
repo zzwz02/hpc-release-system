@@ -244,7 +244,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
   }
   return <section id="test-run-detail" className="test-run-detail" aria-label="测试详情">
     <div className="test-run-heading test-detail-heading"><h3>{title}</h3><div className="actions">
-      {run.can_resume && <button className="btn primary sm" disabled={busy} onClick={() => void resume()}>{busy ? "正在提交…" : "继续执行"}</button>}
+      {(run.can_resume || run.can_retry_start) && <button className="btn primary sm" disabled={busy} onClick={() => void resume()}>{busy ? "正在提交…" : run.can_retry_start ? "重试启动" : "继续执行"}</button>}
       {["queued", "running"].includes(run.status) && <button className="btn danger sm" disabled={busy} onClick={() => void cancel()}>取消测试</button>}
       <button className="test-text-button" onClick={close}>收起详情</button></div>
     </div>
@@ -253,7 +253,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     {batch.config.executor_backend === "opencode" && !["queued", "running"].includes(run.status)
       && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
         {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
-    {run.error && (run.can_resume ? <details className="jira-agent-warning"><summary>模型调用或响应处理失败，可继续执行</summary><p>{run.error}</p></details>
+    {run.error && (run.can_resume || run.can_retry_start ? <details className="jira-agent-warning"><summary>{run.can_retry_start ? "尚未取得执行会话，可重试启动" : "模型调用或响应处理失败，可继续执行"}</summary><p>{run.error}</p></details>
       : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
     <TestingEvaluation run={run} refresh={refresh} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
