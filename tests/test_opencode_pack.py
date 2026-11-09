@@ -2,11 +2,15 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
 import pytest
+
+from app.domain.jira_agent import parse_result
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -148,3 +152,46 @@ def test_artifact_symlink_is_not_accepted(result_workspace, tmp_path):
     write_result(workspace, result)
     with pytest.raises(ValueError, match='symlink artifact'):
         validator.validate(workspace)
+
+
+@pytest.mark.parametrize('action,details,error', [
+    ('none', ('', '', ''), ''),
+    ('none', ('采样噪声覆盖差异', 'RM', '请在受控环境复核'), '只有需要补充或协助时才填写 assistance'),
+    ('needs_info', ('缺少输入', '提单人', '提供输入'), ''),
+    ('needs_help', ('采样噪声覆盖差异', 'RM', '请在受控环境复核'), ''),
+    ('needs_info', ('缺少输入', '', '提供输入'), 'assistance 必须写清'),
+    ('needs_help', ('采样噪声覆盖差异', 'RM', '  '), 'assistance 必须写清'),
+    ('needs_review', ('', '', ''), ''),
+    ('needs_review', ('存在差异', 'RM', '请复核'), '只有需要补充或协助时才填写 assistance'),
+    ('needs_handoff', ('范围已缩小', 'SDK 组', '继续定位'), ''),
+])
+def test_exported_validator_and_website_share_assistance_rules(result_workspace, tmp_path, action, details, error):
+    workspace, result = result_workspace
+    result.update(conclusion={'needs_review': 'analysis_done', 'needs_handoff': 'scope_narrowed'}
+                  .get(action, 'cannot_reproduce'), action_required=action,
+                  assistance=dict(zip(('current_issue', 'owner', 'request'), details)))
+    result['ownership']['target_group'] = 'SDK 组'
+    write_result(workspace, result)
+    original = (workspace / 'artifacts/result.json').read_bytes()
+    # Run the exported CLI outside the repository, without app/ on PYTHONPATH.
+    project = workspace.parents[1]
+    checked = subprocess.run(
+        [sys.executable, str(project / 'tools/validate_result.py'), '--workspace', str(workspace)],
+        cwd=tmp_path, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True, text=True, timeout=10,
+    )
+    if error:
+        assert checked.returncode == 1 and error in checked.stderr, checked.stderr
+        with pytest.raises(ValueError, match=error):
+            parse_result(json.dumps(result))
+    else:
+        assert checked.returncode == 0, checked.stderr
+        assert json.loads(checked.stdout)['valid']
+        parsed = parse_result(json.dumps(result))
+        if action == 'needs_handoff':
+            assert parsed['assistance'] == {'current_issue': '', 'owner': '', 'request': ''}
+            assert parsed['ownership'] == result['ownership']
+        else:
+            assert parsed == result
+    # Validation never rewrites the model's evidence or hides a contradictory request.
+    assert (workspace / 'artifacts/result.json').read_bytes() == original
+    assert (workspace / 'artifacts/report.txt').read_bytes() == b'Actual evidence\n'

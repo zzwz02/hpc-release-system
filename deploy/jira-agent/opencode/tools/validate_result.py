@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the exported schema subset, business status pair, and artifact bytes."""
+"""Validate the exported schema, status/assistance consistency, and artifact bytes."""
 import argparse
 import hashlib
 import json
@@ -10,8 +10,10 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
 try:
+    from jira_result import validate_assistance  # standalone exported pack
     from result_schema import check  # standalone exported pack
 except ModuleNotFoundError:
+    from app.domain.jira_result import validate_assistance  # repository verification
     from app.domain.result_schema import check  # repository verification
 
 
@@ -25,6 +27,7 @@ def validate(workspace):
     pairs = json.loads((ROOT / 'contracts/allowed-actions.json').read_text())
     if result['action_required'] not in pairs[result['conclusion']]:
         raise ValueError('invalid conclusion/action_required pair')
+    validate_assistance(result)
     if any(i >= len(result['evidence']) for i in result['comment']['evidence_indices']):
         raise ValueError('comment refers to missing evidence')
     if len(set(result['artifacts'])) != len(result['artifacts']):

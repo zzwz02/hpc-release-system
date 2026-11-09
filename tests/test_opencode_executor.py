@@ -615,7 +615,7 @@ def test_result_schema_and_symlink_escape_are_rejected(native, tmp_path):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('mode', ['missing', 'invalid_json'])
+@pytest.mark.parametrize('mode', ['missing', 'invalid_json', 'invalid_assistance'])
 def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native, monkeypatch, mode):
     from app.integrations import knowledge_service
     from tests.test_jira_testing_resume import resume
@@ -629,11 +629,20 @@ def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native
     monkeypatch.setattr(knowledge_service, 'capture', capture)
     calls = forbid_jira(monkeypatch)
     native.result_mode = mode
+    if mode == 'invalid_assistance':
+        native.result = {**RESULT, 'conclusion': 'cannot_reproduce', 'action_required': 'none',
+            'reproduction': {'reproduced': False, 'environment': '测试环境', 'steps': []},
+            'assistance': {'current_issue': '采样噪声覆盖差异', 'owner': 'RM', 'request': '请在受控环境复核'},
+            'comment': {'kind': 'analysis', 'outcome': '尚未复现', 'body': '请 RM 协助复核',
+                'evidence_indices': [0], 'commands': [], 'link_text': '测试文件'}}
     batch = start(env, case, model='deepseek', model_provider='litellm', effort='default')
     cid = batch['runs'][0]['conversation_id']
     initial = _wait(env, cid, _done, timeout=30)
     failed = _latest(initial)
     assert failed['status'] == 'failed' and failed['failure_kind'] == 'response', failed
+    original_error = failed['error']
+    if mode == 'invalid_assistance':
+        assert original_error == '只有需要补充或协助时才填写 assistance'
     stats = env.client.get(f'/api/jira-agent/testing/cases/{case["id"]}/batches').json()['batches'][0]['runs'][0]['metrics']
     assert stats['tokens']['total_tokens'] == 200
     assert any(e['kind'] == 'agent_message' and 'deliberately' in e['payload'].get('text', '')
@@ -662,6 +671,11 @@ def test_missing_or_invalid_result_preserves_events_and_can_resume(setup, native
     assert done['turns'][:-1] == previous_attempts
     assert done['conversation']['thread_id'] == initial['conversation']['thread_id']
     assert len(native.sessions) == 1 and len(native.prompts) == 2
+    recovery_prompt = native.prompts[-1]['parts'][0]['text']
+    assert original_error in recovery_prompt, recovery_prompt[:1500]
+    assert '不重复已完成的实验' in recovery_prompt
+    assert '删去真实的协助请求' in recovery_prompt
+    assert '模拟旧版读取失败' not in recovery_prompt
     stats = env.client.get(f'/api/jira-agent/testing/cases/{case["id"]}/batches').json()['batches'][0]['runs'][0]['metrics']
     assert stats['tokens']['total_tokens'] == 400 and stats['tokens']['status'] == 'reported'
     assert stats['tokens']['input_tokens'] == 300 and stats['tokens']['output_tokens'] == 100

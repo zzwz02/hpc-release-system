@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from app import runtime_config
+from app.domain.jira_result import validate_assistance
 
 CONCLUSIONS: dict[str, str] = {
     "insufficient_evidence": "暂时无法判断",
@@ -661,22 +662,7 @@ def parse_result(text: str) -> dict:
         raise ValueError("agent 结构化结论缺少有效的 action_required")
     if action not in ALLOWED_ACTIONS[conclusion]:
         raise ValueError(f"conclusion={conclusion} 与 action_required={action} 不匹配")
-    assistance = data.get("assistance")
-    if not isinstance(assistance, dict):
-        raise ValueError("agent 结构化结论缺少 assistance")
-    # Handoff details have dedicated fields. Clearing redundant assistance is
-    # deterministic and avoids failing completed analysis over presentation.
-    if action == "needs_handoff":
-        assistance = {"current_issue": "", "owner": "", "request": ""}
-        data["assistance"] = assistance
-    details = [
-        str(assistance.get(key) or "").strip()
-        for key in ("current_issue", "owner", "request")
-    ]
-    if action in {"needs_info", "needs_help"} and not all(details):
-        raise ValueError("需要补充或协助时，assistance 必须写清当前问题、提供方和具体请求")
-    if action not in {"needs_info", "needs_help"} and any(details):
-        raise ValueError("只有需要补充或协助时才填写 assistance")
+    validate_assistance(data)
     if conclusion == "cannot_reproduce" and (data.get("reproduction") or {}).get("reproduced"):
         raise ValueError("cannot_reproduce 与 reproduction.reproduced=true 不匹配")
     if conclusion == "reproduced" and not (data.get("reproduction") or {}).get("reproduced"):

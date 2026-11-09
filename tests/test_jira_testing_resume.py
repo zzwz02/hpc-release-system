@@ -56,6 +56,9 @@ def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(gra
     assert final['model'] == 'tested-model'
     assert final['outputSchema'] == env.fake.params('turn/start')[0]['outputSchema']
     assert '不重复启动' in json.dumps(final, ensure_ascii=False)
+    prompt = final['input'][0]['text']
+    assert failed['error'] in prompt
+    assert ('不重复已完成的实验' in prompt) == (plan == 'invalid_result')
     assert 'REVIEW_ONLY_CRITERIA' not in json.dumps(final)
     assert 'SECRET_REFERENCE_RESULT' not in json.dumps(final)
     assert not calls and not env.jira.comments

@@ -860,11 +860,24 @@ class JiraAgentRunner:
             active.stop_reason = active.stop_reason or 'timeout'
             return 'interrupted', '', ''
         config = jira_testing_repo.context(conn, conversation['id'])['config']
+        # Use the error attached to this native turn, not a later reconnect-only
+        # failure (timestamps alone can match attempts within the same second).
+        failure = next((turn for turn in reversed(repo.list_turns(conn, conversation['id']))
+                        if turn['codex_turn_id'] == target['id'] and turn['error']), previous)
+        prompt = (
+            '本次测试因模型调用或响应处理错误未完成。沿用原任务、输入和机器范围；'
+            '先核对已有实验和产物，接着完成原任务，不重复启动仍在运行的实验。\n'
+            '上次失败信息（用于定位错误）：\n' + str(failure['error'] or '未记录具体错误') + '\n'
+        )
+        if failure['failure_kind'] == 'response':
+            prompt += (
+                '若已有结论和实验产物，只修正上述错误涉及的结论字段及必要的产物引用，'
+                '复用已有证据，不重复已完成的实验。不要仅复制旧结论，'
+                '也不要为通过校验改变事实或删去真实的协助请求。\n'
+            )
         active.phase = 'starting'
         turn = await active.client.start_turn(
-            active.thread_id,
-            '本次测试因模型调用或响应处理错误未完成。沿用原任务、输入和机器范围；'
-            '先核对已有实验和产物，接着完成原任务，不重复启动仍在运行的实验。\n' + domain.COMMENT_INSTRUCTIONS,
+            active.thread_id, prompt + domain.COMMENT_INSTRUCTIONS,
             model=saved['model'], effort=saved['effort'], output_schema=config['output_schema'])
         active.codex_turn_id = turn['id']
         with transaction(conn):

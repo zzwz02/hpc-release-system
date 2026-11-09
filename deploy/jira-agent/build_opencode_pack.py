@@ -110,6 +110,7 @@ def build(source: Path, output: Path, *, commit: str | None) -> dict:
             }},
         }, ensure_ascii=False, indent=2) + '\n').encode(),
         'tools/result_schema.py': (REPO / 'app/domain/result_schema.py').read_bytes(),
+        'tools/jira_result.py': (REPO / 'app/domain/jira_result.py').read_bytes(),
         'contracts/result.schema.json': (json.dumps(RESULT_SCHEMA, ensure_ascii=False, indent=2) + '\n').encode(),
         'contracts/allowed-actions.json': (json.dumps({k: sorted(v) for k, v in ALLOWED_ACTIONS.items()},
                                                      ensure_ascii=False, indent=2) + '\n').encode(),
