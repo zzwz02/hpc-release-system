@@ -162,27 +162,12 @@ def machine_targets(conn, conversation_id):
 
 
 def can_schedule(conn, conversation_id):
-    """Serialize overlapping candidate hosts, including delivery and recovery."""
-    ahead = conn.execute("""SELECT count(*) FROM jira_agent_turns t
+    """Bound active tests; agents choose hosts and honor the GPU resource locks."""
+    active = conn.execute("""SELECT count(*) FROM jira_agent_turns t
         JOIN jira_test_runs r ON r.conversation_id=t.conversation_id
-        JOIN jira_agent_turns current ON current.conversation_id=? AND current.status='queued'
-        WHERE t.id!=current.id AND (t.status='running' OR t.delivery_status='collecting'
-            OR (t.status='queued' AND t.rowid<current.rowid))""", (conversation_id,)).fetchone()[0]
-    if ahead >= max(1, settings.jira_testing_max_concurrent):
-        return False
-    hosts = {target.split('@', 1)[1].lower() for target in machine_targets(conn, conversation_id)}
-    rows = conn.execute("""
-        SELECT c.machine,b.config_json FROM jira_agent_conversations c
-        JOIN jira_agent_turns t ON t.conversation_id=c.id
-        JOIN jira_test_runs r ON r.conversation_id=c.id
-        JOIN jira_test_batches b ON b.id=r.batch_id
-        JOIN jira_agent_turns current_turn ON current_turn.conversation_id=? AND current_turn.status='queued'
-        WHERE c.id!=current_turn.conversation_id
-          AND (t.status='running' OR t.delivery_status='collecting'
-               OR (t.status='queued' AND t.rowid<current_turn.rowid))
-    """, (conversation_id,))
-    return not any(hosts.intersection(target.split('@', 1)[1].lower() for target in _targets(row))
-                   for row in rows)
+        WHERE t.conversation_id!=? AND (t.status='running' OR t.delivery_status='collecting')""",
+        (conversation_id,)).fetchone()[0]
+    return active < max(1, settings.jira_testing_max_concurrent)
 
 
 def batches(conn, case_id, batch_id=""):
