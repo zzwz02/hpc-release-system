@@ -10,7 +10,11 @@ MAX_BYTES = 20 * 1024 * 1024
 
 
 def resumable(turn):
-    if turn['status'] not in ('failed', 'interrupted') or turn.get('result_json'):
+    if turn.get('result_json'):
+        return False
+    if turn['status'] == 'cancelled':
+        return True
+    if turn['status'] not in ('failed', 'interrupted'):
         return False
     if turn.get('failure_kind'):
         return turn['failure_kind'] in ('model', 'response', 'startup')

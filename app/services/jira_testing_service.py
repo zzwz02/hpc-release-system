@@ -116,7 +116,7 @@ def resume(user, cid, turn_id):
             agent.update_turn(conn, resumed['id'], resume_from=turn_id,
                               execution_snapshot_json=turn['execution_snapshot_json'], machines_used_json=turn['machines_used_json'])
             agent.add_event(conn, conversation_id=cid, turn_id=resumed['id'], kind='status', payload={
-                'status': 'queued', 'text': f"{user['username']} 请求{label}，已加入队列；上次失败：{turn['error']}",
+                'status': 'queued', 'text': f"{user['username']} 请求{label}，已加入队列；上次结束原因：{turn['error']}",
                 'resume_from': turn_id})
             if evaluation and evaluation['status'] == 'awaiting':
                 evaluations.update(conn, evaluation['id'], status='skipped', error='上次执行未形成结论，已请求继续执行', finished_at=beijing_timestamp())

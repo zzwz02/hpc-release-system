@@ -175,7 +175,7 @@ def test_native_config_defaults_drive_provider_and_effort_without_changing_site_
     assert native.prompts[-1]['model']['modelID'] == 'new-kimi' and native.prompts[-1]['variant'] == 'max'
 
 
-def test_pending_suite_keeps_selected_backend_after_default_changes(setup, native, monkeypatch):
+def test_suite_keeps_selected_backend_when_prepared_and_resumed_after_default_changes(setup, native, monkeypatch):
     env, _, _, case = setup
     configure(env, native, monkeypatch)
     env.client.portal.call(jira_testing_runner.runner.stop)
@@ -191,13 +191,24 @@ def test_pending_suite_keeps_selected_backend_after_default_changes(setup, nativ
     switch_default(env, 'codex')
     # Preparation happens after the configured default has changed.
     assert jira_agent_runner.load_groups()['HPC'].executor_backend == 'codex'
+    native.hold = True
     env.client.portal.call(jira_testing_runner.runner.prepare)
     suite = env.client.get(BASE + '/suites/' + response.json()['id']).json()
     batch = suite['entries'][0]['batch']
     assert batch['config']['executor_backend'] == 'opencode'
     cid = batch['runs'][0]['conversation_id']
+    active = _wait(env, cid, lambda d: d['conversation']['phase'] == 'running', timeout=30)
+    assert env.client.post(f'/api/jira-agent/conversations/{cid}/cancel').status_code == 200
+    cancelled = _wait(env, cid, _done)['turns'][-1]
+    assert cancelled['status'] == 'cancelled'
+    native.hold = False
+    response = env.client.post(BASE + f'/runs/{cid}/resume', json={'turn_id': cancelled['id']})
+    assert response.status_code == 200, response.text
     done = _wait(env, cid, _done, timeout=30)
     assert _latest(done)['status'] == 'completed', _latest(done)
+    assert done['turns'][0] == cancelled
+    assert done['conversation']['thread_id'] == active['conversation']['thread_id']
+    assert len(native.sessions) == 1 and len(native.prompts) == 2
     assert selected == ['opencode'] and env.fake.turns == 0
     assert native.prompts[-1]['model']['providerID'] == 'moonshot'
 

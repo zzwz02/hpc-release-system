@@ -75,12 +75,15 @@ test("test settings apply the selected backend to the whole batch", async ({ pag
     return suite.entries[0]?.batch?.runs[0]?.status;
   }, { timeout: 30000 }).toBe("completed");
   const suite = await (await page.request.get(`${base}/api/jira-agent/testing/suites/${sid}`)).json();
+  expect(suite.executor_backend).toBe("opencode");
   expect(suite.entries[0].batch.config).toMatchObject({ executor_backend: "opencode", model_provider: "litellm", model: "deepseek" });
   expect(suite.entries[0].batch.config.executor_binding.endpoint).toBe("https://opencode.example.test");
   const run = suite.entries[0].batch.runs[0];
   expect(run.metrics.tokens).toMatchObject({ total_tokens: 200, input_tokens: 150, output_tokens: 50, status: "reported" });
   expect(run.metrics.duration_seconds).toBeGreaterThanOrEqual(0);
   await page.goto(`${base}/jira-agent?view=testing&tab=records&suite=${sid}&run=${run.conversation_id}`);
+  await expect(page.getByRole("columnheader", { name: "执行后端", exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "测试记录" }).getByRole("cell", { name: "OpenCode", exact: true })).toBeVisible();
   const usage = page.getByRole("region", { name: "测试用量", exact: true });
   await expect(page.getByRole("columnheader", { name: "执行耗时", exact: true })).toBeVisible();
   await expect(usage).toContainText("Token：200");
@@ -95,4 +98,10 @@ test("test settings apply the selected backend to the whole batch", async ({ pag
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.screenshot({ path: info.outputPath("test-usage.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`${base}/jira-agent?view=testing&tab=records&case=${suite.entries[0].case_id}`);
+  await expect(page.getByRole("table", { name: "测试记录" }).getByRole("cell", { name: "OpenCode", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "测试记录", exact: true }).click();
+  await expect(page.getByRole("table", { name: "批次记录" }).getByRole("cell", { name: "OpenCode", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("test-record-backends.png"), fullPage: true });
 });

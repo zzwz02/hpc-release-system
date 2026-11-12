@@ -71,14 +71,16 @@ async def submit(user, body):
 
 def detail(sid):
     with execution.open_db() as conn:
-        suite = repo.one(conn, 'SELECT id,status,error,created_at FROM jira_test_suites WHERE id=?', (sid,))
-        legacy = repo.one(conn, '''SELECT b.id,b.version_id,b.created_at,v.case_id,v.title
+        suite = repo.one(conn, 'SELECT id,status,error,created_at,config_json FROM jira_test_suites WHERE id=?', (sid,))
+        legacy = repo.one(conn, '''SELECT b.id,b.version_id,b.created_at,b.config_json,v.case_id,v.title
             FROM jira_test_batches b JOIN jira_test_versions v ON v.id=b.version_id WHERE b.id=?''',
             (sid.removeprefix('legacy:'),)) if sid.startswith('legacy:') else None
         if legacy:
-            suite = {'id': sid, 'status': 'ready', 'error': '', 'created_at': legacy['created_at']}
+            suite = {'id': sid, 'status': 'ready', 'error': '', 'created_at': legacy['created_at'],
+                     'config_json': legacy['config_json']}
         if not suite:
             raise ApiError(404, '测试批次不存在')
+        suite['executor_backend'] = json.loads(suite.pop('config_json')).get('executor_backend', '')
         entries = [dict(row) for row in conn.execute('''SELECT i.*,v.title FROM jira_test_suite_items i
             JOIN jira_test_versions v ON v.id=i.version_id WHERE i.suite_id=? ORDER BY i.ordinal''', (sid,))] if not legacy else [
                 {'case_id': legacy['case_id'], 'version_id': legacy['version_id'], 'title': legacy['title'], 'batch_id': legacy['id']}]

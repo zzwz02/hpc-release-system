@@ -122,7 +122,70 @@ def test_resume_permissions_cancellation_and_stale_requests(setup):
     assert env.client.post(f'/api/jira-agent/conversations/{cid}/cancel').status_code == 200
     done = _wait(env, cid, _done)
     assert done['turns'][-1]['status'] == 'cancelled'
-    assert resume(env, cid, done['turns'][-1]).status_code == 409
+    cancelled = done['turns'][-1]
+    env.as_user('alice')
+    assert resume(env, cid, cancelled).status_code == 403
+    env.as_user('carol')
+    env.fake.plans = ['complete']
+    response = resume(env, cid, cancelled)
+    assert response.status_code == 200, response.text
+    assert resume(env, cid, cancelled).json() == response.json()
+    completed = _wait(env, cid, _done)
+    assert completed['turns'][:-1] == done['turns']
+    assert completed['turns'][-1]['status'] == 'completed'
+    assert completed['conversation']['thread_id'] == done['conversation']['thread_id']
+    assert env.fake.threads == 1 and env.fake.turns == 3
+    prompt = env.fake.params('turn/start')[-1]['input'][0]['text']
+    assert '现按用户要求继续执行' in prompt and '不重复启动' in prompt
+    assert '模型调用或响应处理错误' not in prompt
+
+
+@pytest.mark.parametrize('has_session', [False, True])
+def test_stopped_queued_test_or_continuation_recovers_only_when_requested(grading_setup, monkeypatch, has_session):
+    env, _, root, _, case = grading_setup
+    schedule = runner.runner._schedule_once
+    if has_session:
+        env.fake.plans = ['stream_error']
+    else:
+        monkeypatch.setattr(runner.runner, '_schedule_once', lambda: None)
+    submitted = suite(env, [case['id']])
+    value = wait_suite(env, submitted['id'], lambda s: bool(s['entries'][0]['batch']))
+    cid = value['entries'][0]['batch']['runs'][0]['conversation_id']
+    if has_session:
+        failed = _wait(env, cid, _done)['turns'][-1]
+        wait_eval(env, cid, 'skipped')
+        monkeypatch.setattr(runner.runner, '_schedule_once', lambda: None)
+        assert resume(env, cid, failed).status_code == 200
+    response = env.client.post(BASE + f'/suites/{submitted["id"]}/stop')
+    assert response.status_code == 200, response.text
+    stopped = _wait(env, cid, _done)
+    cancelled = stopped['turns'][-1]
+    assert cancelled['status'] == 'cancelled' and not cancelled['started_at']
+    assert not cancelled['codex_turn_id']
+    wait_eval(env, cid, 'skipped')
+    record = env.client.get(BASE + '/suites/' + submitted['id']).json()['entries'][0]['batch']
+    assert record['runs'][0]['can_resume'] == has_session
+    assert record['runs'][0]['can_retry_start'] != has_session
+    assert env.fake.turns == (1 if has_session else 0)
+    original_skill = (root / 'AGENTS.md').read_bytes()
+    (root / 'AGENTS.md').write_text('updated after cancellation')
+    response = resume(env, cid, cancelled)
+    assert response.status_code == 200, response.text
+    assert resume(env, cid, cancelled).json() == response.json()
+    monkeypatch.setattr(runner.runner, '_schedule_once', schedule)
+    runner.runner.wake()
+    completed = _wait(env, cid, _done)
+    assert completed['turns'][:-1] == stopped['turns']
+    assert completed['turns'][-1]['status'] == 'completed', completed['turns'][-1]
+    assert completed['conversation']['workspace'] == stopped['conversation']['workspace']
+    if has_session:
+        assert completed['conversation']['thread_id'] == stopped['conversation']['thread_id']
+    assert env.fake.threads == 1 and env.fake.turns == (2 if has_session else 1)
+    assert env.fake.files[completed['conversation']['workspace'] + '/AGENTS.md'] == original_skill
+    assert wait_eval(env, cid)['result']['decision'] == 'pass'
+    final = wait_suite(env, submitted['id'], lambda s: not s['active'])
+    assert final['total'] == 1 and final['counts'] == {'pass': 1}
+    assert final['entries'][0]['batch']['config'] == record['config']
 
 
 def test_non_model_failure_cannot_be_resumed(setup):
@@ -258,7 +321,7 @@ def test_retry_start_rechecks_permissions_and_refuses_lost_executed_session(setu
         agent.update_turn(conn, failed['id'], codex_turn_id='previously-executed')
     assert resume(env, cid, failed).status_code == 409
     with runner.open_db() as conn, transaction(conn):
-        agent.update_turn(conn, failed['id'], codex_turn_id='', status='cancelled')
+        agent.update_turn(conn, failed['id'], status='cancelled')
     assert resume(env, cid, failed).status_code == 409
     with runner.open_db() as conn, transaction(conn):
         agent.update_turn(conn, failed['id'], status='failed')

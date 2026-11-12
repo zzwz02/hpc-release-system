@@ -482,6 +482,8 @@ def test_old_single_case_runs_are_visible_in_batch_records(setup, repeated):
     records = env.client.get(BASE + '/suites').json()['suites']
     assert len(records) == 1
     assert records[0]['id'] == 'legacy:' + batch['id']
+    assert records[0]['executor_backend'] == batch['config']['executor_backend'] == 'codex'
+    assert 'config_json' not in records[0]
     assert records[0]['entries'][0]['batch']['runs'][0]['conversation_id'] == cid
     assert records[0]['total'] == records[0]['finished'] == (2 if repeated else 1)
     assert 'preparing' not in records[0]['counts']
@@ -593,6 +595,29 @@ def test_simultaneous_submission_is_idempotent_and_preparation_can_retry(setup, 
     finished = wait_suite(env, sid, lambda s: not s['active'])
     assert finished['entries'][0]['batch'] and env.fake.turns == 1
     assert finished['counts'] == {'evaluation_failed':1}  # Missing evaluator config isn't an analysis failure.
+
+
+@pytest.mark.parametrize('backend,status', [('codex', 'preparing'), ('opencode', 'failed'), ('', 'stopped')])
+def test_suite_backend_is_read_from_snapshot_without_a_session(setup, monkeypatch, backend, status):
+    env, _, _, case = setup
+    env.stop_site()
+    monkeypatch.setattr(settings, 'jira_testing_runner_enabled', False)
+    env.start_site()
+    submitted = suite(env, [case['id']])
+    assert submitted['executor_backend'] == 'codex'
+    # Simulate saved snapshots, including one predating executor selection.
+    config = {'executor_backend': backend} if backend else {}
+    config['internal_only'] = 'DO_NOT_EXPOSE_SUITE_CONFIG'
+    with jira_agent_runner.open_db() as conn, transaction(conn):
+        conn.execute('UPDATE jira_test_suites SET config_json=?,status=? WHERE id=?',
+                     (json.dumps(config), status, submitted['id']))
+    response = env.client.get(BASE + '/suites/' + submitted['id'])
+    assert response.status_code == 200
+    assert response.json()['executor_backend'] == backend
+    assert response.json()['entries'][0]['batch'] is None
+    assert 'config_json' not in response.json() and config['internal_only'] not in response.text
+    assert env.client.get(BASE + '/suites').json()['suites'][0]['executor_backend'] == backend
+    assert env.fake.turns == 0
 
 
 def test_cancel_before_preparation_stays_cancelled_on_restart(setup, monkeypatch):

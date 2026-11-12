@@ -825,18 +825,18 @@ class JiraAgentRunner:
                 return await self._start(conn, active, group, conversation, deadline)
             raise ValueError('原对话执行记录不可用，请重新运行测试')
         same = self._is_this_turn(target, previous)
-        accepted = not same and self._is_this_turn(target, saved)
         # A failed resume may never have sent a remote prompt. Follow only its
-        # explicit ancestry, stopping at the first known native turn. A lost
-        # start reply must still be adopted via the timestamp check above.
+        # explicit ancestry, stopping at the first known native turn. Prefer
+        # that identity to a same-second timestamp match for this new attempt.
         visited = {saved['id'], previous['id']}
-        while not same and not accepted and not previous['codex_turn_id'] and previous['resume_from']:
+        while not same and not previous['codex_turn_id'] and previous['resume_from']:
             ancestor = repo.get_turn(conn, previous['resume_from'])
             if not ancestor or ancestor['id'] in visited or ancestor['conversation_id'] != conversation['id']:
                 raise ValueError('恢复记录无法核对，未启动新的执行')
             visited.add(ancestor['id'])
             previous = ancestor
             same = self._is_this_turn(target, previous)
+        accepted = not same and self._is_this_turn(target, saved)
         if not same and not accepted:
             raise ValueError('远端对话已有其他轮次，无法确认恢复位置，请重新运行测试')
         await jira_testing_execution.check_workspace(conn, active.client, conversation)
@@ -865,9 +865,9 @@ class JiraAgentRunner:
         failure = next((turn for turn in reversed(repo.list_turns(conn, conversation['id']))
                         if turn['codex_turn_id'] == target['id'] and turn['error']), previous)
         prompt = (
-            '本次测试因模型调用或响应处理错误未完成。沿用原任务、输入和机器范围；'
+            '本次测试尚未完成，现按用户要求继续执行。沿用原任务、输入和机器范围；'
             '先核对已有实验和产物，接着完成原任务，不重复启动仍在运行的实验。\n'
-            '上次失败信息（用于定位错误）：\n' + str(failure['error'] or '未记录具体错误') + '\n'
+            '上次执行结束信息（用于核对现场）：\n' + str(failure['error'] or '未记录具体原因') + '\n'
         )
         if failure['failure_kind'] == 'response':
             prompt += (

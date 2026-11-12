@@ -118,6 +118,7 @@ export interface Evaluation {
 }
 export interface TestSuite {
   id: string; status: string; error: string; created_at: string; active: boolean; total: number; finished: number;
+  executor_backend?: string;
   phase: string; evaluated: number; reviewed: number;
   counts: Record<string, number>; ai_counts?: Record<string, number>;
   entries: { case_id: string; version_id: string; title: string; batch: TestBatch | null }[];

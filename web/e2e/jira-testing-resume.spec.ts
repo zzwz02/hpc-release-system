@@ -51,7 +51,8 @@ test("continue a failed test in place and show one result with the recovery coun
   expect(errors).toEqual([]);
 });
 
-test("a manually resumed test can be cancelled without an automatic restart", async ({ page }) => {
+test("a cancelled test stays stopped until explicitly continued", async ({ page }) => {
+  test.setTimeout(60000);
   const { rows, detail } = await failed(page, "恢复过程中取消测试");
   await page.request.post(base + "/api/_testing/plan?plan=hold");
   await detail.getByRole("button", { name: "继续执行", exact: true }).click();
@@ -60,7 +61,14 @@ test("a manually resumed test can be cancelled without an automatic restart", as
   await detail.getByRole("button", { name: "取消测试", exact: true }).click();
   await expect(rows.first()).toContainText("已取消");
   await expect(rows).toHaveCount(1);
-  await expect(detail.getByRole("button", { name: "继续执行", exact: true })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "继续执行", exact: true })).toBeVisible();
+  await expect(detail.locator("details.jira-agent-warning summary")).toHaveText("测试已取消，可继续执行");
+  await page.reload();
+  await expect(rows.first()).toContainText("已取消");
+  await page.request.post(base + "/api/_testing/plan?plan=complete");
+  await detail.getByRole("button", { name: "继续执行", exact: true }).click();
+  await expect(rows.first()).toContainText("通过 · AI · 恢复 2 次", { timeout: 20000 });
+  await expect(rows).toHaveCount(1);
 });
 
 test("retry a failure before session creation in the same test record", async ({ page }) => {
