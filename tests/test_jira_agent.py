@@ -762,7 +762,7 @@ def test_issue_search_default_list_keys_and_jql(env) -> None:
     mine = env.client.get("/api/jira-agent/issues").json()
     assert mine["mode"] == "mine"
     assert mine["jql"] == domain.owner_issue_jql("alice") == (
-        'assignee = "alice" AND status not in (Resolved, Closed) ORDER BY summary DESC, created DESC'
+        'assignee = "alice" AND status not in (Resolved, Closed) ORDER BY updated DESC'
     )
     assert mine["issues"][0]["can_handover"] is True
     assert env.jira.validate_flags[-1] is True
@@ -2170,7 +2170,7 @@ def test_provider_catalog_and_conversation_boundary(env):
     thread_id = detail["conversation"]["thread_id"]
     start = env.fake.params("thread/start")[-1]
     assert start["modelProvider"] == "deepseek" and start["model"] == "deepseek-flash"
-    assert start["config"]["model_catalog_json"] == path
+    assert start["config"] == {"web_search": "disabled"}
     assert "private-test-key" not in json.dumps(start)
 
     for choice, status in [
@@ -2222,6 +2222,97 @@ def test_broken_custom_catalog_reports_error_without_hiding_default_models(env):
     assert rejected.status_code == 400
     cid = _handover(env, post_comment=False)["conversation"]["id"]
     _wait(env, cid, _done)
+
+
+@pytest.mark.parametrize("provider,model,expected", [
+    ("", "other-model", ("openai", "other-model", "xhigh")),
+    ("openai", "other-model", ("openai", "other-model", "xhigh")),
+    ("deepseek", "", ("deepseek", "deepseek-flash", "high")),
+    ("deepseek", "deepseek-v4-pro", ("deepseek", "deepseek-v4-pro", "high")),
+])
+def test_site_default_model_is_used_without_user_override(env, provider, model, expected):
+    _enable_deepseek(env)
+    env.fake.config.update(model="default-model", model_reasoning_effort="xhigh")
+    env.conf.write_text(env.conf.read_text().replace(
+        "[jira_agent:HPC]\n", f"[jira_agent:HPC]\nMODEL_PROVIDER = {provider}\nMODEL = {model}\n"))
+    env.as_user("carol")
+    response = env.client.get("/api/jira-agent/models?group=HPC")
+    assert response.status_code == 200, response.text
+    catalog = response.json()
+    assert tuple(catalog[k] for k in ("default_provider", "default_model", "default_effort")) == expected
+    assert {p["id"] for p in catalog["providers"]} == {"openai", "deepseek"}
+    env.as_user("alice")
+    cid = _handover(env, post_comment=False)["conversation"]["id"]
+    detail = _wait(env, cid, _done)
+    assert _latest(detail)["status"] == "completed"
+    assert (detail["conversation"]["model_provider"], _latest(detail)["model"], _latest(detail)["effort"]) == expected
+    assert env.fake.params("thread/start")[-1]["modelProvider"] == expected[0]
+    assert not env.jira.comments
+
+
+@pytest.mark.parametrize("initial_provider,legacy_binding", [("openai", False), ("openai", True), ("deepseek", False)])
+def test_site_default_switch_preserves_existing_conversation(env, initial_provider, legacy_binding):
+    _enable_deepseek(env)
+    initial_model = "other-model" if initial_provider == "openai" else "deepseek-v4-pro"
+    new_provider, new_model, new_effort = ("deepseek", "deepseek-v4-pro", "high") if initial_provider == "openai" else (
+        "openai", "other-model", "medium")
+    old_config = f"MODEL_PROVIDER = {initial_provider}\nMODEL = {initial_model}"
+    env.conf.write_text(env.conf.read_text().replace(
+        "[jira_agent:HPC]\n", f"[jira_agent:HPC]\n{old_config}\n"))
+    cid = _handover(env, post_comment=False)["conversation"]["id"]
+    initial = _wait(env, cid, _done)
+    thread_id = initial["conversation"]["thread_id"]
+    assert _latest(initial)["status"] == "completed"
+    if legacy_binding:
+        conn = connect_jira_agent(settings.jira_agent_database_url)
+        try:
+            with transaction(conn):
+                saved = json.loads(conn.execute(
+                    "SELECT executor_binding_json FROM jira_agent_conversations WHERE id = ?", (cid,)).fetchone()[0])
+                saved.pop("model_provider", None)
+                conn.execute("UPDATE jira_agent_conversations SET executor_binding_json = ? WHERE id = ?",
+                             (json.dumps(saved), cid))
+        finally:
+            conn.close()
+    env.conf.write_text(env.conf.read_text().replace(
+        old_config, f"MODEL_PROVIDER = {new_provider}\nMODEL = {new_model}"))
+    env.stop_site()
+    env.start_site()
+    response = env.client.post(f"/api/jira-agent/conversations/{cid}/messages",
+                               json={"text": "继续核对", "post_comment": False})
+    assert response.status_code == 200, response.text
+    detail = _wait(env, cid, _done)
+    assert _latest(detail)["status"] == "completed"
+    assert detail["conversation"]["thread_id"] == thread_id
+    assert (detail["conversation"]["model_provider"], _latest(detail)["model"], _latest(detail)["effort"]) == (
+        initial_provider, initial_model, _latest(initial)["effort"])
+    new_cid = _handover(env, new_conversation=True, post_comment=False)["conversation"]["id"]
+    new_detail = _wait(env, new_cid, _done)
+    assert _latest(new_detail)["status"] == "completed"
+    assert (new_detail["conversation"]["model_provider"], _latest(new_detail)["model"], _latest(new_detail)["effort"]) == (
+        new_provider, new_model, new_effort)
+    assert not env.jira.comments
+
+
+@pytest.mark.parametrize("failure", ["unknown_provider", "wrong_model", "unconfigured_provider", "broken_catalog"])
+def test_invalid_site_default_rejects_new_tasks_without_fallback(env, failure):
+    path = _enable_deepseek(env)
+    provider = "missing" if failure == "unknown_provider" else "deepseek"
+    model = "default-model" if failure == "wrong_model" else "deepseek-flash"
+    env.conf.write_text(env.conf.read_text().replace(
+        "[jira_agent:HPC]\n", f"[jira_agent:HPC]\nMODEL_PROVIDER = {provider}\nMODEL = {model}\n"))
+    if failure == "unconfigured_provider":
+        env.fake.config["model_providers"].clear()
+    if failure == "broken_catalog":
+        env.fake.files[path] = b'{}'
+    env.as_user("carol")
+    for response in [
+        env.client.get("/api/jira-agent/models?group=HPC"),
+        env.client.post("/api/jira-agent/conversations", json={"issue_key": "MC3-7672"}),
+    ]:
+        assert response.status_code == 400, response.text
+        assert "模型" in response.text or "服务商" in response.text
+    assert not env.fake.params("thread/start")
 
 
 def test_existing_thread_provider_mismatch_never_sends_a_turn(env):

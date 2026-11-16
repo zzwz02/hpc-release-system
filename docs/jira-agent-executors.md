@@ -8,7 +8,7 @@
 
 - RM 可以为每个新对话、每批测试选择后端。普通用户继续使用组的默认后端。
 - 选择 OpenCode 后，服务商列表来自该实例的原生 `/provider`，只包含已连接且有模型的服务商。公司网关 `litellm` 显示为 **MetaX LLM**。Kimi、DeepSeek 等外部服务商需先在该 OpenCode 实例配置接口和 Key，页面不负责创建凭据。
-- 选择 Codex 后，默认模型来自 app-server；额外服务商沿用 `MODEL_CATALOGS` 和 B 侧 provider 配置。
+- 选择 Codex 后，默认服务商及模型来自 app-server，可用 Codex profile 的 `MODEL_PROVIDER` 和 `MODEL` 覆盖本站新对话的默认值；额外服务商沿用 `MODEL_CATALOGS` 和 B 侧 provider 配置。
 - 切换后端会清除表单中之前的服务商、模型和推理强度。OpenCode 从原生模型目录读取可用 `variants` 作为推理档位，并在执行时传递所选 `variant`；`default` 沿用 OpenCode 配置，不传额外档位。没有声明档位的模型只显示默认设置。Codex 展示其模型目录声明的强度。
 - 一个对话固定执行后端和服务商。空闲时可调整同一服务商下的模型；切换后端或服务商要新建对话，原对话不会跨引擎迁移。
 - 工单对话和测试详情显示实际后端；OpenCode 对话继续提供「在 OpenCode 中查看」。
@@ -41,6 +41,7 @@ CODEX_WS_URL = ws://codex-host:4510
 CODEX_WS_TOKEN = <Codex capability token>
 WORKSPACE_ROOT = /home/hpc-agent/hpc-jira-agent/workspaces
 SSH_KEY_PATH = /home/hpc-agent/.ssh/id_ed25519
+MODEL_PROVIDER =
 MODEL =
 MODEL_CATALOGS =
 # 例如 {"deepseek": "/home/hpc-agent/.codex/deepseek-models.json"}
@@ -59,7 +60,7 @@ OPENCODE_CA_FILE = /etc/company-ca.pem
 
 配置要点：
 
-1. 两个 profile 都应完整填写。profile 不继承组配置里的连接、认证、目录、SSH 路径或模型字段，避免另一台机器的配置混入。`SSH_KEY_PATH` 可空，但自填执行机器需要该后端自己的公钥。`MODEL` 对 OpenCode 必填；Codex 可空。
+1. 两个 profile 都应完整填写。profile 不继承组配置里的连接、认证、目录、SSH 路径或模型字段，避免另一台机器的配置混入。`SSH_KEY_PATH` 可空，但自填执行机器需要该后端自己的公钥。`MODEL` 对 OpenCode 必填；Codex 的 `MODEL_PROVIDER` 和 `MODEL` 可空，使用规则见 [对话模型设置](jira-agent.md#对话服务商模型与-effort)。
 2. `OPENCODE_TOKEN` 是网站访问实例的认证密钥，与 OpenCode 内部访问模型网关的 Key 不同。不能填浏览器 SSO Cookie。原有 basic 认证配置仍可使用，前提是平台为该实例提供这种接入方式。
 3. HTTPS 证书继续校验。`OPENCODE_CA_FILE` 指向网站服务器上的公司 CA 文件；为空时沿用系统信任及 `SSL_CERT_FILE`。
 4. 默认后端由 `[jira_agent:HPC] EXECUTOR_BACKEND` 决定。两种后端均配置成 profile 后，可以修改这个值；已有对话仍从原 profile 获取认证。

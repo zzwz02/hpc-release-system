@@ -11,7 +11,7 @@ from app.domain import jira_agent as domain
 from app.integrations import jira_executor, knowledge_service
 from app.runtime_config import ConfigError
 from app.services import jira_agent_runner, jira_testing_runner
-from tests.test_jira_agent import env, _handover, _wait, _done, _latest, _upload_key, RESULT, KEY_PATH, PUBKEY
+from tests.test_jira_agent import env, _handover, _wait, _done, _latest, _upload_key, _enable_deepseek, RESULT, KEY_PATH, PUBKEY
 from tests.test_jira_testing import setup, BASE
 from tests.test_opencode_executor import native
 
@@ -62,19 +62,65 @@ def switch_default(env, backend):
 def test_profiles_validate_and_do_not_inherit_other_backend_credentials():
     groups = {'HPC': {'DISPLAY_NAME': 'HPC', 'WORKSPACE_ROOT': '/codex', 'CODEX_WS_URL': 'ws://codex',
                      'CODEX_WS_TOKEN': 'codex-only', 'MAX_CONCURRENT': '2', 'TURN_TIMEOUT_SECONDS': '120',
-                     'MODEL_CATALOGS': '{"deepseek":"/private/catalog"}'}}
+                     'MODEL_PROVIDER': 'deepseek', 'MODEL_CATALOGS': '{"deepseek":"/private/catalog"}'}}
     profile = {'WORKSPACE_ROOT': '/native', 'OPENCODE_URL': 'https://native', 'OPENCODE_AUTH_TYPE': 'bearer',
                'OPENCODE_TOKEN': 'native-only', 'OPENCODE_AGENT': 'jira', 'OPENCODE_PROVIDER': 'litellm', 'MODEL': 'glm'}
     group = domain.groups_from_sections(groups, {'HPC:opencode': profile})['HPC']
     other = jira_executor.select(group, 'opencode')
     assert other.max_concurrent == 2 and other.workspace_root == '/native'
     assert other.ws_token == '' and other.ws_url == '' and other.model_catalogs == () and other.ssh_key_path == ''
+    assert other.model_provider == ''
     assert jira_executor.select(group, 'codex').ws_token == 'codex-only'
+    assert jira_executor.select(group, 'codex').model_provider == 'deepseek'
     for changed in ({**profile, 'OPENCODE_TOKEN': ''}, {**profile, 'WORKSPACE_ROOT': ''}, {**profile, 'MAX_CONCURRENT': '3'}):
         with pytest.raises(ConfigError, match='jira_executor:HPC:opencode'):
             domain.groups_from_sections(groups, {'HPC:opencode': changed})
     with pytest.raises(ConfigError):
         domain.groups_from_sections(groups, {'HPC:unknown': profile})
+
+
+def test_codex_profile_default_does_not_change_opencode(env, native, monkeypatch):
+    path = _enable_deepseek(env)
+    configure(env, native, monkeypatch)
+    env.conf.write_text(env.conf.read_text().replace('[jira_executor:HPC:codex]\n',
+        '[jira_executor:HPC:codex]\nMODEL_PROVIDER = deepseek\nMODEL = deepseek-v4-pro\n'
+        f'MODEL_CATALOGS = {json.dumps({"deepseek": path})}\n'))
+    env.as_user('carol')
+    for backend, expected in [('codex', ('deepseek', 'deepseek-v4-pro', 'high')),
+                              ('opencode', ('litellm', 'deepseek', 'default'))]:
+        response = env.client.get(f'/api/jira-agent/models?group=HPC&executor_backend={backend}')
+        assert response.status_code == 200, response.text
+        assert tuple(response.json()[key] for key in ('default_provider', 'default_model', 'default_effort')) == expected
+    env.as_user('alice')
+    cid = _handover(env, post_comment=False)['conversation']['id']
+    detail = _wait(env, cid, _done)
+    assert _latest(detail)['status'] == 'completed'
+    assert detail['conversation']['model_provider'] == 'deepseek'
+    assert (_latest(detail)['model'], _latest(detail)['effort']) == ('deepseek-v4-pro', 'high')
+    assert not native.prompts and not env.jira.comments
+
+
+def test_opencode_metax_provider_keeps_native_results_and_continuations(env, native, monkeypatch):
+    configure(env, native, monkeypatch)
+    native.providers['all'].append({'id': 'metax', 'name': 'MetaX', 'models': {'GLM-5.3': {}}})
+    native.providers['connected'].append('metax')
+    native.providers['default']['metax'] = 'GLM-5.3'
+    env.as_user('carol')
+    cid = _handover(env, executor_backend='opencode', model_provider='metax', model='GLM-5.3',
+                    post_comment=False)['conversation']['id']
+    first = _wait(env, cid, _done, timeout=30)
+    assert _latest(first)['status'] == 'completed', _latest(first)
+    response = env.client.post(f'/api/jira-agent/conversations/{cid}/messages',
+                               json={'text': '继续核对', 'post_comment': False})
+    assert response.status_code == 200, response.text
+    final = _wait(env, cid, lambda d: _done(d) and _latest(d)['seq'] == 2, timeout=30)
+    assert _latest(final)['status'] == 'completed', _latest(final)
+    assert final['conversation']['thread_id'] == first['conversation']['thread_id']
+    assert len(native.prompts) == 2 and not env.fake.params('thread/start')
+    for prompt in native.prompts:
+        assert prompt['model'] == {'providerID': 'metax', 'modelID': 'GLM-5.3'}
+        assert domain.RESULT_TOOL_INSTRUCTIONS not in prompt['system']
+    assert not env.jira.comments
 
 
 def test_tasks_route_models_files_and_continuations_to_bound_backend(env, native, monkeypatch):

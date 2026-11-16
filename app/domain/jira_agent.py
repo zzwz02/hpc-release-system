@@ -15,8 +15,13 @@ import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
+from jsonschema import Draft202012Validator, ValidationError
+
 from app import runtime_config
 from app.domain.jira_result import validate_assistance
+from app.domain.jira_format import (
+    _MONOSPACE, _outside_macros, format_jira_comment, jira_monospace_spacing,
+)
 
 CONCLUSIONS: dict[str, str] = {
     "insufficient_evidence": "暂时无法判断",
@@ -175,6 +180,7 @@ class AgentGroup:
     opencode_password: str = field(default="", repr=False)
     opencode_ca_file: str = ""
     executors: tuple[AgentGroup, ...] = field(default=(), repr=False, compare=False)
+    model_provider: str = ""
 
     @property
     def endpoint(self) -> str:
@@ -185,7 +191,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
                          executor_sections: dict[str, dict[str, str]] | None = None) -> dict[str, AgentGroup]:
     """Build groups from the [jira_agent:<group>] sections, one per digital employee.
 
-    MODEL, COMPONENTS, JIRA_MEMBERS_GROUP and SSH_KEY_PATH are optional (empty
+    MODEL_PROVIDER, MODEL, COMPONENTS, JIRA_MEMBERS_GROUP and SSH_KEY_PATH are optional (empty
     switches that feature off); every other key is required.
     """
     from app.domain.jira_execution import dataset_policy
@@ -194,7 +200,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
         # one backend's profile into the other backend's profile.
         execution_keys = {
             'EXECUTOR_BACKEND', 'CODEX_WS_URL', 'CODEX_WS_TOKEN', 'WORKSPACE_ROOT',
-            'SSH_KEY_PATH', 'MODEL', 'MODEL_CATALOGS', 'OPENCODE_URL', 'OPENCODE_AGENT',
+            'SSH_KEY_PATH', 'MODEL_PROVIDER', 'MODEL', 'MODEL_CATALOGS', 'OPENCODE_URL', 'OPENCODE_AGENT',
             'OPENCODE_PROVIDER', 'OPENCODE_AUTH_TYPE', 'OPENCODE_TOKEN',
             'OPENCODE_USERNAME', 'OPENCODE_PASSWORD', 'OPENCODE_CA_FILE',
         }
@@ -303,6 +309,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
             ssh_key_path=ssh_key_path,
             model_catalogs=tuple(catalogs.items()),
             dataset_policy=dataset_policy(values),
+            model_provider=values.get("MODEL_PROVIDER", ""),
         )
     return groups
 
@@ -380,7 +387,7 @@ def owner_issue_jql(username: str) -> str:
     """Owner's default list: every unresolved issue currently assigned to them."""
     return (
         f'assignee = {jql_string(username)} AND status not in (Resolved, Closed) '
-        'ORDER BY summary DESC, created DESC'
+        'ORDER BY updated DESC'
     )
 
 
@@ -639,6 +646,42 @@ def continuation_result(result: dict) -> dict:
     return context
 
 
+RESULT_TOOL_INSTRUCTIONS = (
+    "\n本轮最终结构化结论通过 submit_result 工具提交，字段约束见工具定义。"
+    "先完成实际调查和验证并保存产物，再提交结果；校验失败时修正后重试。"
+    "工具确认接收后结束本轮，不再执行其他操作；普通文字回复不能代替结果提交。"
+)
+
+
+def result_tool_schema(schema: dict) -> dict:
+    """Flatten required business objects; retain arrays and their full constraints."""
+    properties = {}
+    for name, spec in schema['properties'].items():
+        fields = ({name + '_' + key: value for key, value in spec['properties'].items()}
+                  if spec.get('type') == 'object' else {name: spec})
+        if properties.keys() & fields.keys():
+            raise ValueError('Result tool field collision')
+        properties.update(fields)
+    return _obj(properties)
+
+
+def parse_submitted_result(arguments: object, schema: dict, *, flat: bool = False) -> dict:
+    """Dynamic tool arguments are untrusted, unlike constrained model output."""
+    try:
+        if flat:
+            Draft202012Validator(result_tool_schema(schema)).validate(arguments)
+            arguments = {
+                name: ({key: arguments[name + '_' + key] for key in spec['properties']}
+                       if spec.get('type') == 'object' else arguments[name])
+                for name, spec in schema['properties'].items()
+            }
+        Draft202012Validator(schema).validate(arguments)
+    except ValidationError as exc:
+        path = '.'.join(str(part) for part in exc.absolute_path) or '$'
+        raise ValueError(f"{path}: {exc.message[:500]}") from exc
+    return parse_result(json.dumps(arguments, ensure_ascii=False))
+
+
 def parse_result(text: str) -> dict:
     """Parse the final agent message constrained by RESULT_SCHEMA."""
     raw = (text or "").strip()
@@ -726,29 +769,7 @@ def _macro_safe(text: str) -> str:
     return text.replace("{noformat}", "{ noformat}").replace("{code}", "{ code}")
 
 
-_MACRO_BLOCK = re.compile(r"\{(noformat|code)(?::[^}\n]*)?\}[\s\S]*?\{\1\}")
-_MONOSPACE = re.compile(r"\{\{(?=\S)(.*?\S)\}\}")
 _SITE_LINK = re.compile(r"\[[^\]\n|]+\|https?://[^\]\s]*[?&]conversation=[^\]\s]+\]")
-
-
-def _outside_macros(text: str, transform) -> str:
-    """Transform wiki text except {noformat}/{code} blocks, which JIRA shows verbatim."""
-    parts, last = [], 0
-    for block in _MACRO_BLOCK.finditer(text):
-        parts += [transform(text[last:block.start()]), block.group(0)]
-        last = block.end()
-    return "".join(parts + [transform(text[last:])])
-
-
-def jira_monospace_spacing(body: str) -> str:
-    """JIRA ignores {{code}} touching a letter or digit, CJK included; separate it by a space."""
-    def spaced(segment: str) -> str:
-        def fix(match: re.Match) -> str:
-            before = segment[match.start() - 1] if match.start() else ""
-            after = segment[match.end()] if match.end() < len(segment) else ""
-            return (" " if before.isalnum() else "") + match.group(0) + (" " if after.isalnum() else "")
-        return _MONOSPACE.sub(fix, segment)
-    return _outside_macros(body, spaced)
 
 
 def jira_attachment_name(name: str, turn_id: str, file_id: str) -> str:
@@ -973,7 +994,7 @@ def render_jira_comment(
     elif commands:
         lines.append("操作命令较长，请使用网站本轮记录中的完整命令。")
     lines += footer
-    return jira_monospace_spacing("\n".join(lines))
+    return format_jira_comment("\n".join(lines))
 
 
 def is_cybersecurity_risk_warning(text: str) -> bool:

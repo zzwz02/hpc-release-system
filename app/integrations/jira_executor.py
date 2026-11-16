@@ -27,7 +27,7 @@ def select(group, backend=''):
 def binding(group):
     return {'backend': group.executor_backend, 'endpoint': group.endpoint,
             'workspace_root': group.workspace_root, 'ssh_key_path': group.ssh_key_path,
-            'model_catalogs': list(group.model_catalogs), 'model': group.model,
+            'model_catalogs': list(group.model_catalogs), 'model': group.model, 'model_provider': group.model_provider,
             'opencode_agent': group.opencode_agent, 'opencode_provider': group.opencode_provider}
 
 
@@ -74,6 +74,7 @@ def for_conversation(group, conversation):
         raise CodexAppServerError('本对话绑定的执行服务已改变；不能将旧会话发送到另一实例')
     return replace(group, executor_backend=backend, workspace_root=saved['workspace_root'],
                    model=saved.get('model', group.model),
+                   model_provider=saved.get('model_provider', ''),
                    opencode_agent=saved.get('opencode_agent', group.opencode_agent),
                    opencode_provider=saved.get('opencode_provider', group.opencode_provider),
                    ssh_key_path=saved.get('ssh_key_path', group.ssh_key_path),
