@@ -14,11 +14,12 @@
     "cicd-assistant-v2": ["RM", "Owner", "SPD"],
     "jira-agent": ["RM", "Owner"],
     "weekly-report": ["RM", "Owner"],
-    "mcp": ["RM", "Owner", "QA", "SPD"],
+    "mcp": ["RM", "Owner", "QA", "SPD", "Guest"],
     "wiki": ["RM", "Owner"],
     "admin": ["Admin"]
   },
   "capabilities": {
+    "ci.automation": ["RM", "Owner", "SPD"],
     "admin.manage": ["Admin"],
     "release.manage": ["RM"],
     "app.edit.any": ["RM"],
@@ -29,6 +30,7 @@
     "app.audit.view.any": ["RM", "Admin", "QA"],
     "app.audit.view.owned": ["Owner"],
     "qa.edit": ["RM", "QA"],
+    "qa.build_lock": ["RM", "QA"],
     "qa.audit.view": ["RM", "Owner", "QA", "Guest"],
     "artifact.generate": ["RM", "Owner"],
     "artifact.view.internal": ["RM"],
@@ -37,6 +39,15 @@
     "wiki.edit": ["RM"],
     "weekly-report.run": ["RM"],
     "mcp.logs.view.all": ["RM"],
+    "mcp.permissions.manage": ["RM"],
+    "mcp.tools.all": ["RM", "Owner", "QA", "SPD"],
+    "mcp.jenkins.all": ["RM"],
+    "mcp.jenkins.pde": ["RM", "Owner", "QA", "SPD"],
+    "mcp.tool.jira_search": ["Guest"],
+    "mcp.tool.jira_pull_issue": ["Guest"],
+    "mcp.tool.jira_read_attachment": ["Guest"],
+    "mcp.tool.skill_load": ["Guest"],
+    "mcp.jira.read.all_projects": ["RM", "Owner", "QA", "SPD"],
     "cicd.request.submit": ["RM", "Owner"],
     "cicd.request.approve": ["RM"],
     "cicd.request.reject": ["RM"],
@@ -50,5 +61,10 @@
     "cicd.delivery.apply_returned": ["RM"],
     "cicd.delivery.reject_returned": ["RM"],
     "notification.manage": ["RM"]
+  },
+  "ldap_group_grants": {
+    "mcp.jenkins.pde": ["dl.pde_*"],
+    "mcp.jenkins.cicd": ["dl.sw_*"],
+    "mcp.wiki": ["dl.pde_*", "dl.sw_*"]
   }
 }

@@ -9,9 +9,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { can } from "../../lib/accessControl";
 import mcpHarnesses from "../../../../shared/mcp_harnesses.json" with { type: "json" };
 import { confirmDialog } from "../../lib/confirm";
 import { toast } from "../../lib/toast";
+import { McpPermissionsPane } from "./McpPermissionsPane";
 import {
   LOG_PAGE_SIZE,
   createToken,
@@ -25,7 +27,7 @@ import {
   type McpToken,
 } from "./mcpApi";
 
-type Pane = "setup" | "stats";
+type Pane = "setup" | "stats" | "permissions";
 const DAY_OPTIONS = [7, 30, 90, 365];
 /** How each harness handles a server-requested confirmation (shared/mcp_harnesses.json). */
 const CONFIRM_MARKS: Record<string, { label: string; pill: string }> = {
@@ -65,6 +67,7 @@ export function McpPage() {
   const { user } = useAuth();
   const viewer = `${user?.username ?? ""}:${user?.role ?? ""}`;
   const [pane, setPane] = useState<Pane>("setup");
+  const canManagePermissions = can(user?.role, "mcp.permissions.manage");
   const infoQuery = useQuery({ queryKey: ["mcp", "info", viewer], queryFn: getInfo });
 
   return (
@@ -76,12 +79,21 @@ export function McpPage() {
         <button className={`subtab${pane === "stats" ? " active" : ""}`} onClick={() => setPane("stats")}>
           使用统计
         </button>
+        {canManagePermissions && (
+          <button className={`subtab${pane === "permissions" ? " active" : ""}`} onClick={() => setPane("permissions")}>
+            权限配置
+          </button>
+        )}
       </div>
-      {infoQuery.error && <div className="pane-error">{errorMessage(infoQuery.error)}</div>}
-      {pane === "setup" ? (
-        <SetupPane viewer={viewer} tools={infoQuery.data?.tools ?? []} />
-      ) : (
+      {infoQuery.error && pane !== "permissions" && <div className="pane-error">{errorMessage(infoQuery.error)}</div>}
+      {(pane === "setup" || (pane === "permissions" && !canManagePermissions)) && (
+        <SetupPane viewer={viewer} tools={infoQuery.data?.tools ?? []} jiraProjects={infoQuery.data?.jira_read_projects ?? null} accessWarnings={infoQuery.data?.access_warnings ?? []} />
+      )}
+      {pane === "stats" && (
         <StatsPane viewer={viewer} canViewAll={infoQuery.data?.can_view_all ?? false} />
+      )}
+      {canManagePermissions && (
+        <McpPermissionsPane key={viewer} viewer={viewer} active={pane === "permissions"} />
       )}
     </section>
   );
@@ -91,9 +103,11 @@ export function McpPage() {
 // 接入配置
 // ─────────────────────────────────────────────────────────────
 
-function SetupPane({ viewer, tools }: {
+function SetupPane({ viewer, tools, jiraProjects, accessWarnings }: {
   viewer: string;
   tools: { name: string; title: string; category: string; read_only: boolean; description: string }[];
+  jiraProjects: string[] | null;
+  accessWarnings: string[];
 }) {
   const queryClient = useQueryClient();
   const tokensKey = ["mcp", "tokens", viewer];
@@ -326,10 +340,13 @@ function SetupPane({ viewer, tools }: {
       <div className="panel">
         <div className="panel-head"><h3>可用工具</h3></div>
         <div className="panel-body">
+          {jiraProjects && <p className="hint mt-0">当前账号仅可读取 {jiraProjects.join("、")} 项目的 JIRA，并使用下方列出的工具。</p>}
+          {accessWarnings.map(warning => <p className="hint" key={warning}>{warning}</p>)}
           <p className="hint mt-0">
-            用自然语言即可，例如「MC3-7672 当前是什么状态」「把 MC3-7672 下载到本地」「搜索我名下未关闭的 JIRA」「把这个结论评论到 MC3-7672」「把 build.log 上传到 MC3-7672」。
+            用自然语言即可，例如「MC3-7672 当前是什么状态」「把 MC3-7672 下载到本地」「搜索我名下未关闭的 JIRA」。
             查询只返回工单信息，不保存本地文件或下载附件；明确要求下载或保存时才落盘，优先使用指定目录，未指定时使用 <code>jira/&lt;KEY&gt;/</code>。
-            评论和上传附件只限该单 assignee 或 RM，以发布系统 JIRA 账号发出（评论注明你的名字）。
+            {tools.some(tool => tool.name === "jira_add_comment") && <>可要求「把这个结论评论到 MC3-7672」；评论只限该单 assignee 或 RM，以发布系统 JIRA 账号发出并注明你的名字。</>}
+            {tools.some(tool => tool.name === "jira_upload_attachment") && <>可要求「把 build.log 上传到 MC3-7672」；上传附件只限该单 assignee 或 RM。</>}
             问到 cu-bridge、CUDA 迁移 MACA 的问题时，客户端会自动调用 <code>skill_load</code> 取内部方法再作答，不必自己提。
           </p>
           <div className="table">
@@ -448,7 +465,7 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
       {stats && (
         <>
           <div className="stats">
-            <div className="stat accent"><div className="num">{stats.totals.calls}</div><div className="lbl">总调用</div><div className="sub">含连接、工具与附件下载</div></div>
+            <div className="stat accent"><div className="num">{stats.totals.calls}</div><div className="lbl">总调用</div><div className="sub">含工具调用与附件下载</div></div>
             <div className="stat"><div className="num">{stats.totals.tool_calls}</div><div className="lbl">工具调用</div></div>
             <div className="stat"><div className="num">{stats.totals.users}</div><div className="lbl">使用人数</div></div>
 

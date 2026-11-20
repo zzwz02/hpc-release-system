@@ -6,7 +6,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 from app.api.errors import ApiError
-from app.domain import qa_results, test_commands
+from app.domain import qa_commands_table, qa_results, test_commands
 from app.integrations import harbor
 from app.integrations.read_session import read_session
 from app.repositories import app_info_repo, apps_repo
@@ -46,6 +46,16 @@ def count_scope_tests(conn, release_id):
     variants, _ = _scope(conn, release_id)
     return sum(len(command["chips"]) or 1
                for variant in variants.values() for command in variant["commands"])
+
+
+def export_csv(conn, *, release_id, hpc_version="latest", template=False):
+    result = query(conn, release_id=release_id, hpc_version=hpc_version)
+    if result["errors"]:
+        details = "；".join(f'{item["image"]}：{item["error"]}' for item in result["errors"])
+        raise ApiError(502, f"测试命令生成不完整，未导出 CSV，请重试。{details}")
+    suffix = "_template" if template else ""
+    filename = f'test_commands_{result["hpc_version"]}{suffix}.csv'
+    return qa_commands_table.export_csv(result, template=template), filename
 
 
 def query(conn, *, release_id, hpc_version):
@@ -91,8 +101,6 @@ def query(conn, *, release_id, hpc_version):
             found[key] = matches
             available = {version for _, versions in matches for version in versions}
             selected_versions[key] = max(available, key=_version, default="") if latest else requested
-        if latest and not any(selected_versions.values()):
-            raise ValueError(f"Harbor 中没有 {family} 系列可用镜像，请填写具体 hpc_version 查询缺失项")
         references = list(dict.fromkeys(ref for key, matches in found.items()
                                         for ref, versions in matches if selected_versions[key] in versions))
         images, errors = [], []
@@ -132,11 +140,9 @@ def query(conn, *, release_id, hpc_version):
                     continue
                 rows.extend(row for row in generated if row["test_name"] not in scope[source])
             continue
-        no_image = {"app_id": variant["app_id"], "git_branch": variant["branch"],
-                    "app_version": variant["version"], "commit_id": "", "test_commands": variant["commands"]}
-        for row in qa_results.worksheet_commands(no_image, hpc_version=selected):
-            row["website_docker_cmd"] = "no_image"
-            rows.append(row)
+        missing_image = {"app_id": variant["app_id"], "git_branch": variant["branch"],
+                         "app_version": variant["version"], "commit_id": "", "test_commands": variant["commands"]}
+        rows.extend(qa_results.worksheet_commands(missing_image, hpc_version=selected))
     rows.sort(key=lambda row: tuple(str(row[column]).casefold() for column in (
         "app_id", "git_branch", "app_version", "arch", "OS", "GPU", "py_label", "torch_label", "test_name", "hpc_version", "website_docker_cmd")))
     errors = list({(item["image"], item["error"]): item for item in errors}.values())

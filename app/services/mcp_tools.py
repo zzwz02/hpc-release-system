@@ -7,7 +7,9 @@ so a new tool gets connection auth, permission checks, logging and the
 statistics page without touching them:
 
   * ``category``  groups the tool on the statistics page (jira, ...)
-  * ``roles``     extra role limit on top of the MCP tab permission
+  * ``roles``, ``jenkins_site`` and ``ldap_group_grant`` define the initial
+                  matrix together with the shared MCP role and LDAP grants
+  * ``available`` hides optional integrations until configured
   * ``handler``   returns ToolResult; ``ToolResult.log`` says what the call
                   acted on (target) and any tool-specific fields (extra)
   * ``log_args``  optional redaction of arguments before they are stored
@@ -24,9 +26,12 @@ user-facing failure; it becomes an ``isError`` result and an error log row.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from app.domain.mcp_access import MCP_LDAP_PATTERNS, MCP_ROLES, can_use_jenkins, can_use_tool
+from app.domain.permissions import LDAP_GROUP_GRANTS, ldap_group_matches
 
 # Stored argument values are cut to this many characters each, so a pasted
 # log or long comment cannot bloat the log table.
@@ -97,6 +102,9 @@ class Tool:
     log_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     confirm: Callable[[ToolContext, dict[str, Any]], str] | None = None
     prepare: Callable[[ToolContext, dict[str, Any]], dict[str, Any]] | None = None
+    jenkins_site: str = ""
+    available: Callable[[], bool] | None = None
+    ldap_group_grant: str = ""
 
     @property
     def requires_confirmation(self) -> bool:
@@ -121,8 +129,24 @@ class Tool:
             "annotations": annotations,
         }
 
-    def allowed(self, role: str) -> bool:
-        return not self.roles or role in self.roles
+    @property
+    def enabled(self) -> bool:
+        return self.available is None or self.available()
+
+    def default_grants(self) -> tuple[str, ...]:
+        if self.jenkins_site:
+            roles = tuple(role for role in MCP_ROLES if can_use_jenkins(role, self.jenkins_site))
+            return roles + LDAP_GROUP_GRANTS.get(f"mcp.jenkins.{self.jenkins_site}", ())
+        roles = tuple(role for role in MCP_ROLES if can_use_tool(role, self.name)
+                      and (not self.roles or role in self.roles))
+        return roles + (LDAP_GROUP_GRANTS.get(self.ldap_group_grant, ()) if self.read_only else ())
+
+    def allowed(self, role: str, *, groups: tuple[str, ...] = (), grants: Sequence[str] | None = None) -> bool:
+        selected = self.default_grants() if grants is None else grants
+        return self.enabled and role in MCP_ROLES and (
+            role in selected or any(ldap_group_matches(group, pattern)
+                                    for pattern in MCP_LDAP_PATTERNS if pattern in selected for group in groups)
+        )
 
     def logged_args(self, arguments: dict[str, Any]) -> str:
         values = self.log_args(arguments) if self.log_args else arguments
@@ -146,11 +170,12 @@ def register(tool: Tool) -> Tool:
 def load_tools() -> None:
     """Import every feature module so its tools register (idempotent)."""
     from app.services import mcp_jenkins_tools, mcp_jenkins_discovery, mcp_jira_tools, mcp_jira_attachments, mcp_skill_tools  # noqa: F401
+    from app.services import mcp_wiki_tools  # noqa: F401
 
 
-def tools_for(role: str) -> list[Tool]:
+def registered_tools() -> list[Tool]:
     load_tools()
-    return [tool for tool in _REGISTRY.values() if tool.allowed(role)]
+    return list(_REGISTRY.values())
 
 
 def get_tool(name: str) -> Tool | None:

@@ -17,7 +17,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.errors import register_error_handlers
 from app.api.routers import (
+    api_tokens,
     admin,
+    auto_weekly_report,
     apps,
     artifacts,
     auth,
@@ -33,6 +35,7 @@ from app.api.routers import (
     mcp,
     qa,
     releases,
+    release_gate,
     state,
     weekly_report,
     wiki,
@@ -92,12 +95,14 @@ def create_app() -> FastAPI:
 
     # Include all routers — auth first so /api/login etc. are available
     app.include_router(auth.router)
+    app.include_router(api_tokens.router)
     app.include_router(state.router)
     app.include_router(apps.router)
     app.include_router(entries.router)
     app.include_router(lookup.router)
     app.include_router(component_compatibility.router)
     app.include_router(cicd.router)
+    app.include_router(release_gate.router)
     app.include_router(cicd_agent.router)
     app.include_router(jira_agent.router)
     app.include_router(notifications.router)
@@ -107,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(qa.router)
     app.include_router(releases.router)
     app.include_router(weekly_report.router)
+    app.include_router(auto_weekly_report.router)
     app.include_router(wiki.router)
     app.include_router(artifacts.router)
     app.include_router(admin.router)

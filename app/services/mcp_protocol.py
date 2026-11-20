@@ -21,9 +21,10 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.api.errors import ApiError
-from app.services import mcp_service
+from app.domain.mcp_access import LIMITED_JIRA_PROJECT, limited_jira_reader
+from app.services import mcp_access_service, mcp_service
 from app.services.mcp_service import McpCaller
-from app.services.mcp_tools import ToolContext, ToolError, ToolResult, get_tool, tools_for
+from app.services.mcp_tools import ToolContext, ToolError, ToolResult, get_tool
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,15 @@ INSTRUCTIONS = (
     "MCP 评论和附件上传不受 JIRA agent 的 cybersecurity risk 锁限制，仍实时检查当前 assignee 或 RM 权限。"
     "起草或发送 JIRA 评论前先调用 skill_load(skill=\"jira-format\") 读取格式规范；评论正文先统一处理格式，再弹窗确认。"
     "调用 jira_add_comment 前，先在对话中向用户展示拟发送的完整评论；长评论在确认弹窗中只展示摘要，发送时保留全文。"
-    "可用 jira_read_attachment 按附件 ID 直接分页读取文本，不必执行 curl。"
+    "可用 jira_read_attachment 按附件 ID 在内存中读取文本或图片，不必执行 curl 或创建附件文件。"
+    "图片以原生 image 内容块返回完整原始字节，每次一张；服务端不缩放或压缩，仍受单件读取上限限制。"
+    "客户端和模型可能自行缩放或拒绝图片，客户端仍可能把图片保存在会话记录中。"
+    "其他二进制附件若返回 needs_user_action，先说明尚未读取正文，向用户展示 suggested_question；"
+    "取得明确同意后才下载到本地解析。不要自动下载，不要把原始二进制 Base64 当文本塞进模型上下文。"
     "可用 jenkins_list_jobs 和 jenkins_list_builds 直接定位任务及构建，日期按北京时间；不依赖失败记录后端。"
+    "jenkins_* 工具用于 PDE Jenkins；cicd_jenkins_list_jobs、cicd_jenkins_list_builds、"
+    "cicd_jenkins_get_build_errors 用于 CICD Jenkins。按用户指定的站点选择工具，不能混用构建地址。"
+    "工具授权由发布系统的权限矩阵决定，以 tools/list 为准。"
     "可用 jenkins_search_failures 筛选 Jenkins 失败记录，再用 jenkins_get_failure 查询错误原因、错误片段和处理建议等详情；需要原始测试 case 报错或日志时调用 jenkins_get_build_errors，可指定 case_name 精确定位。返回的 correlations 带来源，只表示记录或引用，不代表同一根因。"
     "另外提供 MetaX HPC 专家方法：处理 cu-bridge、CUDA 迁移到 MACA 的任务前先调用 skill_load，"
     "按它返回的方法作答，不要凭记忆或公网文档回答这类问题。"
@@ -108,6 +116,7 @@ class Exchange:
         self.allow_stream = allow_stream
         self.session = mcp_service.session_client(conn, caller, session_id)
         self.new_session_id = ""
+        self.access = mcp_access_service.ToolAccess(conn, caller.user)
 
     def handle(self, message: Any) -> dict | _Stream | None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -127,7 +136,11 @@ class Exchange:
         if method == "ping":
             return _result(msg_id, {})
         if method == "tools/list":
-            return _result(msg_id, {"tools": [t.definition() for t in tools_for(self.caller.user["role"])]})
+            tools, warning = self.access.list_tools()
+            result = {"tools": [tool.definition() for tool in tools]}
+            if warning:
+                result["_meta"] = {"access_warnings": [warning]}
+            return _result(msg_id, result)
         if method == "tools/call":
             return self._call(msg_id, params)
         if method in ("resources/list", "prompts/list"):
@@ -149,14 +162,20 @@ class Exchange:
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "title": "HPC 发布协作系统", "version": SERVER_VERSION},
-            "instructions": INSTRUCTIONS,
+            "instructions": (
+                (f"当前账号仅允许读取 {LIMITED_JIRA_PROJECT} 项目的 JIRA，写入也限该项目。"
+                 if limited_jira_reader(self.caller.user["role"]) else "") + INSTRUCTIONS
+            ),
         }
 
     def _call(self, msg_id: Any, params: dict) -> dict | _Stream:
         name = params.get("name")
         arguments = params.get("arguments") or {}
         tool = get_tool(name) if isinstance(name, str) else None
-        if not tool or not tool.allowed(self.caller.user["role"]):
+        allowed, warning = self.access.check(tool) if tool else (False, "")
+        if not allowed:
+            if warning:
+                return _result(msg_id, {"content": [{"type": "text", "text": warning}], "isError": True})
             return _error(msg_id, INVALID_PARAMS, f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             return _error(msg_id, INVALID_PARAMS, "arguments must be an object")
@@ -184,8 +203,7 @@ class Exchange:
             if not tool.read_only:
                 self.caller = mcp_service.refresh_caller(self.caller)
                 ctx.caller = self.caller
-                if not tool.allowed(ctx.user["role"]):
-                    raise ToolError("当前角色无权调用该工具")
+                mcp_access_service.require_tool_access(ctx.user, tool.name)
             result = tool.handler(ctx, arguments)
         except (ToolError, ApiError) as exc:
             error = str(exc)

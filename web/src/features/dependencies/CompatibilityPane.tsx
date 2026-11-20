@@ -4,47 +4,20 @@ import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
 import { RefreshBar } from "../../components/RefreshBar";
 import { downloadCsv } from "../../lib/csv";
-import { publicationManifestSourceLabel, universalComponentMetadata, type PublicationManifestSource } from "../../lib/domainMetadata";
+import { compatibilityComponentLabel, universalComponentGroupMetadata, universalComponentMetadata } from "../../lib/domainMetadata";
+import { archName, cells, columns, groupGpuRows, imageConfig, type ReleaseRow } from "./compatibilityTable";
 
-interface ReleaseRow {
-  app_id: string;
-  app_name: string;
-  owners: string[];
-  dependencies: string[];
-  scope_pending: boolean;
-  hpc_version: string;
-  app_version: string;
-  app_info_commit_id: string;
-  manifest_source: PublicationManifestSource;
-  os?: string;
-  arch?: string;
-  chips?: string[];
-  GPU?: string;
-  image_target?: string;
-  python_label?: string;
-  pytorch_label?: string;
-  delivery_reference?: string;
-  path?: string;
-  command?: string;
-  note: string;
-}
-
-const columns = ["App", "app_id", "Owner", "依赖组件", "HPC version", "App version", "发布记录来源", "OS", "CPU 架构", "GPU", "镜像类型", "Python label", "PyTorch label", "完整镜像名", "镜像 app_info commit id", "测试项", "测试命令", "说明"];
-const archName = (arch?: string) => arch === "amd64" ? "x86" : arch === "arm64" ? "ARM" : arch || "";
 const universalComponents = new Set(Object.keys(universalComponentMetadata));
-function cells(row: ReleaseRow): string[] {
-  return [row.app_name, row.app_id, row.owners.join(", "), row.dependencies.join(", "),
-    row.hpc_version, row.app_version, publicationManifestSourceLabel(row.manifest_source), row.os || "", archName(row.arch), row.GPU || "", row.image_target || "",
-    row.python_label || "", row.pytorch_label || "", row.delivery_reference || "", row.app_info_commit_id, row.path || "", row.command || "", row.note];
-}
+const universalGroup = universalComponentGroupMetadata.key;
 
 function AppRows({ rows }: { rows: ReleaseRow[] }) {
   const [expanded, setExpanded] = React.useState(false);
   const detailId = React.useId();
   const app = rows[0];
+  const displayed = React.useMemo(() => groupGpuRows(rows), [rows]);
   const imageCount = new Set(rows.map((row) => row.delivery_reference).filter(Boolean)).size;
   const testCount = new Set(rows.filter((row) => row.command).map((row) => row.path)).size;
-  const commandCount = rows.filter((row) => row.command).length;
+  const commandCount = displayed.filter((row) => row.command).length;
   const versions = [...new Set(rows.map((row) => row.app_version).filter(Boolean))];
   const dependencies = [...new Set(rows.flatMap((row) => row.dependencies))];
   return <>
@@ -62,15 +35,14 @@ function AppRows({ rows }: { rows: ReleaseRow[] }) {
     </tr>
     {expanded && <tr id={detailId} data-testid={`compat-detail-${app.app_id}`}><td colSpan={8}>
       <div className="table"><table className="compatibility-detail-table">
-        <thead><tr><th>OS</th><th>CPU 架构</th><th>GPU</th><th>镜像配置</th><th>交付镜像:tag@digest</th><th title="该交付镜像对应的 app_info commit id">commit id</th><th>测试项</th><th>测试命令</th><th>说明</th></tr></thead>
-        <tbody>{rows.map((row, index) => <tr key={index}>
+        <thead><tr><th>OS</th><th>CPU 架构</th><th>GPU</th><th>镜像配置</th><th>交付镜像:tag@digest</th><th title="该交付镜像对应的 app_info commit id">commit id</th><th>测试项</th><th>测试命令</th></tr></thead>
+        <tbody>{displayed.map((row, index) => <tr key={index}>
           <td>{row.os || "—"}</td><td>{archName(row.arch) || "—"}</td><td>{row.GPU || "—"}</td>
-          <td>{[row.image_target, row.python_label, row.pytorch_label].filter(Boolean).join(" · ") || "—"}</td>
+          <td>{imageConfig(row) || "—"}</td>
           <td className="mono small break">{row.delivery_reference || "—"}</td>
           <td className="mono small" title={row.app_info_commit_id} data-testid="compat-app-info-commit">{row.app_info_commit_id?.slice(0, 12) || "—"}</td>
           <td className="mono small">{row.path || "—"}</td>
           <td><div className="mono small cell-wrap" data-testid="compat-command">{row.command || "—"}</div></td>
-          <td className="small break cell-wrap">{row.note || "—"}</td>
         </tr>)}</tbody>
       </table></div>
     </td></tr>}
@@ -107,9 +79,7 @@ export function CompatibilityPane() {
   });
   const inventory = result.data?.rows ?? [];
   const components = new Map<string, Set<string>>();
-  for (const name of Object.keys(universalComponentMetadata)) {
-    components.set(name, new Set(inventory.map((row) => row.app_id)));
-  }
+  components.set(universalGroup, new Set(inventory.map((row) => row.app_id)));
   for (const row of inventory) for (const name of row.dependencies) {
     if (universalComponents.has(name.toLowerCase())) continue;
     if (!components.has(name)) components.set(name, new Set());
@@ -117,12 +87,12 @@ export function CompatibilityPane() {
   }
   const needle = filter.trim().toLocaleLowerCase();
   const rows = inventory.filter((row) =>
-    (!component || universalComponents.has(component) || row.dependencies.includes(component))
+    (!component || component === universalGroup || row.dependencies.includes(component))
     && platformFilters.every(([key]) => !platform[key] || (key === "chip" ? row.chips?.includes(platform[key]) : row[key] === platform[key]))
     && (!needle || [row.app_id, ...cells(row)].join(" ").toLocaleLowerCase().includes(needle)));
   const groups = [...components.keys()].sort((a, b) => a.localeCompare(b))
     .filter((name) => !component || name === component)
-    .map((name) => ({ name, rows: universalComponents.has(name) ? rows : rows.filter((row) => row.dependencies.includes(name)) }))
+    .map((name) => ({ name, rows: name === universalGroup ? rows : rows.filter((row) => row.dependencies.includes(name)) }))
     .filter((group) => group.rows.length > 0);
   return <div className="panel" data-testid="compatibility-pane">
     <div className="panel-head">
@@ -136,7 +106,7 @@ export function CompatibilityPane() {
       <div className="row compatibility-filters">
         <label>组件<select className="select select-inline" value={component} onChange={(event) => setComponent(event.target.value)} aria-label="按组件筛选">
           <option value="">全部组件</option>
-          {[...components].sort(([a], [b]) => a.localeCompare(b)).map(([name, apps]) => <option key={name} value={name}>{universalComponentMetadata[name]?.label ?? name}（{apps.size}）</option>)}
+          {[...components].sort(([a], [b]) => a.localeCompare(b)).map(([name, apps]) => <option key={name} value={name}>{compatibilityComponentLabel(name)}（{apps.size}）</option>)}
         </select></label>
         {platformFilters.map(([key, label]) => {
           const values = [...new Set(inventory.flatMap((row) => key === "chip" ? row.chips ?? [] : [row[key] ?? ""]).filter(Boolean))].sort();
@@ -150,7 +120,7 @@ export function CompatibilityPane() {
         <input className="input flex-1" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="筛选兼容性验证"
           placeholder="筛选 App、Owner、HPC 版本、digest、commit id 或命令…" />
         <button type="button" className="btn sm" disabled={!result.data || result.isFetching || !!result.error}
-          onClick={() => downloadCsv("compatibility.csv", columns, rows.map(cells))}>导出当前测试清单 CSV</button>
+          onClick={() => downloadCsv("compatibility.csv", columns, groupGpuRows(rows).map(cells))}>导出当前测试清单 CSV</button>
         <button type="button" className="btn sm" onClick={() => {
           setFilter(""); setComponent(""); setPlatform({ arch: "", os: "", chip: "" });
         }}>清除筛选</button>
@@ -162,7 +132,7 @@ export function CompatibilityPane() {
       {rows.length === 0 && <p className="muted p-12-16">{result.data.app_count ? "没有匹配的记录。" : "暂无 CICD 仍在运行且成功发布过的 App。"}</p>}
       {groups.map((group) => <details key={group.name} className="panel section dependency-group"
         open={!!component} data-testid={`compatibility-group-${group.name}`}>
-        <summary className="panel-head"><span className="chev" aria-hidden="true">▶</span><h3>{universalComponentMetadata[group.name]?.label ?? group.name}</h3>
+        <summary className="panel-head"><span className="chev" aria-hidden="true">▶</span><h3>{compatibilityComponentLabel(group.name)}</h3>
           <span className="count">{new Set(group.rows.map((row) => row.app_id)).size} 个 App</span></summary>
         <div className="panel-body p-0"><AppsTable rows={group.rows} /></div>
       </details>)}

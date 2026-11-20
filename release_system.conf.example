@@ -66,19 +66,40 @@ LLM_MODEL = your-model-name
 LLM_API_KEY = <api-key>
 
 
+# Release 构建准入使用账号页面创建的 API Token，无需单独配置密钥。
+
 # ── CICD Agent（Jenkins 失败诊断助手） ─────────────────────────
 # 浏览器经同源 /api/cicd-agent/* 由后端代理访问。两个键都必须填写。
 [cicd_agent]
 BASE_URL = http://10.2.118.76:8056
 TIMEOUT_SECONDS = 90
 REPRO_GATEWAY_TOKEN =
-# MCP 直接读取 Jenkins 构建、测试报告及控制台日志（用户名 + API Token）。
-# 以下四项一起填写；API Token 只放真实 release_system.conf，不提交。
-JENKINS_BASE_URL = https://jenkins-pde.sh.metax-internal.com/
-JENKINS_USERNAME = fu_pde-hpc_bot
-JENKINS_API_TOKEN =
-JENKINS_TIMEOUT_SECONDS = 30
 
+# ── Jenkins（每个站点独立配置，RM 可访问全部站点） ────────────────
+[jenkins_pde]
+# MCP 直接读取 Jenkins 构建、测试报告及控制台日志（用户名 + API Token）。
+# 非 Guest MCP 角色或 dl.pde_ 开头域组可访问。
+# 以下四项一起填写；API Token 只放真实 release_system.conf，不提交。
+BASE_URL = https://jenkins-pde.sh.metax-internal.com/
+USERNAME = fu_pde-hpc_bot
+API_TOKEN =
+TIMEOUT_SECONDS = 30
+
+[jenkins_cicd]
+# RM 或 dl.sw_ 开头域组可访问。账号名可相同，Token 必须单独填写。
+BASE_URL = https://cicd.sh.metax-internal.com/
+USERNAME = fu_pde-hpc_bot
+API_TOKEN =
+TIMEOUT_SECONDS = 30
+
+# ── 开发 Wiki（MCP 可选） ──────────────────────────────────────
+# RM、Owner 和属于 dl.pde_ 或 dl.sw_ 开头域组的 MCP 用户共享公共账号可读的页面。
+# 请使用读取范围适合共享的专用只读账号，并将密码写入实际 release_system.conf。
+[xwiki]
+BASE_URL = https://sw-wiki.metax-tech.com/
+USERNAME =
+PASSWORD =
+TIMEOUT_SECONDS = 10
 
 # ── 登录会话隔离 ──────────────────────────────────────────────
 # 可选整节：不配置 [auth] 时保留历史 hpc_session Cookie。

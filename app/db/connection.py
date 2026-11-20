@@ -183,6 +183,15 @@ def init_db(conn: sqlite3.Connection) -> None:
         monthly_migration.rebuild_tables(conn)
     conn.executescript(
         """
+        CREATE TABLE IF NOT EXISTS release_build_versions (
+            maca_version TEXT PRIMARY KEY,
+            release_id TEXT NOT NULL REFERENCES releases(id),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            note TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            updated_by TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS apps (
             id TEXT PRIMARY KEY,
             git_url TEXT NOT NULL DEFAULT '',
@@ -283,6 +292,10 @@ def init_db(conn: sqlite3.Connection) -> None:
             excluded_tests_json TEXT NOT NULL DEFAULT '[]',
             qa_status TEXT NOT NULL DEFAULT 'not_checked',
             qa_note TEXT NOT NULL DEFAULT '',
+            build_locked INTEGER NOT NULL DEFAULT 0 CHECK (build_locked IN (0, 1)),
+            build_lock_revision INTEGER NOT NULL DEFAULT 0,
+            build_lock_updated_at TEXT NOT NULL DEFAULT '',
+            build_lock_updated_by TEXT NOT NULL DEFAULT '',
             deliverable_image TEXT NOT NULL DEFAULT '',
             deliverable_digest TEXT NOT NULL DEFAULT '',
             deliverable_commit TEXT NOT NULL DEFAULT '',
@@ -436,6 +449,19 @@ def init_db(conn: sqlite3.Connection) -> None:
             username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS api_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            token_hint TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT NOT NULL DEFAULT '',
+            last_operation TEXT NOT NULL DEFAULT '',
+            revoked_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(username);
 
         CREATE TABLE IF NOT EXISTS release_schedule (
             id TEXT PRIMARY KEY,
@@ -605,6 +631,36 @@ def init_db(conn: sqlite3.Connection) -> None:
             PRIMARY KEY (sheet, text_sha256)
         );
 
+        CREATE TABLE IF NOT EXISTS auto_weekly_reports (
+            id TEXT PRIMARY KEY,
+            jira_group TEXT NOT NULL,
+            since TEXT NOT NULL,
+            until TEXT NOT NULL,
+            report_date TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            markdown TEXT NOT NULL,
+            notes TEXT NOT NULL,
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            llm_json TEXT NOT NULL DEFAULT '{}',
+            revision INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX IF NOT EXISTS idx_auto_weekly_reports_date
+            ON auto_weekly_reports(jira_group, report_date);
+
+        -- report_date is always Friday, so it identifies one ISO week across
+        -- groups. Upgrade earlier per-run records, retaining the newest result
+        -- of each week before enforcing the one-report-per-week invariant.
+        DELETE FROM auto_weekly_reports AS older
+        WHERE EXISTS (
+            SELECT 1 FROM auto_weekly_reports AS newer
+            WHERE newer.report_date = older.report_date
+              AND (newer.created_at > older.created_at
+                   OR (newer.created_at = older.created_at AND newer.rowid > older.rowid))
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_auto_weekly_reports_week
+            ON auto_weekly_reports(report_date);
+
         -- MCP server (AI助手 → MCP): personal access tokens, client sessions
         -- and one log row per connection / tool call / attachment download.
         CREATE TABLE IF NOT EXISTS mcp_tokens (
@@ -619,6 +675,12 @@ def init_db(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(username);
+
+        CREATE TABLE IF NOT EXISTS mcp_tool_permissions (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL,
+            grants_json TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS mcp_sessions (
             id TEXT PRIMARY KEY,
@@ -682,6 +744,10 @@ def init_db(conn: sqlite3.Connection) -> None:
             pass  # column already exists
 
     for _tbl, _col, _col_def in [
+        ("entries", "build_locked", "INTEGER NOT NULL DEFAULT 0 CHECK (build_locked IN (0, 1))"),
+        ("entries", "build_lock_revision", "INTEGER NOT NULL DEFAULT 0"),
+        ("entries", "build_lock_updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ("entries", "build_lock_updated_by", "TEXT NOT NULL DEFAULT ''"),
         ("entries", "deliverable_images_json", "TEXT NOT NULL DEFAULT '[]'"),
         ("qa_test_reports", "release_id", "TEXT REFERENCES releases(id) ON DELETE CASCADE"),
         ("official_versions", "images_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -737,8 +803,26 @@ def init_db(conn: sqlite3.Connection) -> None:
         monthly_migration.convert_snapshots(conn)
 
     _migrate_official_versions(conn)
+    _migrate_published_build_locks(conn)
 
     conn.commit()
+
+
+def _migrate_published_build_locks(conn: sqlite3.Connection) -> None:
+    """Existing final cycles must also stop builds after this feature is installed."""
+    from app.repositories.audit_repo import log_audit
+    from app.timeutil import beijing_timestamp
+
+    ts = beijing_timestamp()
+    for entry in conn.execute(
+        "SELECT e.id, e.app_id, e.release_id, r.name FROM entries e JOIN releases r ON r.id=e.release_id "
+        "WHERE r.released_locked=1 AND e.build_locked=0"
+    ).fetchall():
+        conn.execute("UPDATE entries SET build_locked=1, build_lock_revision=build_lock_revision+1, "
+                     "build_lock_updated_at=?, build_lock_updated_by='system' WHERE id=?", (ts, entry["id"]))
+        log_audit(conn, f"补齐已发布版本「{entry['name']}」的 {entry['app_id']} 构建锁定",
+                  ts=ts, user="system", role="system", app_id=entry["app_id"], release_id=entry["release_id"],
+                  event="qa_build_lock", detail=[{"field": "build_locked", "label": "构建锁定", "old": False, "new": True}])
 
 
 def _migrate_official_versions(conn: sqlite3.Connection) -> None:

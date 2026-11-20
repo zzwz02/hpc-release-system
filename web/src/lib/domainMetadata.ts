@@ -7,6 +7,13 @@ function orderedKeys<T extends Record<string, { order: number }>>(items: T): Arr
 
 export const releasePhaseMetadata = metadata.release_phases;
 export const universalComponentMetadata: Record<string, { label: string }> = metadata.universal_components;
+export const universalComponentGroupMetadata = metadata.universal_component_group;
+export const compatibilityTableMetadata = metadata.compatibility_table;
+export const qaTestCommandsTableMetadata = metadata.qa_test_commands_table;
+
+export function compatibilityComponentLabel(component: string): string {
+  return component === universalComponentGroupMetadata.key ? universalComponentGroupMetadata.label : component;
+}
 export const publicationManifestSourceMetadata = metadata.publication_manifest_sources;
 export type PublicationManifestSource = keyof typeof publicationManifestSourceMetadata;
 

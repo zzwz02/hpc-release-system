@@ -7,6 +7,8 @@ Endpoint paths (legacy release routes retain their original paths):
   GET  /api/qa-log/download           (note: NOT under /api/qa prefix)
   GET  /api/qa-reports                (note: NOT under /api/qa prefix)
   POST /api/qa/status-batch
+  POST /api/qa/build-lock
+  POST /api/qa/build-lock-batch
   POST /api/qa/upload-log            (retired, returns 410)
   GET  /api/qa/failure-summary
   GET  /api/qa/report
@@ -14,6 +16,7 @@ Endpoint paths (legacy release routes retain their original paths):
   POST /api/qa/analyze-log
   POST /api/qa/analyze-log/start
   GET  /api/qa/test-results
+  GET  /api/qa/test-commands/export
   GET  /api/qa/test-results/export
   POST /api/qa/test-results/upload
   GET  /api/qa/test-results/{report_id}/download
@@ -30,6 +33,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.api.errors import ApiError
 from app.config import settings
@@ -48,6 +52,8 @@ require_qa_status_edit = require_capability(
     "qa.edit",
     message="只有 QA 或 RM 可标注 QA 状态",
 )
+require_build_lock_edit = require_capability("qa.build_lock", message="只有 QA 或 RM 可锁定或解锁构建")
+
 require_qa_log_upload = require_capability(
     "qa.edit",
     message="只有 QA 或 RM 可上传 QA log",
@@ -149,6 +155,24 @@ def version_test_commands(
     return qa_commands_service.query(conn, release_id=release_id, hpc_version=hpc_version)
 
 
+@router.get("/api/qa/test-commands/export")
+def export_version_test_commands(
+    release_id: str = Query(),
+    hpc_version: str = Query(default="latest"),
+    template: bool = Query(default=False),
+    _user: dict = Depends(require_qa_tab_access),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from app.services import qa_commands_service
+
+    content, filename = qa_commands_service.export_csv(
+        conn, release_id=release_id, hpc_version=hpc_version, template=template,
+    )
+    return Response(content, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
+    })
+
+
 # ---------------------------------------------------------------------------
 # POST /api/qa/community-artifacts
 # ---------------------------------------------------------------------------
@@ -202,6 +226,42 @@ def api_qa_upload_log(
 ) -> dict:
     """Old upload clients must use the validated QA-report workflow."""
     raise ApiError(410, "旧日志上传接口已停用，请在 QA log 上传测试结果 Excel；QA report 自动汇总失败项")
+
+
+class BuildLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    release_id: str = Field(min_length=1)
+    app_id: str = Field(min_length=1)
+    locked: StrictBool
+    expected_revision: int = Field(strict=True, ge=0)
+
+
+@router.post("/api/qa/build-lock")
+def set_build_lock(body: BuildLockRequest, user: dict = Depends(require_build_lock_edit),
+                   conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    return qa_service.set_build_lock(conn, body.release_id, body.app_id, locked=body.locked,
+                                    expected_revision=body.expected_revision, user=user["username"], role=user["role"])
+
+
+class BuildLockBatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    app_id: str = Field(min_length=1)
+    expected_revision: int = Field(strict=True, ge=0)
+
+
+class BuildLockBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    release_id: str = Field(min_length=1)
+    locked: StrictBool
+    items: list[BuildLockBatchItem] = Field(min_length=1)
+
+
+@router.post("/api/qa/build-lock-batch")
+def set_build_locks_batch(body: BuildLockBatchRequest, user: dict = Depends(require_build_lock_edit),
+                         conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    return qa_service.set_build_locks_batch(conn, body.release_id, locked=body.locked,
+                                           items=[item.model_dump() for item in body.items],
+                                           user=user["username"], role=user["role"])
 
 
 @router.get("/api/qa/report")
