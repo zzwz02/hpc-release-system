@@ -996,7 +996,7 @@ export function ConversationBody({ id, onChanged, testing }: {
     return <div className="panel empty">加载中...</div>;
   }
 
-  const timelineEvents = events.length ? events : detail.events;
+  const timelineEvents = (events.length ? events : detail.events).filter((event) => !event.item_id.startsWith("result-tool:"));
   const nativeSessionLink = conversation.opencode_session_url && <div className="actions">
     <a className="btn sm" href={conversation.opencode_session_url} target="_blank" rel="noopener noreferrer"
       title="在新标签页查看此任务的 OpenCode 对话">在 OpenCode 中查看</a>

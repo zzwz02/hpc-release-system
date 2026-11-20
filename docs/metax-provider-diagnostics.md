@@ -2,6 +2,8 @@
 
 验证日期：2026-11-13 至 2026-11-15。接入配置见 [JIRA agent 部署说明](jira-agent.md#metax-自建模型网关)。
 
+2026-11-19 已取消执行端的自定义模型目录，改用 Codex 默认基础指令与能力配置。`metax-models.json` 仅保留网站的模型及思考档位选项；下文的目录参数和压缩阈值属于当时的排查记录。
+
 已确认 MetaX API 在同时启用工具与原生 JSON 输出约束时不能完成本次探针任务。直接 HTTP 请求就能复现，不需要网站、Codex、业务提示词或完整 JIRA Schema。**尚未定位到服务端具体代码，不能将其定性为模型权重问题，也不能断言由网关转换导致。**
 
 ## 实测结果
@@ -37,7 +39,7 @@ A/B 请求的模型、任务、工具和 `tool_choice=auto` 保持相同，只�
 
 ## 模型目录对照
 
-`metax-models.json` 与现有 `deepseek-models.json` 的能力配置并不完全相同。MetaX 目录使用较小的上下文范围、仅开放文本输入，并关闭了未验证的图片、搜索、自由格式补丁和并行工具能力；基础指令也更短。
+当时的 `metax-models.json` 与 `deepseek-models.json` 能力配置不同：MetaX 目录使用较小的上下文范围，仅开放文本输入，并关闭了未验证的图片、搜索、自由格式补丁和并行工具能力，基础指令也更短。
 
 为了核对目录是否造成“不执行命令”，使用同一 Codex 0.162.1、同一完整 JIRA Schema、同一文件读写任务，在一次性隔离容器中分别加载：
 
@@ -49,7 +51,7 @@ A/B 请求的模型、任务、工具和 `tool_choice=auto` 保持相同，只�
 | GLM-5.3 | 0 次命令，文件未改，最终 JSON 非法 | 0 次命令，文件未改，最终 JSON 非法 |
 | deepseek-v4-flash | 0 次命令，文件未改，最终 JSON 合法 | 0 次命令，文件未改，最终 JSON 合法 |
 
-替换目录不能修复本次故障；而直接 HTTP 复现根本不读取模型目录。这两组证据不支持将故障归因于 `metax-models.json`。目录中的能力元数据仍须按实际服务能力维护，不能为了尝试解决问题而直接对外宣称支持全部 DeepSeek 能力。
+替换目录不能修复本次故障；直接 HTTP 复现也不读取模型目录。这两组证据不支持将故障归因于 `metax-models.json`，也不能据此宣称 MetaX 支持全部 DeepSeek 能力。
 
 此前真实 Codex 0.162.1 的隔离文件操作测试也有同样现象：MetaX 配合原生 `outputSchema` 没有修改测试文件，直连 DeepSeek 则实际执行了命令并修改文件。非流式直接 HTTP 的复现说明，问题不只发生在 SSE 处理或 Codex 客户端中。Chat 接口同样失败，说明只检查 Responses 转 Chat 的转换还不够。
 
@@ -125,7 +127,7 @@ python3 tools/probe_llm_structured_tools.py \
 
 进一步核对发现，实际会话的上下文为 258,400 tokens，与目录设置的 32K 不符。此前隔离探针在进程启动时指定了目录，网站却按线程传入目录，两者并不等价。Codex 配置源码明确说明：`model_catalog_json` 仅在启动时应用，对话级覆盖是无效操作。[官方配置源码](https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs)
 
-因此更正此前“刷新目录即可、不需重启”的结论：网站读取目录只证明选择列表正确，不能证明执行端采用了模型能力。B 需要合并默认及第三方目录，在启动配置中设置 `model_catalog_json` 并重启对应 app-server。仓库提供 `deploy/jira-agent/codex/merge-model-catalogs.py`，部署步骤见 [JIRA agent 文档](jira-agent.md#metax-自建模型网关)。网站已移除无效的线程级目录覆盖。
+当时改为在 app-server 启动时加载合并目录，并移除了无效的线程级目录覆盖。2026-11-19 已取消这项启动覆盖及目录合并脚本；当前配置见 [JIRA agent 文档](jira-agent.md#metax-自建模型网关)。
 
 这项配置错误和前述原生 Schema 问题是两个独立问题；直接 HTTP 复现不使用模型目录，不能据此撤销原生兼容问题的证据。对于远端正常结束却没有提交结果的情况，网站还会在同一业务轮次内限一次仅补交已有结果，禁止重做调查和实验，失败则如实报告。
 
@@ -252,7 +254,7 @@ python3 tools/probe_llm_structured_tools.py \
 
 - 真实 Codex 0.162.1 在隔离 HTTP 接收端发出了 `reasoning.effort = "max"`，模型列表接受三个档位；没有添加 OpenCode SDK 专用字段。
 - 两个模型分别以三个档位调用真实 Responses 接口，不带原生输出约束的六组请求均调用了 `read_probe`。五组最终 JSON 的随机值校验通过；GLM 的 `low` 返回了 Markdown JSON 代码块，未通过探针的严格 JSON 解析，不能将六组全部记为结构化输出通过。
-- 当时已更新 4510 使用的 `.codex/metax-models.json`；8013 的模型目录读取和选择校验通过，两个模型默认均为 `max`，默认服务商与模型未变。模型选择相关的五项回归通过。**后续更正**：这里只验证了选择列表；执行端能力变更仍需在启动时加载合并目录并重启，见上文实际任务排查。
+- 当时已更新 4510 使用的 `.codex/metax-models.json`；8013 的模型目录读取和选择校验通过，两个模型默认均为 `max`，默认服务商与模型未变。这里只验证了选择列表，不代表执行端采用了目录中的能力参数。
 
 本次没有取得网关或推理引擎的部署位置及配置，因此尚未应用、验证服务端修复。网站对 MetaX 的 JIRA 执行改用结果工具，其他 provider 保持原生 `outputSchema`。旧 MetaX 对话不能补注册动态工具，需新建对话；历史记录和文件保留。实际任务验证结果另行记录，不以隔离探针代替实际任务验收。
 

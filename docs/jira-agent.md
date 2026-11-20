@@ -219,9 +219,9 @@ RM 在新建对话交单时可选择服务商、模型及该模型支持的 effo
 
 - B 的默认服务商使用 `model/list` 和 `config/read`；组 `MODEL` 只覆盖本站默认服务商的默认模型。
 - 其他 provider 须先在 B 的用户 `~/.codex/config.toml` 配置 URL 与认证。Key 只保留在 B，网站接口不返回或传入 Key。
-- A 的 `release_system.conf` 在对应 `[jira_agent:<组>]` 节增加可选 `MODEL_CATALOGS`，例如 `MODEL_CATALOGS = {"deepseek": "/home/hpc-agent/.codex/deepseek-models.json"}`。路径为 **B 上的绝对路径**，文件使用 Codex 官方模型目录格式（`models` / `slug` / `default_reasoning_level` / `supported_reasoning_levels`）。目录的第一个可见模型是该 provider 的默认模型。
+- A 的 `release_system.conf` 在对应 `[jira_agent:<组>]` 节增加可选 `MODEL_CATALOGS`，例如 `MODEL_CATALOGS = {"deepseek": "/home/hpc-agent/.codex/deepseek-models.json"}`。路径为 **B 上的绝对路径**，文件只需包含 `models` 数组及各模型的 `slug`、`display_name`、`default_reasoning_level`、`supported_reasoning_levels`。目录的第一个可见模型是该 provider 的默认模型。
 - A 通过 app-server 的 `fs/readFile` 读取目录，只向网页返回 provider 名称、模型标识和 effort 选项，不返回目录中的提示词或 provider 凭据。额外目录无法读取时，页面显示对应错误，其余可用服务商仍可选择。
-- 新建对话及续办时把对应 `modelProvider` 传给 `thread/start` / `thread/resume`。模型能力目录必须在 B 的 app-server 启动时加载；Codex 0.162.1 忽略对话级 `config.model_catalog_json`，仅让网站读到目录并不代表执行端已使用它。额外目录的 provider 禁用内置 web search，避免默认假设第三方 Responses 端点支持该工具。
+- 新建对话及续办时把对应 `modelProvider` 传给 `thread/start` / `thread/resume`。上述目录只供网站选择模型，不设置 Codex 的 `model_catalog_json`；基础指令、上下文与工具能力沿用 Codex 默认配置。额外目录的 provider 禁用内置 web search，避免默认假设第三方 Responses 端点支持该工具。
 
 例如，在已完成 MetaX 接入的站点，仅修改 A 的 `release_system.conf`：
 
@@ -269,27 +269,9 @@ MODEL_CATALOGS = {"deepseek": "/home/hpc-agent/.codex/deepseek-models.json", "me
 
 路径须替换为 B 的实际绝对路径；保留已有 provider。目录主文件属于该执行账号的 `.codex`，共享容器的挂载别名不应写成网站部署的通用路径。网站按请求重新读取配置，RM 可在新建对话时选择 MetaX。
 
-还需在 **B** 上生成启动目录，保留默认服务商的全部能力信息，再加入自定义模型：
+首次新增 provider 后重启对应 app-server，使连接配置生效；仅修改网站的模型选项文件无需重启。不要将 `metax-models.json` 配置为 Codex 的 `model_catalog_json`，它不再包含基础指令或模型能力参数。
 
-```bash
-python3 deploy/jira-agent/codex/merge-model-catalogs.py \
-  --base "$HOME/.codex/models_cache.json" \
-  --extra "$HOME/.codex/deepseek-models.json" \
-  --extra "$HOME/.codex/metax-models.json" \
-  --output "$HOME/.codex/combined-models.json"
-```
-
-只传入实际已配置的 `--extra`；`--base` 使用该 app-server 原有的完整模型缓存或启动目录，不要用仅包含 MetaX 的文件替代默认模型列表。脚本拒绝重复模型名，在合并文件中隐藏第三方条目，避免它们出现在默认服务商的列表中；网站继续读取各 provider 的原始目录。
-
-在 `config.toml` **顶层、所有 `[section]` 之前**设置实际绝对路径：
-
-```toml
-model_catalog_json = "/home/hpc-agent/.codex/combined-models.json"
-```
-
-确认没有运行中的 Codex 任务后重启对应 app-server。更改能力目录后也要重新合并并重启；刷新网页只能更新模型选择列表。容器路径须按进程实际挂载填写。合并目录是启动时的快照，默认模型更新时也需重新生成。
-
-2026-11-13 该网关账号可见 `GLM-5.3` 和 `deepseek-v4-flash`。两个模型的思考档位与现有 OpenCode 配置保持一致：`low`、`high`、`max`，默认 `max`；不开放 OpenCode 中禁用的 `medium`。目录只开放文本输入。GLM-5.3 使用 96K 客户端窗口、80,000 tokens 自动压缩阈值：32K 在完整技能和工单材料下实测频繁压缩，历史真实请求已处理约 91K 输入，因此提高客户端阈值。deepseek-v4-flash 仍保留 32K；这些均不代表已确认的服务端最大容量。
+模板提供 `GLM-5.3` 和 `deepseek-v4-flash`，思考档位为 `low`、`high`、`max`，默认 `max`，与现有 OpenCode 选择保持一致。
 
 OpenCode 的配置需要按协议转换，不能直接复制到 Codex 的 TOML：
 

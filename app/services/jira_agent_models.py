@@ -1,8 +1,4 @@
-"""Combine server-default models with explicitly configured provider catalogs.
-
-Credentials and model instructions stay on server B. The website only exposes
-provider names, model identifiers and the effort options needed by its picker.
-"""
+"""Read model and effort choices without overriding Codex runtime defaults."""
 from __future__ import annotations
 
 import json
@@ -95,8 +91,6 @@ class ModelCatalog:
 
 def thread_config(group: AgentGroup, provider: str) -> dict:
     path = dict(group.model_catalogs).get(provider)
-    # Codex loads model_catalog_json at app-server startup; a thread override
-    # is ignored. Server B must load the combined catalog before serving tasks.
     # Third-party Responses endpoints need not implement built-in web search.
     return {"web_search": "disabled"} if path else {}
 

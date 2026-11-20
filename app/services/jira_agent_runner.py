@@ -47,6 +47,7 @@ _SCAN_SECONDS = 5.0
 # Shared budget for website recovery; server-side willRetry stays server-side.
 _RECOVERY_LIMIT = 2
 _RECOVERY_BACKOFF_SECONDS = 2.0
+_GLM_COMPACTION_SECONDS = 15 * 60
 
 _STOP_TEXT = {
     "user": "已由用户取消",
@@ -127,6 +128,7 @@ class ActiveTurn:
     failure_kind: str = ""
     result_schema: dict | None = None
     submitted_result: str = ""
+    compaction_started: float = 0.0
 
 
 # The website runs one worker. This prevents manual retry and recovery from
@@ -478,6 +480,120 @@ class JiraAgentRunner:
     def _capacity_failure(error: str) -> bool:
         return domain.is_model_capacity_error(error)
 
+    @staticmethod
+    def _compaction_state(conn, active: ActiveTurn, **changes) -> dict:
+        key = f'compaction-recovery:{active.turn_id}'
+        event = repo.event_by_item_id(conn, active.conversation_id, key)
+        state = {**(event['payload'] if event else {}), **changes}
+        if changes:
+            _event(conn, active.conversation_id, active.turn_id, 'status',
+                   {'status': 'running', **state}, key)
+        return state
+
+    @staticmethod
+    def _rollout_compaction_started(text: str, not_before: float) -> float:
+        """Recover a missed start from Codex's persisted compaction output only."""
+        started = 0.0
+        for line in text.splitlines():
+            try:
+                item = json.loads(line)
+                timestamp = dt.datetime.fromisoformat(item['timestamp']).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue  # tail may start in the middle of a JSON record
+            if timestamp < not_before:
+                continue
+            if item.get('type') == 'response_item':
+                if (item.get('metadata') or {}).get('compaction_output'):
+                    started = started or timestamp
+                else:
+                    started = 0.0  # ordinary work resumed
+            elif item.get('type') == 'compacted' or (
+                item.get('type') == 'event_msg'
+                and (item.get('payload') or {}).get('type') in ('task_started', 'task_complete', 'turn_aborted')
+            ):
+                started = 0.0
+        return started
+
+    async def _recover_compaction(self, conn, active: ActiveTurn, group: domain.AgentGroup,
+                                  conversation: dict, deadline: float) -> tuple[str, str, str]:
+        """Retry only compaction, once per business turn. Never replay original input."""
+        conversation = repo.get_conversation(conn, active.conversation_id)
+        active.thread_id = conversation['thread_id']
+        active.phase = 'starting'
+        state = self._compaction_state(conn, active)
+        thread = await active.client.resume_thread(active.thread_id)
+        turns = await active.client.list_turns(active.thread_id)
+        if not turns:
+            raise CodexAppServerError('无法核对压缩恢复状态，未启动新任务')
+        latest = turns[0]
+        if state['phase'] == 'interrupting':
+            if latest['id'] != state['source_turn_id']:
+                raise CodexAppServerError('压缩恢复时远端轮次已改变，未启动新任务')
+            active.codex_turn_id = latest['id']
+            # A normal completion racing the deadline must still be delivered.
+            if latest['status'] == 'completed':
+                self._compaction_state(conn, active, phase='done', text='本轮已完成，继续回收结果')
+                return await self._reattach(conn, active, group, conversation, deadline)
+            await self._stop_leftover_turn(conn, active, thread)
+            latest = (await active.client.list_turns(active.thread_id))[0]
+            if latest['id'] != active.codex_turn_id or latest['status'] == 'inProgress':
+                raise CodexAppServerError('未确认原轮次停止，未重试压缩')
+            if active.stop_reason or time.monotonic() >= deadline:
+                active.stop_reason = active.stop_reason or 'timeout'
+                return 'interrupted', '', ''
+            if state.get('attempted'):
+                self._compaction_state(conn, active, phase='failed')
+                return 'failed', '上下文压缩再次超时；本轮已使用一次自动恢复，已有记录和产物保留', ''
+            state = self._compaction_state(conn, active, phase='requested', attempted=True,
+                started=time.time(), completed=False, text='压缩超时，正在重试（1/1）')
+            # Persist intent first. If the acknowledgement is lost, reconcile;
+            # never send this request twice after reconnect/restart.
+            await active.client.request('thread/compact/start', {'threadId': active.thread_id})
+            turns = await active.client.list_turns(active.thread_id)
+            latest = turns[0]
+        if state['phase'] == 'requested':
+            end = min(deadline, time.monotonic() + _INTERRUPT_GRACE_SECONDS)
+            while latest['id'] == state['source_turn_id'] and time.monotonic() < end:
+                await asyncio.sleep(_SCAN_SECONDS)
+                latest = (await active.client.list_turns(active.thread_id))[0]
+            if (latest['id'] == state['source_turn_id']
+                    or (latest.get('startedAt') or 0) < int(state['started'])):
+                raise CodexAppServerError('无法确认压缩请求是否执行，未重复发送')
+            state = self._compaction_state(conn, active, phase='compacting', remote_turn_id=latest['id'])
+        if state['phase'] == 'compacting':
+            if latest['id'] != state['remote_turn_id']:
+                raise CodexAppServerError('压缩轮次与记录不一致，未继续执行')
+            active.codex_turn_id = latest['id']
+            with transaction(conn):
+                repo.update_turn(conn, active.turn_id, codex_turn_id=latest['id'])
+            if latest['status'] == 'inProgress':
+                status, error, _ = await self._consume(conn, active, group, deadline, compaction_only=True)
+            else:
+                # The persisted checkpoint also covers a completion missed on disconnect.
+                confirmed = state.get('completed') or any(i.get('type') == 'contextCompaction' for i in latest.get('items', []))
+                status = 'compacted' if latest['status'] == 'completed' and not latest.get('error') and confirmed else 'failed'
+                error = '未确认压缩成功，已有记录和产物保留'
+            if status == 'compaction_timeout':
+                thread = await active.client.resume_thread(active.thread_id)
+                await self._stop_leftover_turn(conn, active, thread)
+                status, error = 'failed', '上下文压缩重试超时，已有记录和产物保留'
+            if status != 'compacted':
+                self._compaction_state(conn, active, phase='failed')
+                active.failure_kind = 'model'
+                return status, error or '上下文压缩重试失败，已有记录和产物保留', ''
+            state = self._compaction_state(conn, active, phase='ready', text='压缩完成，准备继续处理原任务')
+        if state['phase'] == 'resuming':
+            # The continuation may have been accepted before its reply was saved.
+            if latest['id'] == state['remote_turn_id'] or (latest.get('startedAt') or 0) < int(state['resume_started']):
+                raise CodexAppServerError('无法确认续办请求是否执行，未重复启动任务')
+            with transaction(conn):
+                repo.update_turn(conn, active.turn_id, codex_turn_id=latest['id'])
+                self._compaction_state(conn, active, phase='done', remote_turn_id=latest['id'])
+            return await self._reattach(conn, active, group, conversation, deadline)
+        self._compaction_state(conn, active, phase='resuming', resume_started=time.time())
+        active.compaction_started = 0
+        return await self._start_retry(conn, active, group, conversation, deadline, compacted=True)
+
     async def _execute_with_recovery(self, conn, active: ActiveTurn, group: domain.AgentGroup,
                                      conversation: dict, deadline: float, run) -> tuple[str, str, str]:
         while True:
@@ -487,12 +603,18 @@ class JiraAgentRunner:
                                                        dynamic_tools=group.executor_backend == 'codex',
                                                        open_timeout=max(.1, min(15, deadline - time.monotonic())))
                     await active.client.connect()
-                if run == self._start:
-                    # No remote turn exists yet: keep input merging and early
-                    # cancellation available after a pre-start reconnect.
-                    active.phase = "preparing"
-                result = await run(conn, active, group, conversation, deadline)
+                compact = self._compaction_state(conn, active)
+                if compact.get('phase') in ('interrupting', 'requested', 'compacting', 'ready', 'resuming'):
+                    result = await self._recover_compaction(conn, active, group, conversation, deadline)
+                else:
+                    if run == self._start:
+                        # No remote turn exists yet: keep input merging and early
+                        # cancellation available after a pre-start reconnect.
+                        active.phase = "preparing"
+                    result = await run(conn, active, group, conversation, deadline)
                 status, error, _ = result
+                if status == 'compaction_timeout':
+                    continue
                 # Codex can finish after rejecting malformed function JSON,
                 # before item/tool/call reaches us. Allow one result-only repair.
                 if (status == 'completed' and active.result_schema is not None and not result[2]
@@ -530,7 +652,7 @@ class JiraAgentRunner:
                        else self._start)
 
     async def _start_retry(self, conn, active: ActiveTurn, group: domain.AgentGroup,
-                           conversation: dict, deadline: float) -> tuple[str, str, str]:
+                           conversation: dict, deadline: float, *, compacted: bool = False) -> tuple[str, str, str]:
         if active.stop_reason or time.monotonic() >= deadline:
             active.stop_reason = active.stop_reason or "timeout"
             return "interrupted", "", ""
@@ -539,6 +661,9 @@ class JiraAgentRunner:
         saved = repo.get_turn(conn, active.turn_id)
         result_only = repo.event_by_item_id(conn, active.conversation_id, f'result-repair:{active.turn_id}')
         prompt = (
+            '上下文压缩已完成，继续本线程原任务。先核对已有进程、证据和产物，接着完成未完成的工作，'
+            '不要从头重跑实验。原时间预算和机器授权继续有效。'
+            if compacted else
             '上一轮已经结束，但未成功提交结构化结果。本轮仅补交已有结果：依据已保存的报告和证据，'
             '不要重新调查、实验、下载或修改报告。submit_result 的参数必须是完整合法的 JSON，'
             '按工具定义填写全部必填字段。'
@@ -561,6 +686,9 @@ class JiraAgentRunner:
             repo.update_turn(conn, active.turn_id, codex_turn_id=turn["id"], retry_pending=0)
             repo.add_event(conn, conversation_id=active.conversation_id, turn_id=active.turn_id, kind="status",
                            payload={"status": "running", "text": "已恢复本轮执行", "codex_turn_id": turn["id"]})
+            if compacted:
+                self._compaction_state(conn, active, phase='done', remote_turn_id=turn['id'],
+                                       text='压缩完成，继续处理原任务')
         active.phase = "running"
         if active.stop_reason:
             await self._interrupt(active)
@@ -775,10 +903,9 @@ class JiraAgentRunner:
             with transaction(conn):
                 repo.set_thread_id(conn, cid, thread["id"])
                 if active.result_schema is not None:
-                    repo.add_event(conn, conversation_id=cid, turn_id=tid, kind='status',
+                    repo.add_event(conn, conversation_id=cid, turn_id=tid, kind='metadata',
                                    item_id=f"result-tool:{thread['id']}",
-                                   payload={'status': 'running', 'text': '本对话通过 submit_result 提交结构化结论',
-                                            'arguments_format': 'flat-v1'})
+                                   payload={'arguments_format': 'flat-v1'})
 
         if thread["effective_model_provider"] != provider:
             raise CodexAppServerError("实际 thread 的服务商与本对话不一致，请新建对话，未发送模型请求")
@@ -994,10 +1121,21 @@ class JiraAgentRunner:
                 repo.update_turn(conn, tid, codex_turn_id=target["id"])
 
         final_text = ""
+        progressed = False
+        compact = repo.event_by_item_id(conn, cid, f'compaction:{active.codex_turn_id}')
         for item in target.get("items") or []:  # backfill what happened while the site was down
+            if (compact and not compact['payload'].get('completed')
+                    and item.get('type') in ('commandExecution', 'fileChange', 'agentMessage')
+                    and not repo.event_by_item_id(conn, cid, item.get('id', ''))):
+                progressed = True
             text = self._record_item(conn, active, item, True)
             if text is not None:
                 final_text = text
+        active.compaction_started = (compact['payload']['started']
+            if compact and not compact['payload'].get('completed') and not progressed else 0)
+        if compact and progressed:
+            _event(conn, cid, tid, 'status', {'status': 'running', 'text': '上下文压缩完成，继续执行',
+                   'started': 0, 'completed': True}, f'compaction:{active.codex_turn_id}')
         status = target.get("status")
         thread_active = (thread.get("status") or {}).get("type") == "active"
         if status != "inProgress" or not thread_active:
@@ -1008,6 +1146,24 @@ class JiraAgentRunner:
             if status in ('failed', 'interrupted'):
                 active.failure_kind = 'response' if target.get('failure_kind') == 'response' else 'model'
             return status, ((target.get("error") or {}).get("message") or ""), (active.submitted_result if active.result_schema is not None else final_text)
+
+        if (not active.compaction_started and thread.get('path') and target.get('startedAt')
+                and getattr(group, 'executor_backend', 'codex') == 'codex'
+                and turn['model'].lower().startswith('glm-')):
+            # Codex 0.162 omits an ongoing compaction from turns/list. Read a
+            # bounded tail once on reattach, not the full conversation or logs.
+            tail = await active.client.exec_command(
+                ['tail', '-c', '1048576', '--', thread['path']], timeout_ms=5000)
+            if tail.get('exitCode') == 0:
+                active.compaction_started = self._rollout_compaction_started(
+                    tail.get('stdout', ''), target['startedAt'])
+                if active.compaction_started:
+                    _event(conn, cid, tid, 'status', {'status': 'running',
+                           'text': '接管时发现未完成的上下文压缩，已恢复计时',
+                           'started': active.compaction_started, 'completed': False},
+                           f'compaction:{active.codex_turn_id}')
+            else:
+                logger.warning('Cannot inspect compaction checkpoint for %s', tid)
 
         active.phase = "running"
         text = "已重新接管执行服务上仍在运行的本轮"
@@ -1146,28 +1302,36 @@ class JiraAgentRunner:
 
     async def _consume(
         self, conn, active: ActiveTurn, group: domain.AgentGroup, deadline: float,
-        final_text: str = "",
+        final_text: str = "", *, compaction_only: bool = False,
     ) -> tuple[str, str, str]:
         """Record notifications until turn/completed; returns (status, error, final text)."""
         grace_deadline: float | None = None
         cid, tid = active.conversation_id, active.turn_id
+        guarded = getattr(group, 'executor_backend', 'codex') == 'codex' and repo.get_turn(conn, tid)['model'].lower().startswith('glm-')
+        if compaction_only:
+            active.compaction_started = self._compaction_state(conn, active)['started']
         while True:
             now = time.monotonic()
             if not active.stop_reason and now >= deadline:
                 active.stop_reason = "timeout"
                 _event(conn, cid, tid, "status", {"status": "running", "text": "已到本轮限时，正在中断"})
-                await self._interrupt(active)
+                if not compaction_only:
+                    await self._interrupt(active)
             if active.stop_reason and grace_deadline is None:
+                if compaction_only:
+                    await self._interrupt(active)
                 grace_deadline = now + _INTERRUPT_GRACE_SECONDS
             if grace_deadline is not None and now >= grace_deadline:
                 return "interrupted", "", final_text
 
-            message = await active.client.next_event(timeout=_SCAN_SECONDS)  # type: ignore[union-attr]
-            if message is None:
-                continue
+            message = await active.client.next_event(timeout=_SCAN_SECONDS) or {}  # type: ignore[union-attr]
             method = message.get("method", "")
             params = message.get("params") or {}
             if method == 'item/tool/call':
+                if compaction_only:
+                    await active.client.respond_tool(message['id'], {'success': False, 'contentItems': [
+                        {'type': 'inputText', 'text': '当前仅进行上下文压缩，不接收业务结果。'}]})
+                    continue
                 await self._submit_result(conn, active, message)
                 continue
             if params.get("threadId") and params["threadId"] != active.thread_id:
@@ -1187,7 +1351,26 @@ class JiraAgentRunner:
             elif method in ("item/started", "item/completed"):
                 if params.get("turnId") and params["turnId"] != active.codex_turn_id:
                     continue
-                text = self._record_item(conn, active, params.get("item") or {}, method == "item/completed")
+                item = params.get('item') or {}
+                completed = method == 'item/completed'
+                if guarded and item.get('type') == 'contextCompaction':
+                    if compaction_only:
+                        if completed:
+                            self._compaction_state(conn, active, completed=True)
+                            active.compaction_started = 0
+                            grace_deadline = time.monotonic() + _INTERRUPT_GRACE_SECONDS
+                    else:
+                        active.compaction_started = 0 if completed else active.compaction_started or time.time()
+                        _event(conn, cid, tid, 'status', {'status': 'running',
+                               'text': '上下文压缩完成' if completed else '正在压缩上下文',
+                               'started': active.compaction_started, 'completed': completed},
+                               f'compaction:{active.codex_turn_id}')
+                elif guarded and not compaction_only and active.compaction_started:
+                    # Ordinary work resumed while the site was disconnected.
+                    active.compaction_started = 0
+                    _event(conn, cid, tid, 'status', {'status': 'running', 'text': '上下文压缩完成，继续执行',
+                           'started': 0, 'completed': True}, f'compaction:{active.codex_turn_id}')
+                text = None if compaction_only else self._record_item(conn, active, item, completed)
                 if text is not None:
                     final_text = text
             elif method == "turn/completed":
@@ -1199,6 +1382,9 @@ class JiraAgentRunner:
                     jira_usage_repo.finish(conn, cid, active.thread_id, active.codex_turn_id)
                 if turn.get('status') in ('failed', 'interrupted'):
                     active.failure_kind = 'response' if turn.get('failure_kind') == 'response' else 'model'
+                if compaction_only and turn.get('status') == 'completed':
+                    confirmed = self._compaction_state(conn, active).get('completed')
+                    return ('compacted', '', '') if confirmed else ('failed', '压缩轮次结束但未确认压缩成功', '')
                 return turn.get("status") or "failed", ((turn.get("error") or {}).get("message") or ""), (active.submitted_result if active.result_schema is not None else final_text)
             elif method == "error" and not params.get("willRetry"):
                 _event(conn, cid, tid, "error", {"text": (params.get("error") or {}).get("message", "执行服务错误")})
@@ -1206,6 +1392,13 @@ class JiraAgentRunner:
                 _event(conn, cid, tid, "error", {
                     "text": f"app-server 请求了网站不处理的交互 {params.get('method')}，请检查 B 的 approval_policy",
                 })
+            if (guarded and active.compaction_started and not active.stop_reason
+                    and time.time() - active.compaction_started >= _GLM_COMPACTION_SECONDS):
+                if not compaction_only:
+                    self._compaction_state(conn, active, phase='interrupting',
+                        source_turn_id=active.codex_turn_id, text='上下文压缩超时，正在中断当前轮')
+                active.failure_kind = 'model'
+                return 'compaction_timeout', '上下文压缩超时', ''
 
     def _record_item(self, conn, active: ActiveTurn, item: dict, completed: bool) -> str | None:
         """Store one thread item as a timeline event; returns agent message text."""
