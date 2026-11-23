@@ -18,13 +18,18 @@ class CompactingCodex(base.FakeCodex):
         self.compact_plan = 'manual_complete'
         self.ignore_interrupt = False
         self.rollout = ''
+        self.checkpoint_error = ''
 
     def _result(self, ws, method, params):
-        if method == 'thread/resume' and self.rollout:
+        if method == 'thread/resume' and (self.rollout or self.checkpoint_error):
             result, error = super()._result(ws, method, params)
             result['thread']['path'] = '/native/rollout.jsonl'
             return result, error
         if method == 'command/exec' and params.get('command', [])[:2] == ['tail', '-c']:
+            if self.checkpoint_error == 'rpc':
+                return None, {'code': -32000, 'message': 'checkpoint command unavailable'}
+            if self.checkpoint_error == 'exit':
+                return {'exitCode': 1, 'stdout': '', 'stderr': 'Permission denied'}, None
             return {'exitCode': 0, 'stdout': self.rollout, 'stderr': ''}, None
         if method == 'model/list':
             result, error = super()._result(ws, method, params)
@@ -45,7 +50,9 @@ class CompactingCodex(base.FakeCodex):
         state = self.turn_state[turn_id]
 
         async def send(method, item):
-            state['items'] = [i for i in state['items'] if i['id'] != item['id']] + [item]
+            # Codex snapshots contain completed compactions, not ongoing ones.
+            if item['type'] != 'contextCompaction' or method == 'item/completed':
+                state['items'] = [i for i in state['items'] if i['id'] != item['id']] + [item]
             await self._send(thread, {'method': method, 'params': {
                 'threadId': thread, 'turnId': turn_id, 'item': item}})
 
@@ -54,6 +61,8 @@ class CompactingCodex(base.FakeCodex):
                 'command': 'completed-original-experiment', 'status': 'completed', 'exitCode': 0,
                 'aggregatedOutput': 'evidence already saved'})
         item = {'type': 'contextCompaction', 'id': f'compact_{turn_id}'}
+        if plan == 'compact_previous_hold':
+            await send('item/completed', {**item, 'id': 'previous-compaction'})
         if plan == 'compact_missed_hold':
             # Codex can begin compaction while the site is disconnected. The
             # ongoing compaction is absent from its turns/list snapshot.
@@ -67,10 +76,16 @@ class CompactingCodex(base.FakeCodex):
                 'threadId': thread, 'turn': dict(state)}})
             return
         await send('item/started', item)
-        if plan == 'compact_disconnect':
+        if plan in ('compact_disconnect', 'compact_disconnect_idle', 'compact_previous_hold'):
+            # Let the website persist the start before losing the connection.
+            await asyncio.sleep(.1)
             await self._subscriber[thread].close()
-            await send('item/completed', item)
-            return await super()._play(params, turn_id, 'gate')
+            if plan != 'compact_previous_hold':
+                await send('item/completed', item)
+                if plan == 'compact_disconnect':
+                    return await super()._play(params, turn_id, 'gate')
+                if await self._released(turn_id):
+                    return await super()._play(params, turn_id, 'complete')
         if plan.endswith('hold'):
             await self._interrupts[turn_id].wait()
             status = 'interrupted'
@@ -234,15 +249,43 @@ def test_original_turn_deadline_does_not_trigger_compaction_retry(compact, monke
     assert not compact.fake.params('thread/compact/start')
 
 
-def test_missed_completion_does_not_interrupt_resumed_experiment(compact):
-    compact.fake.plans = ['compact_disconnect']
+@pytest.mark.parametrize('plan', ['compact_disconnect', 'compact_disconnect_idle'])
+def test_missed_completion_does_not_interrupt_resumed_experiment(compact, plan):
+    compact.fake.plans = [plan]
     cid = start(compact)
     _until(lambda: len(compact.fake.params('thread/resume')) > 0)
-    time.sleep(.6)
-    assert not compact.fake.params('turn/interrupt')
-    compact.fake.release()
-    assert _latest(_wait(compact, cid, _done))['status'] == 'completed'
+    try:
+        time.sleep(.6)
+        assert not compact.fake.params('turn/interrupt')
+    finally:
+        compact.fake.release()
+        detail = _wait(compact, cid, _done)
+    assert _latest(detail)['status'] == 'completed'
     assert not compact.fake.params('thread/compact/start')
+
+
+def test_previous_compaction_does_not_clear_current_timer(compact):
+    compact.fake.plans = ['compact_previous_hold', 'complete']
+    cid = start(compact)
+    assert _latest(_wait(compact, cid, _done))['status'] == 'completed'
+    assert len(compact.fake.params('thread/compact/start')) == 1
+
+
+@pytest.mark.parametrize('error', ['rpc', 'exit'])
+def test_checkpoint_read_failure_does_not_stop_reattachment(compact, error):
+    compact.fake.checkpoint_error = error
+    compact.fake.plans = ['disconnect']
+    cid = start(compact)
+    detail = _wait(compact, cid, lambda d: _done(d) or any(
+        e['payload'].get('text') == '已重新接管执行服务上仍在运行的本轮' for e in d['events']))
+    try:
+        assert _latest(detail)['status'] == 'running', _latest(detail)['error']
+        assert not compact.fake.params('turn/interrupt')
+        assert len(compact.fake.params('turn/start')) == 1
+    finally:
+        compact.fake.release()
+    assert _latest(_wait(compact, cid, _done))['status'] == 'completed'
+    assert not compact.jira.comments
 
 
 def test_compaction_started_offline_is_detected_and_retried(compact):

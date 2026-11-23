@@ -1124,9 +1124,13 @@ class JiraAgentRunner:
         progressed = False
         compact = repo.event_by_item_id(conn, cid, f'compaction:{active.codex_turn_id}')
         for item in target.get("items") or []:  # backfill what happened while the site was down
+            # Completed compactions appear in snapshots; match this attempt,
+            # since the same turn may also contain older compactions.
             if (compact and not compact['payload'].get('completed')
-                    and item.get('type') in ('commandExecution', 'fileChange', 'agentMessage')
-                    and not repo.event_by_item_id(conn, cid, item.get('id', ''))):
+                    and ((item.get('type') == 'contextCompaction'
+                          and item.get('id') == compact['payload'].get('item_id'))
+                         or (item.get('type') in ('commandExecution', 'fileChange', 'agentMessage')
+                             and not repo.event_by_item_id(conn, cid, item.get('id', ''))))):
                 progressed = True
             text = self._record_item(conn, active, item, True)
             if text is not None:
@@ -1152,8 +1156,12 @@ class JiraAgentRunner:
                 and turn['model'].lower().startswith('glm-')):
             # Codex 0.162 omits an ongoing compaction from turns/list. Read a
             # bounded tail once on reattach, not the full conversation or logs.
-            tail = await active.client.exec_command(
-                ['tail', '-c', '1048576', '--', thread['path']], timeout_ms=5000)
+            try:
+                tail = await active.client.exec_command(
+                    ['tail', '-c', '1048576', '--', thread['path']], timeout_ms=5000)
+            except CodexAppServerError as exc:
+                # This optional checkpoint must not prevent reattachment.
+                tail = {'stderr': _error_text(exc)}
             if tail.get('exitCode') == 0:
                 active.compaction_started = self._rollout_compaction_started(
                     tail.get('stdout', ''), target['startedAt'])
@@ -1163,7 +1171,7 @@ class JiraAgentRunner:
                            'started': active.compaction_started, 'completed': False},
                            f'compaction:{active.codex_turn_id}')
             else:
-                logger.warning('Cannot inspect compaction checkpoint for %s', tid)
+                logger.warning('Cannot inspect compaction checkpoint for %s: %s', tid, tail.get('stderr', ''))
 
         active.phase = "running"
         text = "已重新接管执行服务上仍在运行的本轮"
@@ -1363,7 +1371,8 @@ class JiraAgentRunner:
                         active.compaction_started = 0 if completed else active.compaction_started or time.time()
                         _event(conn, cid, tid, 'status', {'status': 'running',
                                'text': '上下文压缩完成' if completed else '正在压缩上下文',
-                               'started': active.compaction_started, 'completed': completed},
+                               'started': active.compaction_started, 'completed': completed,
+                               'item_id': item.get('id')},
                                f'compaction:{active.codex_turn_id}')
                 elif guarded and not compaction_only and active.compaction_started:
                     # Ordinary work resumed while the site was disconnected.
