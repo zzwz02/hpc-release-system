@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -589,19 +590,26 @@ def test_account_rejects_bad_password_role_and_throttles(site):
     assert account(client, "status").status_code == 429
 
 
-def test_setup_script_points_at_this_site_and_is_valid_bash(site, tmp_path):
+@pytest.mark.parametrize(('suffix', 'media_type'), [
+    ('sh', 'text/x-shellscript'),
+    ('ps1', 'text/plain'),
+])
+def test_setup_script_points_at_this_site(site, tmp_path, suffix, media_type):
     import subprocess
     client, _, _, _ = site
-    response = client.get("/api/mcp/setup.sh")
+    response = client.get(f"/api/mcp/setup.{suffix}")
     assert response.status_code == 200 and "__BASE_URL__" not in response.text
-    assert 'BASE_URL="http://testserver"' in response.text
+    assert response.headers["content-type"] == f"{media_type}; charset=utf-8"
+    assert re.search(r'BASE_URL\s*=\s*"http://testserver"', response.text)
     harnesses = json.loads((Path(__file__).resolve().parents[1] / "shared" / "mcp_harnesses.json")
                            .read_text(encoding="utf-8"))["harnesses"]
     assert harnesses and all(item["url"] in response.text for item in harnesses)
     assert "__HARNESS_LINKS__" not in response.text
-    script = tmp_path / "setup.sh"
-    script.write_text(response.text, encoding="utf-8")
-    assert subprocess.run(["bash", "-n", str(script)], capture_output=True).returncode == 0
+    if suffix == 'sh':
+        script = tmp_path / "setup.sh"
+        script.write_text(response.text, encoding="utf-8")
+        result = subprocess.run(["bash", "-n", str(script)], capture_output=True)
+        assert result.returncode == 0, result.stderr
     from app.api.routers import mcp as mcp_router
     assert mcp_router._SAFE_BASE_URL.match("https://hpc-release.swlab.metax-tech.com")
     assert mcp_router._SAFE_BASE_URL.match("http://127.0.0.1:3577")
@@ -931,31 +939,58 @@ def test_confirmation_times_out_without_posting(site, monkeypatch):
     assert json.loads(logs(client, tool="jira_add_comment")[0]["extra_json"])["confirm"] == "timeout"
 
 
-@pytest.mark.parametrize('change', ['revoke', 'demote', 'permission'])
-def test_confirmation_revalidates_before_publish(site, change):
+@pytest.mark.parametrize('change', ['revoke', 'demote', 'permission', 'guest_permission', 'guest_scope'])
+def test_confirmation_revalidates_before_publish(site, change, monkeypatch):
     from app.services import mcp_service
-    client, _, token_for, calls = site
-    token = token_for('rm', 'RM')
+    client, current, token_for, calls = site
+    guest_grant = change in ('guest_permission', 'guest_scope')
+    issue_key = 'PHS-1' if change == 'guest_scope' else 'MC3-1'
+    username = 'guest' if guest_grant else 'rm'
+    token = token_for(username, 'Guest' if guest_grant else 'RM')
+    if guest_grant:
+        current.update(username='rm', role='RM')
+        granted = client.post('/api/mcp/permissions', json={
+            'revision': 0, 'grants': {}, 'guest_jira_write': {'guest': True},
+            'guest_jira_write_all': {'guest': change == 'guest_scope'},
+        })
+        assert granted.status_code == 200
+        monkeypatch.setattr(
+            jira, 'get_issue', lambda key: {**ISSUE, 'key': key, 'assignee': {'name': 'guest'}},
+        )
     session = connect_confirming(client, token)
     conn = connect(settings.db_path)
     try:
         caller = mcp_service.authenticate(conn, f'Bearer {token}')
         stream, _ = mcp_protocol.handle_payload(conn, caller, session, 'http://testserver', {
             'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-            'params': {'name': 'jira_add_comment', 'arguments': {'issue_key': 'MC3-1', 'body': 'no'}}})
+            'params': {'name': 'jira_add_comment', 'arguments': {'issue_key': issue_key, 'body': 'no'}}})
         events = stream.exchange.call_with_confirmation(stream.msg_id, stream.tool, stream.arguments)
         ask = next(events)
         if change == 'revoke':
             conn.execute("UPDATE mcp_tokens SET revoked_at='revoked' WHERE username='rm'")
         elif change == 'demote':
             conn.execute("UPDATE users SET role='Owner' WHERE username='rm'")
+        elif guest_grant:
+            field = 'guest_jira_write_all' if change == 'guest_scope' else 'guest_jira_write'
+            response = client.post('/api/mcp/permissions', json={
+                'revision': 1, 'grants': {}, field: {'guest': False},
+            })
+            assert response.status_code == 200
         else:
             response = client.post('/api/mcp/permissions', json={'revision': 0, 'grants': {'jira_add_comment': []}})
             assert response.status_code == 200
         conn.commit()
-        assert mcp_protocol._settle({'id': ask['id'], 'result': {'action': 'accept', 'content': {'username': 'rm'}}},
-                                    caller, {'session_id': session})
-        assert next(events)['result']['isError']
+        confirmation = {
+            'id': ask['id'],
+            'result': {'action': 'accept', 'content': {'username': username}},
+        }
+        assert mcp_protocol._settle(confirmation, caller, {'session_id': session})
+        result = next(events)['result']
+        assert result['isError']
+        if change == 'guest_permission':
+            assert '无权调用' in result['content'][0]['text']
+        if change == 'guest_scope':
+            assert 'MC3' in result['content'][0]['text']
         assert calls['comments'] == []
     finally:
         conn.close()
@@ -1054,7 +1089,8 @@ def test_confirmation_policy_comes_from_tool_flags(site, monkeypatch, read_only,
     assert executed == [args]
 
 
-def test_setup_endpoint_follows_request_origin_not_public_base(site, tmp_path, monkeypatch):
+@pytest.mark.parametrize('suffix', ['sh', 'ps1'])
+def test_setup_endpoint_follows_request_origin_not_public_base(site, tmp_path, monkeypatch, suffix):
     client, _, _, _ = site
     conf = tmp_path / 'site.conf'
     conf.write_text('[site]\nPUBLIC_BASE_URL = https://different.example\n')
@@ -1062,11 +1098,12 @@ def test_setup_endpoint_follows_request_origin_not_public_base(site, tmp_path, m
     origin = 'http://127.0.0.1:3577'
     info = client.get(origin + '/api/mcp/info')
     assert info.json()['endpoint'] == origin + '/mcp'
-    script = client.get(origin + '/api/mcp/setup.sh').text
-    assert f'BASE_URL="{origin}"' in script
+    script = client.get(f'{origin}/api/mcp/setup.{suffix}').text
+    assert re.search(rf'BASE_URL\s*=\s*"{re.escape(origin)}"', script)
     assert 'different.example' not in script
 
 
+@pytest.mark.parametrize('suffix', ['sh', 'ps1'])
 @pytest.mark.parametrize(('origin', 'forwarded_proto', 'expected'), [
     ('http://127.0.0.1:3577', '', 'http://127.0.0.1:3577'),
     ('http://release.example', 'https', 'https://release.example'),
@@ -1075,12 +1112,12 @@ def test_setup_endpoint_follows_request_origin_not_public_base(site, tmp_path, m
     ('http://release.example', 'ftp', 'http://release.example'),
     ('http://release.example', 'https, http', 'http://release.example'),
 ])
-def test_setup_preserves_https_behind_proxy(site, origin, forwarded_proto, expected):
+def test_setup_preserves_https_behind_proxy(site, origin, forwarded_proto, expected, suffix):
     client, _, _, _ = site
     headers = {'X-Forwarded-Proto': forwarded_proto, 'X-Forwarded-Host': 'other.example'}
-    response = client.get(origin + '/api/mcp/setup.sh', headers=headers)
+    response = client.get(f'{origin}/api/mcp/setup.{suffix}', headers=headers)
     assert response.status_code == 200
-    assert f'BASE_URL="{expected}"' in response.text
+    assert re.search(rf'BASE_URL\s*=\s*"{re.escape(expected)}"', response.text)
     info = client.get(origin + '/api/mcp/info', headers=headers)
     assert info.status_code == 200
     assert info.json()['endpoint'] == expected + '/mcp'

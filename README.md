@@ -9,7 +9,7 @@
 | 使用者 | 日常入口与职责 |
 | --- | --- |
 | RM | 周期管理：新建月度版本、填当月环境和基础镜像、发布与解锁、app_info 同步状态、通知设置；CICD：审批、交付处理；发布文档：导出和检查 |
-| Owner | App 工作台：为单个或本人名下多个运行中 App 报名、编辑分类和可选手册资料；提交新增 App、CICD 配置和启停申请 |
+| Owner | App 工作台：为单个或本人名下多个运行中 App 报名、编辑分类和可选手册资料；提交新增 App、CICD 配置和启停申请；CICD 工作台：查看近期申请及审批、交付状态 |
 | QA | QA：处理测试范围扩大申请、查看测试范围与命令、上传 QA log、查看失败汇总、填写结论、交付镜像和各 App 的 QA comment |
 | SPD | CICD：查看交付任务、确认交付或退回；Jenkins 失败查询和 CICD 助手辅助排查 |
 | Guest | 查看总览、App 和 QA 等矩阵允许的页面；MCP 可读取 MC3 工单及其附件、加载技能，Jenkins 和 Wiki 按域组授权，不编辑业务数据 |
@@ -82,6 +82,7 @@ flowchart LR
 - 新 App 先提交新建申请，申请生效时才建立 App 记录，状态为 `running`，随后自动同步 app_info。
 - `stopped` 的 App 视为停止维护：保留历史正式版和 digest 查询，不进累计手册和兼容验证清单，不做 app_info 自动同步。
 - 审批可立即应用，也可派发 SPD，等交付确认再应用。SPD 可以退回；RM 可以重新派发、直接生效，或填写原因后拒绝退回申请。配置编辑与启停入口在 App 工作台的 CICD tab。
+- Owner 进入 CICD 工作台时默认打开「近期申请」并勾选「只看我的」。近期申请的状态列同时显示审批状态，以及适用的待交付、已退回或已交付状态。
 
 实现入口：[cycle_service.py](app/services/cycle_service.py)、[catalog_service.py](app/services/catalog_service.py)、[cicd_service.py](app/services/cicd_service.py)、[identity.py](app/identity.py)。
 
@@ -109,7 +110,7 @@ WHERE e.app_id = :app_id AND e.release_id = :release_id;
 - 旧库升级新增可空清单列，清理已撤销、同周期重复及未锁定周期的旧正式版记录，保留每个 App/周期最新有效记录后移除撤销字段并建立唯一约束；不回填或伪造旧发布的封存时间。旧记录保留历史配置还原，缺少有效历史快照时明确提示；存在但版本不支持或损坏的清单报错，不静默重算。App 详情 `/api/apps/detail` 的 `official_versions[].test_manifest` 可读取各周期最终保留的完整清单。历史查询页面的 Harbor/Gerrit 镜像还原流程仍独立，统一发布详情页面留待后续。
 - 「最新正式版」统一按发布周期的 `release_date` 选择，同日再按周期创建时间及创建顺序确定先后，不按版本名字符串、正式版记录 ID 或重新发布时间排序。更正旧周期不会覆盖已有较新周期；最新周期解锁时回退到此前成功周期，重新发布后恢复。周期列表、App 发布历史、兼容性清单与旧迁移记录回查共用这一顺序。
 
-兼容性验证 CSV 可通过 `GET /api/lookup/latest-running/export` 下载，返回带 UTF-8 BOM 的 `compatibility.csv`。参数均可省略：`component`（如 `driver-sdk` 或 `torch 2.8 + py312`）、`arch`（`amd64` / `arm64`）、`os`、`chip`、`search`，对应页面的组件、CPU、OS、GPU 和关键词筛选，先筛选后合并。接口与页面共用 `shared/domain_metadata.json` 的 compatibility_table 列和 GPU 分组约定，不因组件分类重复导出；commit 在网页缩写显示，CSV 保留完整值。使用网站登录的 `hpc_session` Cookie，RM、QA、Owner 可访问；每次调用实时解析当前清单。旧 `/api/dependencies/compat.csv` 使用旧组件依赖清单口径，保留兼容；当前兼容性验证页面使用上述新接口。
+兼容性验证 CSV 可通过 `GET /api/lookup/latest-running/export` 下载，返回带 UTF-8 BOM 的 `compatibility.csv`。参数均可省略：`component`（如 `driver-sdk` 或 `torch 2.8 + py312`）、`arch`（`amd64` / `arm64`）、`os`、`chip`、`search`，对应页面的组件、CPU、OS、GPU 和关键词筛选，先筛选后合并。接口与页面共用 `shared/domain_metadata.json` 的 compatibility_table 列和 GPU 分组约定，不因组件分类重复导出；网页明细和 CSV 均使用完整的镜像 app_info commit id。网页测试命令明细和 CSV 末尾均显示每条命令对应的 `perf_golden` 和 `perf_unit`，按 QA 测试命令口径取自该测试配置。使用网站登录的 `hpc_session` Cookie，RM、QA、Owner 可访问；每次调用实时解析当前清单。旧 `/api/dependencies/compat.csv` 使用旧组件依赖清单口径，保留兼容；当前兼容性验证页面使用上述新接口。
 
 ```bash
 curl --fail --get -b cookies.txt \
@@ -192,6 +193,8 @@ RM 每周上传 PDE HPC Project Plan 周报（.xlsx，每人一页，A 列日期
 
 RM 可在「权限配置」维护工具权限矩阵。矩阵每行对应一个注册工具，列为 RM、Owner、QA、SPD、Guest、`dl.pde_` 和 `dl.sw_`。角色或任一 LDAP 域组命中已勾选的授权即可使用。如果服务尚未配置，可以先保存工具权限。未修改的工具沿用默认授权。保存记录审计并在下一次请求生效，已有 token、待确认写入和已签发的附件链接都会按当前权限检查。JIRA 的项目范围、经办人检查和写入确认仍按各工具的规则执行。
 
+同页的「Guest JIRA 写入权限」支持按用户名或姓名查找已注册的 Guest。「允许 JIRA 写入」授权用户给 MC3 项目中当前指派给自己的工单追加评论和上传附件。「允许写入所有 JIRA」可独立开启，授权用户向任意项目的工单追加评论和上传附件，涵盖其他经办人及未分配的工单。实际写入仍需发布系统 JIRA 账号具备相应权限，评论仍需本人确认。两项权限默认关闭，搜索和读取仍限 MC3。撤销全部工单写入权限后，系统按剩余授权重新校验待确认评论和已签发的上传链接。账号删除或改为其他角色时移除两项授权。客户端可通过重新获取工具列表或重连发现变更，继续使用原 token。
+
 开发 Wiki 可通过 `wiki_search` 搜索标题、页面名和正文，通过 `wiki_read_page` 按链接读取正文。管理员在 `release_system.conf` 的 `[xwiki]` 中配置专用只读账号。默认允许 RM、Owner 及属于 `dl.pde_` 或 `dl.sw_` 开头域组的 MCP 用户使用这两个工具，共享该公共账号可读的页面。域组授权也适用于符合条件的 Guest。用户直接访问 Wiki 网页时，可读范围由个人 Wiki 账号决定，两处的访问结果可能不同。发布系统在服务端保存 Wiki 会话并按需续期。调用日志仍记录个人 MCP token 所属的用户。配置示例见 [release_system.conf.example](release_system.conf.example)。
 
 Guest 可登录 MCP 页面、创建或复用个人 token，默认工具为 `jira_search`、`jira_pull_issue`、`jira_read_attachment` 和 `skill_load`，另按域组开放 Jenkins 和 Wiki 工具。JIRA 读取范围限定为 MC3：搜索在后端将完整 JQL 条件与 `project = MC3` 取交集，保留合法排序；读取详情、文本附件及附件下载票据均重新检查项目范围，非 MC3 请求在读取前拒绝，工单移出 MC3 后已有下载票据也不再可用。MC3 工单正文中的跨项目引用不授予被引用工单的读取权限。默认 Guest 的 Jenkins 读取权限按下方站点规则授权，评论和上传权限默认关闭。工具列表和实际调用使用同一权限判断；Guest 的默认工具权限由 `shared/access_control.json` 指定。Guest 仅能查看本人的使用记录。Jenkins 按角色与域组组合授权。
@@ -199,17 +202,61 @@ Guest 可登录 MCP 页面、创建或复用个人 token，默认工具为 `jira
 网站在 `POST /mcp` 提供 MCP Streamable HTTP 服务（普通请求返回 JSON，用户名确认使用 SSE），供 Claude Code、Codex 等客户端连接。页面地址是 `/mcp-console`（不能用 `/mcp`，否则浏览器刷新会打到 MCP 接口；浏览器直接访问 `/mcp` 会被跳转到页面）。「接入配置」生成个人 token（只显示一次，库里只存 SHA-256），并给出 Claude Code / Codex 的接入命令；「使用统计」展示调用量、失败率、每日调用、按工具/用户的统计及调用日志，不展示会话数、按 token 表格、客户端分类和常操作对象统计。列表最多显示 10 行，超出后内部滚动；调用日志标题与筛选框水平排列。仍可按 token 筛选（只显示 token 名称和前缀）。`initialize` 握手不计入各项使用统计，也不出现在调用日志及其分页计数中；原始连接记录保留用于排障。
 
 - 每人只有一个有效 token：生成新的会吊销旧的（鉴权也只认每人最新的一个）。网页「我的 token」只显示前几位，可重新生成或吊销。
-- MCP 接入配置页面统一生成 HTTP 的一键安装命令、各客户端命令和手动配置地址，沿用浏览器当前域名及非默认端口，不使用 `[site] PUBLIC_BASE_URL` 覆盖，也不提供协议选择；网站继续通过原地址访问。服务器须开放对应 HTTP 入口，容器无需配置网站证书；HTTP 会明文传输账号密码和 token，仅用于受控内网。安装脚本按下载请求的协议生成后续账号请求及 MCP 地址，已安装客户端可复用原 token 更新配置，无需卸载。
+- MCP 接入页提供可复制的 Bash 和 PowerShell 一键安装命令。手动配置直接展示 Claude Code 的 JSON 和 Codex 的 TOML，网页生成 token 后自动填入。命令与手动配置均使用浏览器当前域名及非默认端口的 HTTP 地址，不使用 `[site] PUBLIC_BASE_URL` 覆盖，也不提供协议选择；网站继续通过原地址访问。服务器须开放对应 HTTP 入口，容器无需配置网站证书；HTTP 会明文传输账号密码和 token，仅用于受控内网。安装脚本按下载请求的协议生成后续账号请求及 MCP 地址，已安装客户端可复用原 token 更新配置，无需卸载。
 - HTTPS 由 Nginx 等反向代理终止时，代理须覆盖设置 `proxy_set_header Host $http_host;` 和 `proxy_set_header X-Forwarded-Proto $scheme;`。MCP 返回的脚本、接入地址和附件传输链接会据此保留 HTTPS，避免登录 POST 请求误发到 HTTP 后遇到 301；不会使用 `X-Forwarded-Host` 替换目标主机，也不会将 HTTPS 降级到 HTTP。
-- 一键配置：`bash <(curl -fsSL <网站>/api/mcp/setup.sh)`，菜单为 1 一键配置本机 / 2 查询完整 token / 3 重新生成 / 4 卸载本机配置（也可带参数 `configure|status|regenerate|uninstall`）。经 `POST /api/mcp/account`（action=status|regenerate）用域账号密码操作，与登录页同一认证，首次登录同样按 LDAP 组建用户，但不建网站会话；同一用户名 10 分钟内失败 5 次后锁定。脚本直接改 `~/.claude.json` 与 `~/.codex/config.toml`（先备份为 `*.bak-release-mcp`），不依赖 claude/codex 命令，只装 VS Code 扩展也可用；第二台机器复用本机配置里或粘贴的已有 token，选择重新生成则旧 token 在所有机器失效。 配置脚本以彩色区分提示、成功和错误，完整显示已生成或本机可读取的 token，并以加粗横幅提示跨环境复用和重新生成的失效规则；不再输出结尾的 Codex 重启提醒。服务器仍只存摘要，无法恢复未保存在本机的 token 原文。终端自动启用颜色，`NO_COLOR=1` 可关闭，`FORCE_COLOR=1` 可在重定向时保留颜色；API 数据及复制用的配置正文不含颜色控制字符。
-- 按客户端配置已有 token：页面“手动配置”按 Claude Code、Codex、其他 harness 折叠展示。Claude/Codex 的命令使用 `MCP_CLIENTS=claude|codex bash <(curl -fsSL <网站>/api/mcp/setup.sh) use-token`，校验已有 token 后只更新指定客户端；未提供 `MCP_TOKEN` 时安全提示粘贴，不创建或重置 token。脚本仅完成一次性配置，客户端仍直接通过 HTTP 连接网站，无需安装本地转发服务。
-- 脚本先显示 MCP URL。拿到完整 token 后，无论写入本机配置成功、失败还是跳过，都会在“重要提示”横幅中显示完整值及复用规则。写入失败时同时报错并返回非零退出码；跳过写入时也会给出手动配置方法，无需 `python3`。选项 2 显示本机可读取的完整 token 及其有效状态；服务器只保存摘要，无法恢复未保存的 token 原文。已有有效 token 时，一键配置中回车选择重新生成和菜单“重新生成”都会再次提示“其他机器上的旧 Token 将立即失效，是否继续？[y/N]”；回车或选 n 均取消，不生成 token，也不修改本机配置。菜单已移除“仅输出配置方法”；安装成功后不追加其他客户端的接入说明与文档链接。
+
+### 一键配置客户端
+
+在客户端实际运行的电脑上执行对应命令，将示例域名换成你的发布系统地址。Windows 上使用 Windows PowerShell 5.1 或 PowerShell 7 即可，整个流程由 PowerShell 完成。
+
+```powershell
+irm 'http://release.example/api/mcp/setup.ps1' | iex
+```
+
+在 Linux、macOS 或 WSL 中使用 Bash。下载脚本需要 `curl`，读取和写入配置需要 `python3`。
+
+```bash
+bash <(curl -fsSL 'http://release.example/api/mcp/setup.sh')
+```
+
+菜单提供 1 一键配置本机、2 查询 token 状态、3 重新生成 token、4 卸载本机配置。也可直接传入 `configure`、`status`、`regenerate` 或 `uninstall`。Bash 在命令末尾加动作，PowerShell 用 `& ([scriptblock]::Create((irm 'http://release.example/api/mcp/setup.ps1'))) status` 调用。查询和生成通过 `POST /api/mcp/account` 验证域账号，沿用网站登录的认证和 LDAP 组建用户规则。服务端对同一用户名 10 分钟内失败 5 次的请求实施锁定。
+
+两套脚本都可以自动检测客户端，直接配置其用户级文件，适用于只安装编辑器扩展的环境。脚本在修改前把现有文件备份为 `*.bak-release-mcp`，配置或卸载时逐行列出实际修改的文件路径。卸载仅移除本机的 `release-system` 配置项，已签发的 token 仍可在其他机器使用。
+
+| 客户端 | `MCP_CLIENTS` | 用户级配置 |
+| --- | --- | --- |
+| Claude Code | `claude` | `~/.claude.json` |
+| Codex | `codex` | `~/.codex/config.toml`，可由 `CODEX_HOME` 指定目录 |
+| Cursor | `cursor` | `~/.cursor/mcp.json` |
+| OpenCode | `opencode` | 优先使用 `OPENCODE_CONFIG` 指定的文件，否则在全局目录下按 `opencode.jsonc` → `opencode.json` → `config.json` 选第一个现有文件，全部缺失时创建 `opencode.jsonc`。配置根目录可由 `XDG_CONFIG_HOME` 指定，默认是 `~/.config` |
+| CodeBuddy | `codebuddy` | CLI 按 `~/.codebuddy/.mcp.json` → `~/.codebuddy/mcp.json` → `~/.codebuddy.json` 选第一个现有文件，全部缺失时创建 `~/.codebuddy/.mcp.json`。编辑器扩展使用各自的 `codebuddy_mcp_settings.json` |
+| DeepSeek Harness | `dsh` 或 `deepseek-harness` | `~/.dsh/cordis.patch.yml`，可由 `DSH_HOME` 指定目录 |
+
+OpenCode V1 的 `mcp.release-system` 使用静态 Bearer Token，并通过 `"oauth": false` 关闭自动 OAuth，将 `"timeout"` 设为 `30000` 毫秒。
+
+OpenCode 和 CodeBuddy CLI 的查询和写入使用同一套优先级规则。卸载会从所有已存在的候选用户配置文件中移除 `release-system` 条目，包括 `OPENCODE_CONFIG` 指定的文件和已检测到的 CodeBuddy 编辑器扩展配置。脚本按 JSONC 读取配置，并局部编辑该条目，保留其余注释和配置格式。
+
+已有 token 时，使用 `use-token` 复用。用逗号指定多个客户端，或用 `all` 选择全部。脚本会验证 token，然后只更新所选客户端。以下示例会提示粘贴 token，也支持从 `MCP_TOKEN` 环境变量读取。
+
+```powershell
+$env:MCP_CLIENTS = 'claude,cursor'
+& ([scriptblock]::Create((irm 'http://release.example/api/mcp/setup.ps1'))) use-token
+```
+
+```bash
+MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setup.sh') use-token
+```
+
+脚本会显示 MCP URL 和已获得的完整 token，以便跨机器复用。选项 2 显示本机可读取的 token 及其状态。服务器只保存摘要，因此完整 token 需从已配置的机器上读取。重新生成前，脚本会要求确认旧 token 将在所有机器失效，默认取消。配置写入失败时会显示原因，跳过写入时会给出手动配置方法。两套脚本均可通过 `NO_COLOR` 关闭颜色，Bash 还支持 `FORCE_COLOR=1`。运行脚本完成一次配置后，客户端直接连接远程 MCP 服务。
+
+### 工具调用与确认
+
 - 确认等待期间每 15 秒发送 SSE 注释保活，并用 `X-Accel-Buffering: no` 禁用代理缓冲，避免等待用户输入时连接空闲断开、客户端只收到 `Transport closed`。用户名不匹配、拒绝、取消和超时均通过工具错误返回具体原因及 `structuredContent`（`status=not_executed`、`reason`、`retryable=false`），要求 agent 告知用户，不自动重试或代填用户名；再次尝试须由用户明确发起。确认失败日志保留目标工单号。真正的网络故障仍可能导致结果无法送达，不能仅凭断线判断 JIRA 是否已写入。
 - 写操作的用户确认：服务端统一按 `read_only=False` 且 `destructive=True` 决定是否要求用户名确认，不依赖工具名或是否提供预览函数；只读或非 destructive 工具无需确认。客户端支持 MCP form elicitation 时，`tools/call` 以 SSE 发出 `elicitation/create`（300 秒超时）。`jira_add_comment` 要求用户手工输入域账号用户名，不预填，去除首尾空白并忽略大小写后与 token 所属账号完整匹配才发送；空值、类型错误、不匹配、拒绝、取消、超时均不发送，不支持 form elicitation 的客户端不能发评论。协议仍使用 `action=accept` 表示提交表单，但仅 accept 不足以发布。评论先通过与网站 JIRA agent 共用的 `app/domain/jira_format.py` 处理格式（当前为 JIRA wiki 行内代码间距修正，保留代码块，不做通用 Markdown 转换），客户端调用前先在对话中展示拟发送的完整评论；确认弹窗对短评论展示全文，长评论只展示最多 240 字符、6 行的摘要并明确标注截断，输入框标题直接提示输入本人域账号用户名，发布时仍使用完整正文并追加署名；空正文和超长内容在弹窗前拒绝。`jira_upload_attachment` 不请求 elicitation 确认，直接返回上传命令；签发票据和实际上传时仍核验权限。日志 `extra_json.confirm` 记录 `username_matched` / `username_mismatch` / `client_cannot_confirm` / `decline` / `cancel` / `timeout`。待确认请求在进程内，须单 worker；所有写操作要求有效、未结束且属于当前 token 的会话，批量调用被拒绝；确认回复绑定发起 token 和会话，提交前再次核验 token 与当前角色。
 - 其他 harness 的配置文档链接和「能否弹确认」的核实结果维护在 [mcp_harnesses.json](shared/mcp_harnesses.json)（`confirm` 为 form/none/unknown），页面「手动配置」和脚本的配置/输出结果共用这份列表，对不支持的标注「不推荐」。
 - Codex 没有用户名弹窗时，检查当前会话实际生效的审批策略：客户端声明支持 form elicitation 不保证策略允许显示。`approval_policy = "never"` 可能在显示前自动拒绝输入表单；服务端收到 `decline` / `cancel` 不能判断用户是否看到了弹窗，返回信息会说明这一点，Codex 客户端返回拒绝或取消时提示「客户端拒绝或取消，未执行。可能是用户拒绝，也可能是codex设置了Full Access模式。如果是后者，请改为Approve for me，或手动评论。」可在执行端 `~/.codex/config.toml`（设置 CODEX_HOME 时使用该目录）的顶层、所有表头之前替换审批键为 `approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_elicitations = true } }`，保留原 `sandbox_mode`；需要完全访问时可配 `sandbox_mode = "danger-full-access"`。重启后开新会话，避免命令行 `--yolo`、profile、项目配置或客户端“完全访问”预设覆盖回 `never`；不支持细粒度策略的客户端可用 `on-request`。见 [Codex 官方配置参考](https://developers.openai.com/codex/config-reference/)。接入页和脚本给出指引，不自动修改用户审批/沙箱策略；服务端发布更新无需用户重新安装脚本或重发 token，客户端审批策略须在执行端配置。
-- 鉴权：`Authorization: Bearer rsmcp_...`。每次请求实时读取 token 对应用户的当前角色，须在 `shared/access_control.json` 的 `mcp` 页签内；吊销或角色变更在后续鉴权时生效，附件下载、上传及确认后的提交都会重新核验；上传还会重新检查当前 assignee；MCP 评论和附件上传均不检查 JIRA agent 风险锁。统计和日志 RM（`mcp.logs.view.all`）看全部，其他人只看自己。
-- 工具：`jira_search`、`jira_pull_issue`（默认只查询并返回工单字段、状态、描述、评论和附件列表，直接回答用户，不创建本地文件或下载附件；仅在用户明确要求下载/保存时传 `save_to_local=true`，才返回 issue.md 保存指引和附件下载命令。保存目录优先使用 `target_dir`，未指定时为 `jira/<KEY>/`，`include_attachments=false` 可只保存正文；查询模式下即使传了目录或附件选项也不签发下载票据。附件链接 30 分钟内有效，票据存在进程内，所以网站须保持单 worker）、`jira_add_comment`（只限当前 assignee 或 RM，经用户名确认后发送，不受 JIRA agent 的 cybersecurity risk 锁限制，也不解除该锁；以 `[jira]` 账号发出，正文末尾注明网站用户，发布来源统一为“通过发布系统 MCP 发布”）、`jira_upload_attachment`（同样只限 assignee 或 RM，不受 JIRA agent 风险锁限制，也不解除该锁；MCP 读不到本机文件，所以返回一次性的 `curl --data-binary @文件 PUT /api/mcp/uploads/<票据>` 命令，由客户端执行，上传时再核对一次权限，单文件 50 MB，成功一次即失效、失败可重试，记为 `upload` 日志）。
+- 鉴权：`Authorization: Bearer rsmcp_...`。每次请求实时读取 token 对应用户的当前角色，须在 `shared/access_control.json` 的 `mcp` 页签内；吊销或角色变更在后续鉴权时生效，附件下载、上传及确认后的提交都会重新核验；评论和上传会重新检查工单写入范围；MCP 评论和附件上传均不检查 JIRA agent 风险锁。统计和日志 RM（`mcp.logs.view.all`）看全部，其他人只看自己。
+- 工具：`jira_search`、`jira_pull_issue`（默认只查询并返回工单字段、状态、描述、评论和附件列表，直接回答用户，不创建本地文件或下载附件；仅在用户明确要求下载/保存时传 `save_to_local=true`，才返回 issue.md 保存指引和附件下载命令。保存目录优先使用 `target_dir`，未指定时为 `jira/<KEY>/`，`include_attachments=false` 可只保存正文；查询模式下即使传了目录或附件选项也不签发下载票据。附件链接 30 分钟内有效，票据存在进程内，所以网站须保持单 worker）、`jira_add_comment`（当前经办人、RM 或具备全部工单写入权限的 Guest 可用，经用户名确认后发送，不受 JIRA agent 的 cybersecurity risk 锁限制，也不解除该锁；以 `[jira]` 账号发出，正文末尾注明网站用户，发布来源统一为“通过发布系统 MCP 发布”）、`jira_upload_attachment`（沿用评论的工单写入范围，不受 JIRA agent 风险锁限制，也不解除该锁；MCP 读不到本机文件，所以返回一次性的 `curl --data-binary @文件 PUT /api/mcp/uploads/<票据>` 命令，由客户端执行，上传时再核对一次权限，单文件 50 MB，成功一次即失效、失败可重试，记为 `upload` 日志）。
 - 评论和上传附件无需先调用 `jira_pull_issue`：已知工单编号且评论所需信息齐全时，按格式规范准备并展示正文后直接调用 `jira_add_comment`；已知工单编号和本地文件路径时，直接调用 `jira_upload_attachment` 并执行返回的上传命令。工单存在性和写权限由服务端实时检查，仅在任务需要补充工单上下文、历史评论或查找已有附件时才拉取。此调用策略通过服务端 instructions 和工具描述下发；发布后，客户端正常重连并重新获取 instructions 和工具列表即可获得，无需重新安装接入脚本，已缓存描述的会话需刷新连接。
 - Jenkins 站点默认权限（仅 MCP）：PDE（`https://jenkins-pde.sh.metax-internal.com/`）沿用 `jenkins_*` 五个工具，允许现有非 Guest MCP 角色（RM、Owner、QA、SPD）或属于 `dl.pde_` 开头域组的用户。CICD（`https://cicd.sh.metax-internal.com/`）提供 `cicd_jenkins_list_jobs`、`cicd_jenkins_list_builds`、`cicd_jenkins_get_build_errors`，允许 RM 或属于 `dl.sw_` 开头域组的用户。RM 拥有全部 Jenkins 站点权限（包括后续接入的站点），不依赖 LDAP 查询；其他角色按对应站点的角色和域组规则授权。匹配 LDAP `memberOf` 的组 CN，忽略大小写；只使用直接成员关系，不展开嵌套组。仅 LDAP 账号可获得域组授权，本地同名账号不继承。每次工具列表、调用和网站工具说明查询实时读取 LDAP，不依赖历史登录审计；LDAP 故障时拒绝依赖域组的权限并返回提示，PDE 的已有角色授权仍可用。Guest 的 JIRA 项目和写入限制不随 Jenkins 授权改变。静态规则位于 `shared/access_control.json` 的 `capabilities` 和 `ldap_group_grants`。现有客户端连接和 token 可继续使用；工具列表缓存由客户端正常重新发现或重连刷新，实际调用始终按当前权限检查。
 - Jenkins 配置：每个站点独立一节，PDE 为 `[jenkins_pde]`，CICD 为 `[jenkins_cicd]`，统一使用 `BASE_URL`、`USERNAME`、`API_TOKEN`、`TIMEOUT_SECONDS`。`[cicd_agent]` 只配置失败诊断后端，不与 Jenkins 实例混用。旧 PDE 的 `[cicd_agent] JENKINS_*` 仍兼容，但仅在 `[jenkins_pde]` 整节不存在时读取；新节存在时任何缺项均直接报错，不从旧配置补值。账号名可与 PDE 相同，但必须填写 CICD 自己的 API Token，不回退复用 PDE Token；修改配置后下次调用即时生效。三个 CICD 工具支持与 PDE 对应工具相同的目录、日期、分页、JUnit、JSON 归档和日志/case 查询功能，不查询 PDE 的失败诊断记录。两站点工具各自只接受本配置站点的地址，全部只读，不触发构建。
@@ -366,9 +413,10 @@ README 负责产品、使用入口和运行方式；技能负责开发约束，`
 
 ## 钉钉通知
 
-每种通知各用一个钉钉机器人，由 RM 在「周期管理 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型：JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和大模型（`[llm]`）使用，其他服务不自动切换；`LLM_BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时大模型直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
+每种通知各用一个钉钉机器人，由 RM 在「周期管理 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型包括 JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总和版本截止日期提醒。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和大模型（`[llm]`）使用，其他服务不自动切换；`LLM_BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时大模型直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
 
 - JIRA agent 每分钟检查完成、失败或意外中断的轮次，用工单号、本轮发起人的姓名和网页结论/操作标记发送一句话；姓名读取网站用户资料，缺失时回退显示该轮发起人的域账号。失败和意外中断附上简短原因（如 cybersecurity、model capacity、codex disconnected），未分类错误提示查看对话详情；交付不完整时明确提示，不报成功。主动取消不通知。首次启用只接收启用后结束的轮次，之后停机期间漏发的轮次会补发，每轮通知一次。
 - Jenkins 在北京时间每天 10:00–20:00 的整点（包含 10:00 和 20:00，其他时段不查询、不告警）查询一次网页同源的 `/api/v1/failures/summary`，按责任组聚合，北京时间开始/结束日期均为当天，不附加用户筛选。所有 Code Owner 总错误数 **>20**、DevOps（SPD）总错误数 **>30** 时发送一条包含两项数量的通知；当天发送成功后不再发送，次日重新计算。首次启动不立即补查，等待下一个整点；允许时段内整点启动则立即查询。
+- 版本截止日期提醒默认关闭。启用后，按未发布版本的当前设置，对报名截止、QA 截止和发布日分别提前 5 个和 1 个自然日，在北京时间 10:00 发送钉钉消息。当天 10:00 后恢复服务或遇到发送失败，仍可在当天补发，跨日后按当天的计划发送。
 - 成功回执保存在 JIRA agent 数据库的 `notification_receipts`，重启不会重复告警；失败在后续轮询重试，不影响 JIRA 处理。远端已接收但本地尚未记录时发生断网/退出，重试仍可能重复一条消息（钉钉没有幂等键）。首次启用前的旧轮次不补发。
 - RM 登录后可访问 `/api/notifications/status` 查看是否启用、最近检查时间及脱敏错误；单 worker 运行，与 JIRA runner 的部署要求一致。Jenkins 未配置时跳过其检查。

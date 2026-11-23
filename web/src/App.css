@@ -533,16 +533,18 @@ tbody tr:hover td { background: var(--surface-2); }
 .compatibility-apps-table > tbody > tr > td:nth-child(1) { min-width: 150px; }
 .compatibility-apps-table > tbody > tr > td:nth-child(2),
 .compatibility-apps-table > tbody > tr > td:nth-child(6) { max-width: 240px; overflow-wrap: anywhere; }
-.compatibility-detail-table { table-layout: fixed; min-width: 1940px; }
-.compatibility-detail-table th:nth-child(1) { width: 120px; }
-.compatibility-detail-table th:nth-child(2) { width: 80px; }
-.compatibility-detail-table th:nth-child(3) { width: 140px; }
-.compatibility-detail-table th:nth-child(4) { width: 160px; }
-.compatibility-detail-table th:nth-child(5) { width: 330px; }
-.compatibility-detail-table th:nth-child(6) { width: 140px; }
-.compatibility-detail-table th:nth-child(7) { width: 140px; }
-.compatibility-detail-table th:nth-child(8) { width: 560px; }
-.compatibility-detail-table th:nth-child(9) { width: 230px; }
+.compatibility-detail-table { table-layout: fixed; min-width: 2160px; }
+.compatibility-detail-table th[data-column="os"] { width: 120px; }
+.compatibility-detail-table th[data-column="arch"] { width: 80px; }
+.compatibility-detail-table th[data-column="GPU"] { width: 140px; }
+.compatibility-detail-table th[data-column="image_config"] { width: 160px; }
+.compatibility-detail-table th[data-column="delivery_reference"] { width: 330px; }
+.compatibility-detail-table th[data-column="app_info_commit_id"],
+.compatibility-detail-table th[data-column="path"] { width: 140px; }
+.compatibility-detail-table th[data-column="app_info_commit_id"] { white-space: normal; }
+.compatibility-detail-table th[data-column="command"] { width: 560px; }
+.compatibility-detail-table th[data-column="perf_golden"],
+.compatibility-detail-table th[data-column="perf_unit"] { width: 110px; }
 .compatibility-detail-table td { vertical-align: top; overflow-wrap: anywhere; }
 .dependency-app-toggle { display: flex; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dependency-app-toggle > .chev { flex-shrink: 0; font-size: 11px; }
@@ -3326,13 +3328,19 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .mcp-page { display: flex; flex-direction: column; gap: 0; }
 .mcp-permissions .panel-head, .mcp-permission-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcp-permissions .panel-head { justify-content: space-between; }
+.mcp-guest-jira-permissions { margin-bottom: 20px; }
+.mcp-guest-jira-permissions input[type="search"] { width: min(100%, 320px); margin-bottom: 8px; }
+.mcp-guest-jira-table { max-height: 300px; }
+.mcp-guest-jira-table thead th { position: sticky; top: 0; background: var(--surface-2); }
+.mcp-guest-jira-table tbody th { text-align: left; font-weight: normal; }
+.mcp-guest-jira-table :is(th, td):not(:first-child) { width: 1%; text-align: center; white-space: nowrap; }
 .mcp-permission-table { overflow-y: hidden; }
 .mcp-permission-table table { min-width: 720px; }
 .mcp-permission-table :is(th, td):not(:first-child) { text-align: center; white-space: nowrap; }
 .mcp-permission-table tbody th { text-align: left; font-weight: normal; }
 .mcp-permission-table .mcp-permission-group th { background: var(--surface-2); font-weight: 700; }
 .mcp-permission-table .mcp-permission-group:not(:first-child) th { border-top: 10px solid var(--surface); }
-.mcp-permission-table input[type="checkbox"] { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent); }
+.mcp-permissions input[type="checkbox"] { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent); }
 .mcp-stats > .page-toolbar > .select { width: auto; min-width: 160px; max-width: min(360px, 100%); }
 .mcp-setup { display: flex; flex-direction: column; gap: 12px; max-width: 1100px; }
 .mcp-code { position: relative; margin: 6px 0; }

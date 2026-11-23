@@ -5,7 +5,8 @@
   DELETE /mcp                         — end the Mcp-Session-Id session
   GET    /api/mcp/downloads/{ticket}  — attachment link handed out by jira_pull_issue
   PUT    /api/mcp/uploads/{ticket}    — raw file body for jira_upload_attachment (one use)
-  GET    /api/mcp/setup.sh            — setup script (configure / status / regenerate / uninstall)
+  GET    /api/mcp/setup.sh            — Bash setup script
+  GET    /api/mcp/setup.ps1           — PowerShell setup script
   POST   /api/mcp/account             — username + password + action=status|regenerate
                                         (JSON or form; Accept: text/plain → tab-separated for shell)
 
@@ -30,7 +31,7 @@ from urllib.parse import parse_qs, quote
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.api.errors import ApiError, AuthzError
 from app.config import settings
@@ -48,6 +49,7 @@ MAX_BODY_BYTES = 4 * 1024 * 1024
 # endpoint, and a browser refresh there would hit it instead of the SPA.
 PAGE_PATH = "/mcp-console"
 SETUP_SCRIPT = Path(__file__).resolve().parents[2] / "resources" / "mcp" / "setup.sh"
+POWERSHELL_SETUP_SCRIPT = SETUP_SCRIPT.with_suffix(".ps1")
 HARNESSES_FILE = Path(__file__).resolve().parents[3] / "shared" / "mcp_harnesses.json"
 # The base URL is pasted into a shell script; anything outside this set is refused.
 _SAFE_BASE_URL = re.compile(r"^https?://[A-Za-z0-9.\-]+(:\d+)?(/[A-Za-z0-9._\-/]*)?$")
@@ -196,8 +198,12 @@ async def mcp_upload(ticket: str, request: Request) -> Response:
         # Permission again: the assignee may have changed since the link was issued.
         caller = await run_in_threadpool(mcp_service.refresh_caller, entry.caller)
         log["caller"] = caller
-        await run_in_threadpool(mcp_access_service.require_tool_access, caller.user, "jira_upload_attachment")
-        await run_in_threadpool(check_can_write, caller.user, entry.issue_key, "上传附件")
+        scope = await run_in_threadpool(
+            mcp_access_service.require_tool_access, caller.user, "jira_upload_attachment",
+        )
+        await run_in_threadpool(
+            check_can_write, caller.user, entry.issue_key, "上传附件", all_issues=scope == "all",
+        )
         attachment_id = await run_in_threadpool(jira.upload_agent_attachment, entry.issue_key, entry.filename, data)
         succeeded = True
     except (ApiError, ToolError, ValueError, OSError, RuntimeError) as exc:
@@ -260,14 +266,23 @@ def _plain_status(active: dict | None) -> str:
 
 @router.get("/api/mcp/setup.sh")
 def setup_script(request: Request) -> Response:
+    return _setup_script_response(request, SETUP_SCRIPT, "text/x-shellscript")
+
+
+@router.get("/api/mcp/setup.ps1")
+def powershell_setup_script(request: Request) -> Response:
+    return _setup_script_response(request, POWERSHELL_SETUP_SCRIPT, "text/plain")
+
+
+def _setup_script_response(request: Request, path: Path, media_type: str) -> Response:
     marks = {"form": "", "none": "（不推荐：不支持用户名确认，无法发评论；附件会直接提交）",
              "unknown": "（谨慎使用：未核实是否支持发布前确认）"}
     harnesses = json.loads(HARNESSES_FILE.read_text(encoding="utf-8"))["harnesses"]
     links = "\n".join(f"#   - {item['name']}：{item['url']}{marks.get(item.get('confirm'), '')}"
                       for item in harnesses)
-    script = (SETUP_SCRIPT.read_text(encoding="utf-8")
+    script = (path.read_text(encoding="utf-8")
               .replace("__BASE_URL__", _request_base(request)).replace("__HARNESS_LINKS__", links))
-    return Response(content=script, media_type="text/x-shellscript; charset=utf-8")
+    return Response(content=script, media_type=f"{media_type}; charset=utf-8")
 
 
 @router.post("/api/mcp/account")
@@ -326,6 +341,8 @@ class PermissionsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
     grants: dict[str, list[str]]
+    guest_jira_write: dict[str, StrictBool] = Field(default_factory=dict)
+    guest_jira_write_all: dict[str, StrictBool] = Field(default_factory=dict)
 
 
 @router.get("/api/mcp/permissions")
@@ -337,7 +354,10 @@ def permissions(_user: dict = Depends(require_permission_manager),
 @router.post("/api/mcp/permissions")
 def save_permissions(body: PermissionsBody, user: dict = Depends(require_permission_manager),
                      conn: sqlite3.Connection = Depends(get_db)) -> dict:
-    return mcp_access_service.save_permissions(conn, user, body.revision, body.grants)
+    return mcp_access_service.save_permissions(
+        conn, user, body.revision, body.grants, guest_jira_write=body.guest_jira_write,
+        guest_jira_write_all=body.guest_jira_write_all,
+    )
 
 
 @router.get("/api/mcp/tokens")
@@ -361,7 +381,8 @@ def revoke_token(token_id: int, user: dict = Depends(require_view),
 @router.get("/api/mcp/info")
 def info(request: Request, user: dict = Depends(require_view),
          conn: sqlite3.Connection = Depends(get_db)) -> dict:
-    tools, warning = mcp_access_service.ToolAccess(conn, user).list_tools()
+    access = mcp_access_service.ToolAccess(conn, user)
+    tools, warning = access.list_tools()
     return {
         "endpoint": f"{_request_base(request)}/mcp",
         "server_name": mcp_protocol.SERVER_NAME,
@@ -370,6 +391,7 @@ def info(request: Request, user: dict = Depends(require_view),
         "access_warnings": [warning] if warning else [],
         "can_view_all": mcp_service.can_view_all(user["role"]),
         "jira_read_projects": [LIMITED_JIRA_PROJECT] if limited_jira_reader(user["role"]) else None,
+        "guest_jira_write_all": access.guest_jira_write_scope == "all",
     }
 
 

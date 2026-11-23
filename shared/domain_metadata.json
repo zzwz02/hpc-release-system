@@ -20,7 +20,8 @@
       ["dependencies", "依赖组件"], ["hpc_version", "HPC version"], ["app_version", "App version"],
       ["manifest_source", "发布记录来源"], ["os", "OS"], ["arch", "CPU 架构"], ["GPU", "GPU"],
       ["image_config", "镜像配置"], ["delivery_reference", "完整镜像名"],
-      ["app_info_commit_id", "镜像 app_info commit id"], ["path", "测试项"], ["command", "测试命令"]
+      ["app_info_commit_id", "镜像 app_info commit id"], ["path", "测试项"], ["command", "测试命令"],
+      ["perf_golden", "perf_golden"], ["perf_unit", "perf_unit"]
     ]
   },
   "publication_manifest_sources": {
@@ -346,6 +347,11 @@
     "app_info_sync_failed": {
       "label": "app_info 同步失败汇总",
       "order": 4
+    },
+    "release_deadlines": {
+      "label": "版本截止日期提醒",
+      "description": "报名截止、QA 截止和发布日各提前 5 天、1 天，于北京时间 10:00 提醒。",
+      "order": 5
     }
   }
 }
