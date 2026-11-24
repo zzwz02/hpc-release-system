@@ -91,6 +91,8 @@ def detail(sid):
         missing = sum(not entry['batch'] or not entry['batch']['runs'] for entry in entries)
         suite.update(entries=entries, counts=evaluation.counts(runs), total=len(runs) + missing,
                      finished=sum(run['status'] not in ('queued','running') and run['delivery_status'] != 'collecting' for run in runs))
+        from app.domain.jira_test_scoring import statistics
+        suite['scores'] = statistics(runs, suite['total'])
         suite['ai_counts'] = {}
         for run in runs:
             review = run['evaluation']

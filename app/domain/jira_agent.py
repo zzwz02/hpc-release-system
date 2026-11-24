@@ -682,8 +682,8 @@ def parse_submitted_result(arguments: object, schema: dict, *, flat: bool = Fals
     return parse_result(json.dumps(arguments, ensure_ascii=False))
 
 
-def parse_result(text: str) -> dict:
-    """Parse the final agent message constrained by RESULT_SCHEMA."""
+def parse_result(text: str, *, schema: dict | None = None) -> dict:
+    """Validate the turn's output schema before applying business rules."""
     raw = (text or "").strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.S)
     if fenced:
@@ -692,6 +692,12 @@ def parse_result(text: str) -> dict:
         data = json.loads(raw)
     except ValueError as exc:
         raise ValueError("agent 最终输出不是有效的 JSON 结构化结论") from exc
+    if schema is not None:
+        try:
+            Draft202012Validator(schema).validate(data)
+        except ValidationError as exc:
+            path = '.'.join(str(part) for part in exc.absolute_path) or '$'
+            raise ValueError(f"{path}: {exc.message[:500]}") from exc
     if not isinstance(data, dict) or data.get("conclusion") not in CONCLUSIONS:
         raise ValueError("agent 结构化结论缺少有效的 conclusion")
     conclusion = data["conclusion"]

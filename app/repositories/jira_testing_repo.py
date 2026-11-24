@@ -124,7 +124,7 @@ def save_version(conn, user, case_id, title, inputs, digest, criteria, reference
                      (case_id, user, beijing_timestamp()))
     version = conn.execute('SELECT COALESCE(MAX(version),0)+1 FROM jira_test_versions WHERE case_id=?',
                            (case_id,)).fetchone()[0]
-    conn.execute('INSERT INTO jira_test_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    conn.execute('''INSERT INTO jira_test_versions(id,case_id,version,title,input_json,input_sha256,criteria,reference,provenance_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
                  (new_id('jtv'), case_id, version, title, dumps_json(inputs), digest,
                   criteria, reference, dumps_json(provenance), user, beijing_timestamp()))
     return case_id
@@ -196,13 +196,14 @@ def batches(conn, case_id, batch_id=""):
                                             has_remote_turn=item['has_remote_turn'])
             item['can_resume'] = action == 'resume'
             item['can_retry_start'] = action == 'start'
-            for key in ('failure_kind', 'result_json', 'codex_turn_id', 'thread_id', 'conversation_status', 'has_remote_turn'):
+            for key in ('result_json', 'codex_turn_id', 'thread_id', 'conversation_status', 'has_remote_turn'):
                 item.pop(key)
             item["machines_used"] = json.loads(item.pop("machines_used_json", "[]"))
             item['reviews'] = [dict(review) for review in conn.execute(
                 'SELECT * FROM jira_test_reviews WHERE conversation_id=? ORDER BY rowid DESC',
                 (item['conversation_id'],))]
             evaluations.annotate(conn, item)
+            item.pop('failure_kind', None)
             batch['runs'].append(item)
         batch['counts'] = {key: 0 for key in ('pending','pass','partial','fail','environment','platform','cancelled','unknown')}
         for item in batch['runs']:

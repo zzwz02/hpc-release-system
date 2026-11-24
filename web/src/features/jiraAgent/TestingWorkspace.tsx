@@ -5,6 +5,7 @@ import { ArrowLeft, History, Play, Plus, SlidersHorizontal, Upload } from "lucid
 import { useAuth } from "../../api/AuthContext";
 import { Markdown } from "../../components/Markdown";
 import { toast } from "../../lib/toast";
+import { ScoreSummary } from "./TestingScoring";
 import { TestingEvaluation } from "./TestingEvaluation";
 import { TestingRecords } from "./TestingRecords";
 import { TestingMetrics } from "./TestingMetrics";
@@ -15,7 +16,7 @@ import { ModelChoice, type ModelSelection } from "./ModelChoice";
 import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
 import { cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
 import {
-  getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun,
+  getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun, retryTestEvaluation,
   exportTestPackage, previewTestPackage, refreshTestUsage,
   type CaseDraft, type CaseVersion, type ReviewDecision, type TestBatch, type TestRun, type TestInput,
 } from "./jiraTestingApi";
@@ -107,6 +108,15 @@ export function TestingWorkspace() {
     navigate(result.id);
     if (result.existing) toast.success("相同测试输入已存在，已打开已有用例。");
   }
+  async function retry(caseId: string, run: TestRun) {
+    if (busy || isActive(run)) return;
+    const action = currentResult(run).retest?.action;
+    if (action === "retest") return start([caseId]);
+    if (action !== "reevaluate") return;
+    setBusy(true);
+    try { await retryTestEvaluation(run.conversation_id); refresh(); }
+    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+  }
   async function importPackage(file: File) {
     setPackageError(""); setTransfer("import");
     try {
@@ -184,8 +194,9 @@ export function TestingWorkspace() {
             {suites.isPending && <p role="status">正在读取测试记录…</p>}{suites.isError && <p role="alert">{errorText(suites.error)}</p>}
             {suites.isSuccess && <TestingRecords records={records} caseId={id} suite={suite} selected={selected} selectSuite={selectSuite}
               selectRun={(value) => setParams((previous) => { const next = new URLSearchParams(previous); if (id) next.delete("suite"); else if (suite) next.set("suite", suite.id); value ? next.set("run", value) : next.delete("run"); return next; })}
-              action={(value) => void suiteAction(value)} rerun={(ids) => void start(ids)} busy={busy}>
+              action={(value) => void suiteAction(value)} rerun={(ids) => void start(ids)} retry={(caseId, run) => void retry(caseId, run)} occupied={occupied} busy={busy}>
               {entry && <RunDetail key={selected} title={entry.title} close={() => setParams((previous) => { const next = new URLSearchParams(previous); next.delete("run"); return next; })} batch={entry.batch} run={entry.run} input={selectedCase.data?.versions.find((version) => version.id === entry.batch.version_id)} refresh={refresh}
+                retry={() => void retry(entry.caseId, entry.run)} retryDisabled={busy || (currentResult(entry.run).retest?.action === "retest" && occupied.has(entry.caseId))}
                 review={reviews[selected]} setReview={(value) => setReviews((previous) => ({ ...previous, [selected]: value }))}
                 processOpen={folds[selected] ?? false} toggleProcess={(open) => setFolds((previous) => ({ ...previous, [selected]: open }))} />}
             </TestingRecords>}
@@ -221,9 +232,10 @@ function TestDialog({ title, open, close, children, className = "" }: { title: s
   </dialog>;
 }
 
-function RunDetail({ title, close, batch, run, input, refresh, review, setReview, processOpen, toggleProcess }: {
+function RunDetail({ title, close, batch, run, input, refresh, review, setReview, processOpen, toggleProcess, retry, retryDisabled }: {
   title: string; close: () => void; batch: TestBatch; run: TestRun; input?: CaseVersion; refresh: () => void;
   review?: ReviewDraft; setReview: (value: ReviewDraft) => void; processOpen: boolean; toggleProcess: (open: boolean) => void;
+  retry: () => void; retryDisabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   async function cancel() {
@@ -248,7 +260,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
       {["queued", "running"].includes(run.status) && <button className="btn danger sm" disabled={busy} onClick={() => void cancel()}>取消测试</button>}
       <button className="test-text-button" onClick={close}>收起详情</button></div>
     </div>
-    <RunReview run={run} refresh={refresh} draft={review} update={setReview} />
+    <RunReview run={run} refresh={refresh} draft={review} update={setReview} retry={retry} retryDisabled={busy || retryDisabled} />
     <TestingMetrics metrics={run.metrics} />
     {batch.config.executor_backend === "opencode" && !["queued", "running"].includes(run.status)
       && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
@@ -351,8 +363,9 @@ function CaseEditor({ draft, save, close, openCase, group }: {
 }
 
 
-function RunReview({ run, refresh, draft, update }: {
+function RunReview({ run, refresh, draft, update, retry, retryDisabled }: {
   run: TestRun; refresh: () => void; draft?: ReviewDraft; update: (value: ReviewDraft) => void;
+  retry: () => void; retryDisabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const latest = run.reviews.find((item) => item.current !== false);
@@ -375,6 +388,7 @@ function RunReview({ run, refresh, draft, update }: {
     <div className="test-run-heading"><h3>测试评价 <span className={`pill ${reviewTone(run)}`}>{active ? "待完成" : resultLabel(run)}</span></h3>
       {!active && !value.editing && <button className="btn sm" onClick={() => update({ ...value, editing: true })}>{latest ? "修改人工评价" : "人工评价"}</button>}
     </div>
+    <ScoreSummary score={effective.score} retest={effective.retest} retry={active ? undefined : retry} disabled={busy || retryDisabled} />
     {effective.note && <p className="test-review-note">{effective.note}<small className="muted">{latest ? `${latest.reviewer} · ${latest.created_at}` : effective.source === "ai" ? "AI 初评，人工评价可选" : ""}</small></p>}
     {!effective.note && !value.editing && <p className="muted">{active ? "测试结束后可填写评价。" : "可直接填写人工评价，不需要等待 AI 初评。"}</p>}
     {!active && value.editing && <div className="test-review-form">

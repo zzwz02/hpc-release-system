@@ -2,6 +2,13 @@ import type { ExecutionConfig, ExecutionSubmission } from "./jiraAgentApi";
 import type { ModelSelection } from "./ModelChoice";
 import { apiFetch, apiGet, apiGetBlob, apiPost } from "../../api/http";
 
+export interface Score {
+  earned: number; total: number; final: boolean;
+}
+export interface Retest {
+  action: "none" | "retest" | "reevaluate";
+  reasons: { criterion_id: string; kind: string; reason: string; condition: string; evidence_ids: string[] }[];
+}
 export interface TestInput {
   issue: { summary: string; description?: string; [key: string]: unknown };
   note: string;
@@ -52,7 +59,7 @@ export interface TestRun {
   finished_at: string;
   evidence_key?: string;
   evaluation?: Evaluation | null;
-  current?: { decision: string; source: "human" | "ai" | "system"; note: string };
+  current?: { decision: string; source: "human" | "ai" | "system"; note: string; score?: Score; retest?: Retest };
   reviews: { current?: boolean; id: string; decision: ReviewDecision; note: string; reviewer: string; created_at: string }[];
 }
 export interface TestMetrics {
@@ -112,11 +119,12 @@ export const refreshTestUsage = (id: string) => apiPost<TestMetrics>(`${base}/ru
 export interface Evaluation {
   id: string; status: string; error: string; created_at: string; finished_at: string;
   evidence_key: string; material_hash: string;
-  snapshot: { criteria: { id: string; text: string }[]; reference: string; sha256: string };
-  result: { decision?: ReviewDecision; summary?: string; criteria?: { id: string; status: "met" | "partial" | "unmet" | "unknown"; reason: string; evidence_ids: string[] }[] };
+  snapshot: { scoring?: { version: number; levels: number[]; aggregation: string }; criteria: { id: string; text: string }[]; reference: string; sha256: string };
+  result: { score?: Score; retest?: Retest; critical_error?: string; critical_evidence_ids?: string[]; decision?: ReviewDecision; summary?: string; criteria?: { id: string; level?: 0 | 25 | 50 | 75 | 100 | null; status: "met" | "partial" | "unmet" | "unknown"; reason: string; evidence_ids: string[]; blocker?: "none" | "environment" | "service" | "material"; retry_condition?: string }[] };
   config: { model: string; effort: string; rule_sha256: string };
 }
 export interface TestSuite {
+  scores?: { average: number | null; scored: number; total: number };
   id: string; status: string; error: string; created_at: string; active: boolean; total: number; finished: number;
   executor_backend?: string;
   phase: string; evaluated: number; reviewed: number;
@@ -127,7 +135,7 @@ export const CURRENT_LABELS: Record<string, string> = { ...REVIEW_LABELS, pendin
 export const SUITE_LABELS: Record<string, string> = { preparing: "准备中", preparation_failed: "准备失败", running: "执行中", evaluating: "初评中", completed: "已完成", stopped: "已停止" };
 export const suiteSummary = (suite: TestSuite) => suite.total > 0 && suite.counts.pass === suite.total ? "全部通过"
   : Object.entries(suite.counts).filter(([, count]) => count > 0).map(([key, count]) => `${CURRENT_LABELS[key] ?? key} ${count}`).join(" · ") || "等待执行";
-export const currentResult = (run: TestRun) => run.current ?? { decision: run.reviews[0]?.decision ?? "pending", source: run.reviews.length ? "human" : "system", note: run.reviews[0]?.note ?? "" };
+export const currentResult = (run: TestRun): NonNullable<TestRun["current"]> => run.current ?? { decision: run.reviews[0]?.decision ?? "pending", source: run.reviews.length ? "human" : "system", note: run.reviews[0]?.note ?? "" };
 export const resultLabel = (run: TestRun) => {
   const value = currentResult(run);
   const label = value.decision === "skipped" ? value.note : CURRENT_LABELS[value.decision] ?? value.decision;

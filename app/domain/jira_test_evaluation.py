@@ -84,11 +84,16 @@ def correct_references(raw, correction, snapshot, material):
     value = copy.deepcopy(correction['value'])
     for item in value['criteria']:
         item['evidence_ids'] = [replacements.get((item['id'], ref), ref) for ref in item['evidence_ids']]
+    if 'critical_evidence_ids' in value:
+        value['critical_evidence_ids'] = [replacements.get(('__critical__', ref), ref) for ref in value['critical_evidence_ids']]
     return validate(json.dumps(value), snapshot, material)
 
 
 def validate(raw, snapshot, material):
     value = json.loads(raw)
+    if snapshot.get('scoring'):
+        from app.domain.jira_test_scoring import assess
+        return assess(value, snapshot, material)
     if not isinstance(value, dict) or set(value) != {'decision','summary','criteria'}:
         raise ValueError('初评返回格式不正确')
     if value['decision'] not in ('pass','partial','fail','unknown') or not isinstance(value['summary'], str) or not value['summary'].strip() or len(value['summary']) > 6000:

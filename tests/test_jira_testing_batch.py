@@ -9,7 +9,7 @@ import pytest
 
 from app.config import settings
 from app.db.connection import transaction
-from app.domain import jira_test_evaluation as grading
+from app.domain import jira_test_evaluation as grading, jira_test_scoring as scoring
 from app.repositories import jira_test_evaluation_repo as evaluations, jira_agent_repo as agent
 from app.services import jira_agent_runner, jira_testing_runner
 from app.services import jira_test_evaluation as evidence
@@ -81,18 +81,21 @@ class Evaluator(FakeCodex):
         response = {'decision': 'pass', 'summary': '完成约定分析并交付运行证据。', 'criteria': [
             {'id': item['id'], 'status': 'met', 'reason': '交付记录与标准相符', 'evidence_ids': [source]}
             for item in material['standards']['criteria']]}
+        if material['standards'].get('scoring'):
+            response = {'summary': '按原通过标准核对完成程度。',
+                        'critical_error': '', 'critical_evidence_ids': [], 'criteria': [
+                {'id': item['id'], 'level': 100, 'reason': '记录提供了该项验证', 'evidence_ids': [source],
+                 'blocker': 'none', 'retry_condition': ''} for item in material['standards']['criteria']]}
+            if plan == 'scored_blocked':
+                response['criteria'][-1].update(level=None, blocker='environment',
+                    reason='记录显示所需数据挂载失效', retry_condition='恢复所需数据挂载后重测')
         if plan == 'invalid':
             response['criteria'][0]['evidence_ids'] = ['invented']
-        if plan in ('invalid_partial', 'unmet'):
-            response['decision'] = 'partial' if plan == 'invalid_partial' else 'fail'
-            response['summary'] = '完成部分工作，但未满足完整验收标准。'
+        if plan in ('invalid_partial', 'unmet', 'partial', 'partial_invalid'):
+            level = 13 if plan == 'invalid_partial' else 0 if plan == 'unmet' else 50
+            response['summary'] = '已有进展，尚需补充验证。'
             for item in response['criteria']:
-                item.update(status='unmet', reason='已读取的记录仍缺少要求的验证')
-        if plan in ('partial', 'partial_invalid'):
-            response['decision'] = 'partial'
-            response['summary'] = '各项均有证据支持的进展，仍需补充验证。'
-            for item in response['criteria']:
-                item.update(status='partial', reason='已完成：交付修改代码。缺项：完整运行对照。影响：验证完整性，尚不能确认全部要求。')
+                item.update(level=level, reason='已完成代码修改；缺少运行对照，尚不能确认验证要求。')
         if plan == 'partial_invalid':
             response['criteria'][0]['evidence_ids'] = [source, source.rsplit(':', 1)[0] + ':wrong-hash']
         self.turn_state[turn_id].update(status='completed', items=[{'type': 'agentMessage', 'id': 'answer', 'text': json.dumps(response)}])
@@ -308,7 +311,7 @@ def test_reference_correction_preserves_verdict_and_analysis(grading_setup, plan
     completed = wait_eval(env, cid)
     calls = peer.params('turn/start')
     assert len(calls) == 2 and calls[0]['threadId'] == calls[1]['threadId']
-    assert calls[0]['outputSchema'] == grading.SCHEMA
+    assert calls[0]['outputSchema'] == scoring.schema()
     assert calls[1]['outputSchema'] == grading.REFERENCE_SCHEMA
     assert env.fake.turns == 1
     with jira_agent_runner.open_db() as conn:
@@ -316,10 +319,10 @@ def test_reference_correction_preserves_verdict_and_analysis(grading_setup, plan
     material = json.loads(row['material_json'])
     original = material['reference_correction']['value']
     value = completed['result']
-    assert value['decision'] == original['decision'] == ('partial' if plan == 'partial_invalid' else 'pass')
+    assert value['decision'] == ('partial' if plan == 'partial_invalid' else 'pass')
     assert value['summary'] == original['summary']
     for before, after in zip(original['criteria'], value['criteria']):
-        assert {k: v for k, v in before.items() if k != 'evidence_ids'} == {k: v for k, v in after.items() if k != 'evidence_ids'}
+        assert {k: v for k, v in before.items() if k != 'evidence_ids'} == {k: v for k, v in after.items() if k not in ('evidence_ids', 'status')}
         assert len(before['evidence_ids']) == len(after['evidence_ids'])
         assert all(ref == peer.read_sources[calls[0]['threadId']] for ref in after['evidence_ids'])
     assert len(env.client.get(BASE + f'/runs/{cid}/evaluations').json()['evaluations']) == 1
@@ -360,7 +363,7 @@ def test_reference_correction_does_not_restart_on_capacity_failure(grading_setup
 
 
 @pytest.mark.parametrize('changed_material', [False, True])
-def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(grading_setup, changed_material):
+def test_invalid_level_is_rejected_and_retry_accepts_partial_progress(grading_setup, changed_material):
     env, peer, _, body, case = grading_setup
     body = copy.deepcopy(body)
     body['criteria'] = '完整重复验证\n说明有效样本与结论范围\n如实列出待补测项'
@@ -370,7 +373,7 @@ def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(gradin
     peer.plans = ['invalid_partial', 'partial', 'partial']
     cid = start(env, case)['runs'][0]['conversation_id']
     failed = wait_eval(env, cid, 'failed')
-    error = '部分符合应包含满足或部分满足项，并存在缺项'
+    error = '评分输出格式错误（分值只允许 0/25/50/75/100 或待判定）：criteria.0.level'
     assert failed['error'] == error and failed['result'] == {}
     assert peer.turns == env.fake.turns == 1
     original_turns = _wait(env, cid, _done)['turns']
@@ -393,7 +396,7 @@ def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(gradin
     assert env.fake.turns == 1 and peer.turns == 2
     assert _wait(env, cid, _done)['turns'] == original_turns
     assert env.client.get(BASE + f'/runs/{cid}/evaluations').json()['evaluations'][1] == failed
-    assert peer.params('turn/start')[-1]['outputSchema'] == grading.SCHEMA
+    assert peer.params('turn/start')[-1]['outputSchema'] == scoring.schema()
     # A new review after a valid verdict must not inherit an older failure.
     assert env.client.post(BASE + f'/runs/{cid}/evaluate').status_code == 200
     assert wait_eval(env, cid)['result']['decision'] == 'partial'

@@ -18,7 +18,7 @@ import logging
 import posixpath
 import time
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import runtime_config
@@ -126,6 +126,7 @@ class ActiveTurn:
     machine_used: str = ""
     machines_used: tuple[str, ...] = ()
     failure_kind: str = ""
+    output_schema: dict = field(default_factory=lambda: domain.RESULT_SCHEMA)
     result_schema: dict | None = None
     submitted_result: str = ""
     compaction_started: float = 0.0
@@ -615,16 +616,24 @@ class JiraAgentRunner:
                 status, error, _ = result
                 if status == 'compaction_timeout':
                     continue
-                # Codex can finish after rejecting malformed function JSON,
-                # before item/tool/call reaches us. Allow one result-only repair.
-                if (status == 'completed' and active.result_schema is not None and not result[2]
-                        and not active.stop_reason
-                        and not repo.event_by_item_id(conn, active.conversation_id, f'result-repair:{active.turn_id}')
-                        and await self._reserve_recovery(conn, active, deadline,
-                            '未收到有效结果，仅补交已有结论，不重新执行任务', retry_pending=True, result_repair=True)):
-                    conversation = repo.get_conversation(conn, active.conversation_id)
-                    run = self._reattach
-                    continue
+                if status == 'completed':
+                    try:
+                        if active.result_schema is not None and not result[2]:
+                            raise ValueError('本轮未通过 submit_result 提交有效结论')
+                        domain.parse_result(result[2], schema=active.output_schema)
+                    except ValueError as exc:
+                        reason = f'结论校验失败：{exc}'
+                        if (not active.stop_reason
+                                and not repo.event_by_item_id(conn, active.conversation_id, f'result-repair:{active.turn_id}')
+                                and await self._reserve_recovery(conn, active, deadline,
+                                    reason + '；仅补交已有结论，不重新执行任务', retry_pending=True, result_repair=True)):
+                            conversation = repo.get_conversation(conn, active.conversation_id)
+                            run = self._reattach
+                            continue
+                        if active.stop_reason:
+                            return 'interrupted', '', ''
+                        active.failure_kind = 'response'
+                        return 'failed', reason + '；已有记录和产物保留', ''
                 if status != "failed" or not self._capacity_failure(error) or active.stop_reason:
                     return result
                 # The final failed notification (not an intermediate willRetry)
@@ -665,13 +674,15 @@ class JiraAgentRunner:
             '不要从头重跑实验。原时间预算和机器授权继续有效。'
             if compacted else
             '上一轮已经结束，但未成功提交结构化结果。本轮仅补交已有结果：依据已保存的报告和证据，'
-            '不要重新调查、实验、下载或修改报告。submit_result 的参数必须是完整合法的 JSON，'
-            '按工具定义填写全部必填字段。'
+            '不要重新调查、实验、下载或修改报告。按本轮结果格式修正下方校验错误，填写全部必填字段；'
+            '不要为通过校验改变事实或删去真实的协助请求。'
             'artifacts 必须是相对于工作目录的实际文件路径，保留 artifacts/ 等真实目录前缀。'
             if result_only else
             '这是同一业务轮次的容量故障恢复，不是用户新增轮次。继续处理本线程已收到的要求和补充；'
             '先核对已有任务及产物状态，不重复启动实验。原时间预算和机器授权继续有效。'
         )
+        if result_only and not compacted:
+            prompt += '\n校验反馈：\n' + result_only['payload']['text']
         active.phase = "starting"
         turn = await active.client.start_turn(
             active.thread_id,
@@ -705,9 +716,10 @@ class JiraAgentRunner:
             conversation = repo.get_conversation(conn, cid)
             group = jira_executor.for_conversation(group, conversation)
             group = jira_testing_execution.group_for(conn, conversation, group)
+            active.output_schema = (jira_testing_repo.context(conn, cid)['config']['output_schema']
+                                    if conversation['source_kind'] == 'test' else domain.RESULT_SCHEMA)
             if repo.event_by_item_id(conn, cid, f"result-tool:{conversation['thread_id']}"):
-                active.result_schema = (jira_testing_repo.context(conn, cid)['config']['output_schema']
-                                        if conversation['source_kind'] == 'test' else domain.RESULT_SCHEMA)
+                active.result_schema = active.output_schema
             if conversation["source_kind"] == "test" and not conversation.get("execution_config_json"):
                 historical = jira_testing_repo.context(conn, cid)["config"]
                 conversation["execution_config_json"] = dumps_json(jira_execution.normalize(machine=historical.get("machine", "")))
@@ -748,7 +760,7 @@ class JiraAgentRunner:
                 try:
                     if active.result_schema is not None and not final_text:
                         raise ValueError('本轮未通过 submit_result 提交有效结论，请继续处理')
-                    result = domain.parse_result(final_text)
+                    result = domain.parse_result(final_text, schema=active.output_schema)
                 except ValueError:
                     active.failure_kind = 'response'
                     raise
@@ -1020,7 +1032,7 @@ class JiraAgentRunner:
             else:
                 messages = [item.get('text', '') for item in target.get('items', []) if item.get('type') == 'agentMessage']
                 try:
-                    domain.parse_result(messages[-1] if messages else '')
+                    domain.parse_result(messages[-1] if messages else '', schema=active.output_schema)
                     adopt = True
                 except ValueError:
                     pass
@@ -1093,7 +1105,7 @@ class JiraAgentRunner:
         if turn["retry_pending"] and latest:
             if latest[0].get("id") == turn["codex_turn_id"]:
                 repair = repo.event_by_item_id(conn, cid, f'result-repair:{tid}')
-                result_only = (active.result_schema is not None and repair
+                result_only = (repair
                                and repair['payload']['codex_turn_id'] == turn['codex_turn_id']
                                and latest[0].get('status') == 'completed')
                 if ((thread.get("status") or {}).get("type") == "idle"
@@ -1418,7 +1430,7 @@ class JiraAgentRunner:
                 return None
             text = item.get("text") or ""
             try:
-                domain.parse_result(text)
+                domain.parse_result(text, schema=active.output_schema)
             except ValueError:
                 _event(conn, cid, tid, "agent_message", {"text": text, "phase": item.get("phase") or ""}, item_id)
             return text

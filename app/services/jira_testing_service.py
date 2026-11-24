@@ -250,7 +250,7 @@ def enqueue(conn, user, version, group, pack, settings):
 
 
 def review(user, conversation_id, body):
-    with execution.open_db() as conn, transaction(conn):
+    with execution.open_db() as conn, transaction(conn, immediate=True):
         if not repo.one(conn, 'SELECT 1 FROM jira_test_runs WHERE conversation_id=?', (conversation_id,)):
             raise ApiError(404, '测试运行不存在')
         turn = agent.latest_turn(conn, conversation_id)
@@ -273,7 +273,7 @@ def review(user, conversation_id, body):
         if not note:
             raise ValueError('请填写评价依据')
         rid = new_id('jrv')
-        conn.execute('INSERT INTO jira_test_reviews VALUES(?,?,?,?,?,?)',
+        conn.execute('INSERT INTO jira_test_reviews(id,conversation_id,decision,note,reviewer,created_at) VALUES(?,?,?,?,?,?)',
                      (rid, conversation_id, body['decision'], note, user['username'], beijing_timestamp()))
         conn.execute('INSERT INTO jira_test_review_links VALUES(?,?,?)', (rid, evaluation['id'] if evaluation else '', key))
     return {'ok': True}

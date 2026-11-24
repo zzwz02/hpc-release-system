@@ -79,6 +79,7 @@ class FakeCodex:
         self.thread_cwd: dict[str, str] = {}
         self.thread_providers: dict[str, str] = {}
         self.plans: list[str] = []
+        self.result_overrides: list[dict] = []
         self.turn_start_delay = 0.0
         self.resume_delay = 0.0
         self.read_delay = 0.0
@@ -430,6 +431,8 @@ class FakeCodex:
                 "body": "16777217 个元素验证 PASS，退出码 0。\n\n请 owner 审核候选修改和验证记录。",
                 "evidence_indices": [0], "commands": [], "link_text": "候选修改与验证记录",
             }}
+            if self.result_overrides:
+                result.update(self.result_overrides.pop(0))
             await notify("item/completed", {"item": {"type": "agentMessage", "id": f"final_{turn_id}", "text": 'invalid JSON' if plan == 'invalid_result' else json.dumps(result, ensure_ascii=False), "phase": "final_answer"}, "completedAtMs": 4})
             status = "completed"
         await usage(2)

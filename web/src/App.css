@@ -3384,3 +3384,13 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .auto-weekly-form .input { width: 100%; min-width: 0; }
 .auto-weekly-wide { flex-basis: 100%; margin: 0; }
 .auto-weekly-editor { display: block; width: 100%; min-height: 320px; margin: 8px 0 16px; font-family: monospace; resize: vertical; }
+
+/* AI evaluation scores. */
+.test-score-summary { display:flex; align-items:baseline; flex-wrap:wrap; gap:10px 18px; margin:12px 0; font-size:14px; }
+.test-score-summary > strong { color:#254774; font-size:20px; }
+.test-retest { color:#89551a; }
+.test-retest summary { cursor:pointer; font-weight:600; }
+.test-retest p { max-width:850px; margin:8px 0; color:#475569; }
+.test-score-meta { display:block; margin:6px 0; color:#64748b; font-size:13px; line-height:1.6; }
+.test-score-cell { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.test-verdict-actions { display:flex; align-items:center; gap:8px; white-space:nowrap; }

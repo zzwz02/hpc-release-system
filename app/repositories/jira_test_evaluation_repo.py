@@ -46,7 +46,8 @@ def one(conn, sql, args=()):
 
 
 def enroll(conn, cid, version):
-    snapshot = domain.acceptance(version['criteria'], version['reference'])
+    from app.domain import jira_test_scoring as scoring
+    snapshot = scoring.snapshot(version['criteria'], version['reference'])
     snapshot['sha256'] = domain.digest(snapshot)
     eid = new_id('jte')
     conn.execute('''INSERT INTO jira_test_evaluations(id,conversation_id,status,snapshot_json,created_at)
@@ -106,10 +107,10 @@ def annotate(conn, item):
         link = one(conn, 'SELECT * FROM jira_test_review_links WHERE review_id=?', (review['id'],))
         review['current'] = link['evidence_key'] == key if link else row is None
     review = next((value for value in item['reviews'] if value['current']), None)
+    result = json.loads(row['result_json']) if row and row['status'] == 'completed' and row['evidence_key'] == key else None
     if review:
         item['current'] = {'decision': review['decision'], 'source': 'human', 'note': review['note']}
-    elif row and row['status'] == 'completed' and row['evidence_key'] == key:
-        result = json.loads(row['result_json'])
+    elif result:
         item['current'] = {'decision': result['decision'], 'source': 'ai', 'note': result['summary']}
     else:
         code = 'pending' if row else 'legacy'
@@ -120,6 +121,14 @@ def annotate(conn, item):
             if row['status'] == 'completed':
                 code = 'stale'
         item['current'] = {'decision': code, 'source': 'system', 'note': row['error'] if row else '历史运行未启用 AI 初评，可人工评价'}
+        if code == 'evaluation_failed':
+            item['current']['retest'] = {'action': 'reevaluate', 'reasons': []}
+        elif item.get('failure_kind') in ('model', 'startup') and item.get('status') == 'failed':
+            item['current']['retest'] = {'action': 'retest', 'reasons': [{'kind': 'service', 'reason': item.get('error', ''),
+                'condition': '确认执行服务、授权或模型可用后重试', 'criterion_id': '', 'evidence_ids': []}]}
+    if result:
+        # Human reviews override the verdict, not the AI score or its retry advice.
+        item['current'].update({k: result[k] for k in ('score', 'retest') if k in result})
 
 
 def counts(runs):

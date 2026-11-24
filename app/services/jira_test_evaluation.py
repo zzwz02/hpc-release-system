@@ -9,7 +9,7 @@ from app.config import settings
 from app.db.connection import transaction
 from app.domain import jira_testing as testing
 from app.repositories import jira_test_evaluation_repo as repo, jira_agent_repo as agent
-from app.repositories.base import new_id
+from app.repositories.base import dumps_json, new_id
 from app.services import jira_agent_runner as execution
 from app.services.jira_learning_archive import LearningArchive
 from app.services.jira_learning_materials import catalog, TOOL as MATERIAL_TOOL
@@ -101,11 +101,16 @@ def retry(cid):
                 raise ApiError(409, '请等待分析和文件回收结束')
             if row['status'] in ('awaiting','queued','running'):
                 return {'evaluation': repo.public(row)}
-            if not json.loads(row['snapshot_json'])['criteria']:
+            value = json.loads(row['snapshot_json'])
+            if not value['criteria']:
                 raise ApiError(409, '本次未设置通过标准，请完善用例后重新测试')
+            from app.domain.jira_test_scoring import POLICY
+            value = {'criteria': value['criteria'], 'reference': value['reference'], 'scoring': POLICY}
+            value['sha256'] = testing.digest(value)
+            snapshot = dumps_json(value)
             eid = new_id('jte')
             conn.execute('''INSERT INTO jira_test_evaluations(id,conversation_id,status,snapshot_json,created_at)
-                VALUES(?,?,'awaiting',?,?)''', (eid, cid, row['snapshot_json'], beijing_timestamp()))
+                VALUES(?,?,'awaiting',?,?)''', (eid, cid, snapshot, beijing_timestamp()))
     return {'ok': True}
 
 

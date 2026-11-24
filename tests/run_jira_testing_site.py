@@ -155,7 +155,7 @@ def main():
         # Local fixture only; production create_app() has no such route.
         assert plan in ('complete', 'hold', 'capacity_after_tool', 'stream_error', 'auth_error', 'invalid_result')
         assert 0 <= read_delay <= 5
-        assert evaluation_plan in ('complete', 'partial', 'invalid_partial')
+        assert evaluation_plan in ('complete', 'partial', 'invalid_partial', 'scored_blocked')
         if evaluator:
             evaluator.plans = [evaluation_plan]
         faults['missing_artifacts'] = missing_artifacts

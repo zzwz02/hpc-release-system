@@ -19,7 +19,7 @@ def resume(env, cid, turn):
 def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(grading_setup, monkeypatch, plan):
     env, peer, root, body, case = grading_setup
     calls = forbid_jira(monkeypatch)
-    env.fake.plans = [plan]
+    env.fake.plans = [plan] * (2 if plan == 'invalid_result' else 1)
     batch = suite(env, [case['id']])
     value = wait_suite(env, batch['id'], lambda s: not s['active'])
     run = value['entries'][0]['batch']['runs'][0]
@@ -48,7 +48,7 @@ def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(gra
     assert completed['turns'][1]['status'] == 'completed'
     assert completed['conversation']['thread_id'] == initial['conversation']['thread_id']
     assert completed['conversation']['workspace'] == initial['conversation']['workspace']
-    assert env.fake.threads == 1 and env.fake.turns == 2
+    assert env.fake.threads == 1 and env.fake.turns == (3 if plan == 'invalid_result' else 2)
     assert len(env.fake.params('fs/writeFile')) == writes
     assert result['snapshot'] == previous['snapshot']
     assert result['id'] != previous['id']

@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import json
+from app.domain import jira_test_scoring as scoring
 import logging
 import time
 
@@ -210,7 +211,7 @@ class TestingRunner:
                         write(eid, phase='starting')
                         uncertain = True
                         remote = await client.start_turn(row['thread_id'], prompt,
-                                                         output_schema=grading.REFERENCE_SCHEMA if correction else grading.SCHEMA, model=config['model'], effort=config['effort'])
+                                                         output_schema=grading.REFERENCE_SCHEMA if correction else (scoring.schema() if snapshot.get('scoring') else grading.SCHEMA), model=config['model'], effort=config['effort'])
                     row['turn_id'] = remote['id']
                     write(eid, turn_id=remote['id'], phase='running', error='')
                     polled = time.monotonic()
