@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import time
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from app import runtime_config
 from app.config import settings
@@ -419,6 +420,43 @@ def get_issue(issue_key: str) -> dict:
     return _issue_data(raw, cfg["JIRA_BASE_URL"], issue_key)
 
 
+def visible_project_keys() -> tuple[str, ...]:
+    cfg = _require_config()
+    projects = _request(cfg["JIRA_BASE_URL"], cfg["JIRA_TOKEN"], "GET", "/rest/api/2/project")
+    if not isinstance(projects, list):
+        raise RuntimeError("JIRA 返回的项目列表无效")
+    keys = []
+    for project in projects:
+        key = project.get("key") if isinstance(project, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            raise RuntimeError("JIRA 返回了无效的项目编号")
+        keys.append(key)
+    return tuple(sorted(set(keys)))
+
+
+def account_can_browse(username: str, *, project_key: str = "", issue_key: str = "") -> bool:
+    """Check a named Jira user, independent of the service account's own permissions."""
+    if bool(project_key) == bool(issue_key):
+        raise ValueError("JIRA 权限核验需要指定一个项目或工单")
+    cfg = _require_config()
+    params = {"username": username, "maxResults": 50}
+    params["projectKey" if project_key else "issueKey"] = project_key or issue_key
+    try:
+        users = _request(
+            cfg["JIRA_BASE_URL"], cfg["JIRA_TOKEN"], "GET",
+            f"/rest/api/2/user/viewissue/search?{urlencode(params)}",
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+    if not isinstance(users, list):
+        raise RuntimeError("JIRA 返回的账号权限结果无效")
+    return any(isinstance(user, dict) and user.get("active") is True
+               and isinstance(user.get("name"), str) and user["name"].casefold() == username.casefold()
+               for user in users)
+
+
 def _issue_data(raw: dict, base_url: str, issue_key: str) -> dict:
     fields = raw.get("fields") or {}
     key = raw.get("key") or issue_key
@@ -594,17 +632,20 @@ def search_issues(
     *,
     max_results: int = 50,
     validate: bool = True,
+    start_at: int | None = None,
 ) -> dict:
-    """Run a JQL search; returns {"total", "issues": [summary dicts]}.
+    """Fetch one JQL search page with its total and normalized issue summaries.
 
     validate=False lets `key in (...)` skip keys that no longer exist instead
     of failing the whole query.
     """
     cfg = _require_config()
+    body = {"jql": jql, "maxResults": max_results, "fields": _SEARCH_FIELDS, "validateQuery": validate}
+    if start_at is not None:
+        body["startAt"] = start_at
     try:
         raw = _request(
-            cfg["JIRA_BASE_URL"], cfg["JIRA_TOKEN"], "POST", "/rest/api/2/search",
-            {"jql": jql, "maxResults": max_results, "fields": _SEARCH_FIELDS, "validateQuery": validate},
+            cfg["JIRA_BASE_URL"], cfg["JIRA_TOKEN"], "POST", "/rest/api/2/search", body,
         )
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
@@ -614,6 +655,12 @@ def search_issues(
         except ValueError:
             messages = []
         raise JiraQueryError("；".join(messages) or "JQL 查询无效") from exc
+    if start_at is not None and (
+        type(raw.get("startAt")) is not int or raw["startAt"] != start_at
+        or type(raw.get("total")) is not int
+        or raw["total"] < 0 or not isinstance(raw.get("issues"), list)
+    ):
+        raise RuntimeError("JIRA 返回的分页信息无效")
     issues = []
     for item in raw.get("issues") or []:
         fields = item.get("fields") or {}

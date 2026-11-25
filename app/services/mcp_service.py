@@ -35,6 +35,8 @@ DOWNLOAD_TICKET_SECONDS = 30 * 60
 UPLOAD_TICKET_SECONDS = 30 * 60
 UPLOAD_MAX_BYTES = 50 * 1024 * 1024
 STATS_MAX_DAYS = 366
+# Keep this account's calls out of default usage reports.
+STATS_EXCLUDED_USERNAME = "zhawu"
 # Password → token setup: per-username failures before a cool-down, so a
 # retry loop cannot lock the domain account in LDAP.
 SETUP_MAX_FAILURES = 5
@@ -188,22 +190,16 @@ def authenticate(conn: sqlite3.Connection, authorization: str) -> McpCaller:
         mcp_repo.touch_token(conn, row["token_id"], beijing_timestamp())
     return McpCaller(
         token_id=row["token_id"],
-        user={"username": row["username"], "role": row["role"], "display_name": row["display_name"]},
+        user={key: row[key] for key in ("username", "role", "display_name", "auth_source")},
     )
 
 
-def refresh_caller(caller: McpCaller) -> McpCaller:
-    """Revalidate a deferred action against the current token and user."""
-    conn = connect(settings.db_path)
-    try:
-        row = mcp_repo.find_active_token_user(conn, token_id=caller.token_id)
-    finally:
-        conn.close()
+def _current_caller(row: dict | None, caller: McpCaller) -> McpCaller:
     if not row or row["username"] != caller.user["username"]:
         raise ApiError(401, "MCP token 无效或已吊销，请重新连接")
     if not can_use(row["role"]):
         raise ApiError(403, f"当前角色 {row['role']} 无权使用 MCP")
-    return McpCaller(row["token_id"], {k: row[k] for k in ("username", "role", "display_name")})
+    return McpCaller(row["token_id"], {key: row[key] for key in ("username", "role", "display_name", "auth_source")})
 
 
 # ─────────────────────────────────────────────────────────────
@@ -227,8 +223,10 @@ def start_session(conn: sqlite3.Connection, caller: McpCaller, client: dict, pro
 def session_client(conn: sqlite3.Connection, caller: McpCaller, session_id: str) -> dict:
     """The client a session belongs to; empty for an unknown or foreign session."""
     session = mcp_repo.get_session(conn, session_id) if session_id else None
-    if not session or session["token_id"] != caller.token_id or session["ended_at"]:
-        return {"session_id": "", "client_name": "", "client_version": "", "can_confirm": False}
+    if (not session or session["token_id"] != caller.token_id or session["ended_at"]
+            or session["username"] != caller.user["username"]):
+        return {"session_id": "", "client_name": "", "client_version": "", "can_confirm": False,
+                "identity_verified": False}
     try:
         capabilities = json.loads(session["client_capabilities"] or "{}")
     except ValueError:
@@ -236,10 +234,35 @@ def session_client(conn: sqlite3.Connection, caller: McpCaller, session_id: str)
     elicitation = capabilities.get("elicitation") if isinstance(capabilities, dict) else None
     return {"session_id": session_id, "client_name": session["client_name"],
             "client_version": session["client_version"],
+            "identity_verified": bool(session["verified_at"] and caller.user.get("auth_source") == "ldap"),
             # Empty capabilities are the older form-only declaration; URL-only
             # clients cannot show our requestedSchema form.
             "can_confirm": isinstance(elicitation, dict) and (
                 not elicitation or isinstance(elicitation.get("form"), dict))}
+
+
+def refresh_session(caller: McpCaller, session_id: str) -> tuple[McpCaller, dict]:
+    """Resolve a deferred action against fresh token and session state."""
+    conn = connect(settings.db_path)
+    try:
+        current = _current_caller(mcp_repo.find_active_token_user(conn, token_id=caller.token_id), caller)
+        return current, session_client(conn, current, session_id)
+    finally:
+        conn.close()
+
+
+def verify_session_identity(caller: McpCaller, session_id: str) -> None:
+    conn = connect(settings.db_path)
+    try:
+        with transaction(conn, immediate=True):
+            current = _current_caller(mcp_repo.find_active_token_user(conn, token_id=caller.token_id), caller)
+            if current.user["auth_source"] != "ldap":
+                raise ApiError(403, "请使用域账号登录发布系统并配置对应的个人 token")
+            if not mcp_repo.verify_session(conn, session_id, current.token_id,
+                                           current.user["username"], beijing_timestamp()):
+                raise ApiError(403, "MCP 会话已失效，请重新连接")
+    finally:
+        conn.close()
 
 
 def end_session(conn: sqlite3.Connection, caller: McpCaller, session_id: str) -> None:
@@ -289,12 +312,17 @@ def record(
 # Statistics (AI助手 → MCP)
 # ─────────────────────────────────────────────────────────────
 
-def _filters(user: dict, *, days: int, username: str, **extra: str) -> dict[str, str]:
+def _filters(user: dict, *, days: int, username: str, include_zhawu: bool, **extra: str) -> dict[str, str]:
     days = max(1, min(int(days or 30), STATS_MAX_DAYS))
     since = (beijing_now() - dt.timedelta(days=days - 1)).strftime("%Y-%m-%d 00:00:00")
     if not can_view_all(user["role"]):
         username = user["username"]
-    return {"since": since, "username": (username or "").strip(), **{k: (v or "").strip() for k, v in extra.items()}}
+    return {
+        "since": since,
+        "username": (username or "").strip(),
+        "exclude_username": "" if include_zhawu else STATS_EXCLUDED_USERNAME,
+        **{k: (v or "").strip() for k, v in extra.items()},
+    }
 
 
 def _with_names(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
@@ -303,8 +331,8 @@ def _with_names(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
 
 
 def stats(conn: sqlite3.Connection, user: dict, *, days: int = 30, username: str = "",
-          token_id: str = "") -> dict:
-    filters = _filters(user, days=days, username=username, token_id=token_id)
+          token_id: str = "", include_zhawu: bool = False) -> dict:
+    filters = _filters(user, days=days, username=username, token_id=token_id, include_zhawu=include_zhawu)
     result = mcp_repo.stats(conn, filters)
     result["by_user"] = _with_names(conn, result["by_user"])
     result["by_token"] = _with_names(conn, result["by_token"])
@@ -314,9 +342,9 @@ def stats(conn: sqlite3.Connection, user: dict, *, days: int = 30, username: str
 
 def logs(conn: sqlite3.Connection, user: dict, *, days: int = 30, username: str = "", category: str = "",
          tool: str = "", status: str = "", kind: str = "", target: str = "", token_id: str = "",
-         limit: int = 50, offset: int = 0) -> dict:
+         limit: int = 50, offset: int = 0, include_zhawu: bool = False) -> dict:
     filters = _filters(user, days=days, username=username, category=category, tool=tool, status=status,
-                       kind=kind, target=target, token_id=token_id)
+                       kind=kind, target=target, token_id=token_id, include_zhawu=include_zhawu)
     page = mcp_repo.list_logs(conn, filters, limit=max(1, min(limit, LOG_PAGE_MAX)), offset=max(0, offset))
     page["items"] = _with_names(conn, page["items"])
     return page
