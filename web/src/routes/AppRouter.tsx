@@ -61,6 +61,10 @@ const McpPage = lazy(() =>
   })),
 );
 
+const PlatformConfigPage = lazy(() =>
+  import("../features/platformConfig/PlatformConfigPage").then((module) => ({ default: module.PlatformConfigPage })),
+);
+
 const FEATURE_MAP: Record<string, React.ReactNode> = {
   dashboard: <DashboardPage />,
   init:      <ReleaseCyclePage />,
@@ -89,6 +93,11 @@ const FEATURE_MAP: Record<string, React.ReactNode> = {
     </Suspense>
   ),
   wiki:      <WikiPage />,
+  "platform-config": (
+    <Suspense fallback={<section className="view active p-2r muted">加载平台配置中...</section>}>
+      <PlatformConfigPage />
+    </Suspense>
+  ),
   admin:     <AdminPage />,
 };
 

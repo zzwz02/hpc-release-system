@@ -70,6 +70,9 @@ vi.mock("../../features/wiki/WikiPage", () => ({
 vi.mock("../../features/admin/AdminPage", () => ({
   AdminPage: () => <div data-testid="admin-page">admin-page</div>,
 }));
+vi.mock("../../features/platformConfig/PlatformConfigPage", () => ({
+  PlatformConfigPage: () => <div data-testid="platform-config-page">平台配置</div>,
+}));
 
 vi.mock("../../api/AuthContext", () => ({
   useAuth: vi.fn(),
@@ -139,6 +142,7 @@ describe("AppRouter", () => {
     { view: "jira-agent", testId: "jira-agent-page" },
     { view: "weekly-report", testId: "weekly-report-page" },
     { view: "mcp", testId: "mcp-page" },
+    { view: "platform-config", testId: "platform-config-page" },
   ] satisfies Array<{ view: RouteView; testId: string }>) {
     const route = routeForView(view);
     it.each(ALL_ROLES)(`%s follows shared access for ${view}`, async (role) => {
