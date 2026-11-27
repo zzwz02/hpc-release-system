@@ -101,6 +101,16 @@ USERNAME =
 PASSWORD =
 TIMEOUT_SECONDS = 10
 
+# ── 登录会话隔离 ──────────────────────────────────────────────
+# 可选整节：不配置 [auth] 时保留历史 hpc_session Cookie。
+# 配置本节后 SESSION_COOKIE_NAME 必填，不会读取或清除历史同名 Cookie。
+# 同一域名/IP 上的不同端口必须取不同名称，例如 hpc_session_8011 / hpc_session_8013。
+# 以英文字母开头，仅包含英文字母、数字、下划线或连字符。
+# 修改名称后用户需重新登录；本地登录、LDAP 登录、鉴权及退出均使用该名称。
+[auth]
+SESSION_COOKIE_NAME = hpc_session_release
+
+
 # ── HPC repo 构建固定 manifest 公开归档 ──────────────────────────
 # digest 的实际 tags 为 repo 时，按发布版本和 Jenkins 构建号读取固定 XML，
 # 从 app_info.json linkfile 项目的完整 commit 实时读取 Gerrit。无需归档账号或 CI 数据库账号。
@@ -121,6 +131,29 @@ PUBLIC_BASE_URL = http://release.example.com:8000
 # COMPONENTS、JIRA_MEMBERS_GROUP、SSH_KEY_PATH、MODEL_PROVIDER、MODEL、MODEL_CATALOGS 可选，其余键必须填写。
 [jira_agent:HPC]
 DISPLAY_NAME = HPC 数字员工
+# 默认执行后端；RM 可在新建任务时选择已配置的其他后端。
+# 同时启用两种后端时，将连接字段分别放入 [jira_executor:HPC:codex] /
+# [jira_executor:HPC:opencode]；完整示例见 docs/jira-agent-executors.md。
+# profile 不继承本节的连接、模型或路径字段；旧单后端配置仍兼容。
+EXECUTOR_BACKEND = codex
+# OpenCode 接入示例（改为 opencode 前先验证平台支持的后台认证）：
+# OPENCODE_URL = https://your-instance.agent.example.com
+# OPENCODE_AGENT = hpc-jira
+# OPENCODE_PROVIDER = litellm
+# MODEL = deepseek-v4-flash
+# OPENCODE_AUTH_TYPE = bearer
+# OPENCODE_TOKEN = <provisioned-service-token>
+# 或使用经平台确认的原生 basic 认证：OPENCODE_AUTH_TYPE = basic
+# OPENCODE_USERNAME = <service-username>
+# OPENCODE_PASSWORD = <service-password>
+# OPENCODE_CA_FILE = /tmp/host-ca.crt
+# CA_FILE 留空时沿用系统信任及 SSL_CERT_FILE；没有关闭 TLS 校验的选项。
+# AI Factory 的个人 API Key（afpat_ 前缀）使用 bearer；按平台说明核对实例兼容性。
+# 网站还依赖原生 PTY，必须逐实例验证 HTTP、WebSocket 与文件往返，不能只检查健康接口。
+# basic 仅用于平台另外提供的服务身份，不使用个人 SSO 密码。
+# 不能填写浏览器 SSO Cookie、模型 API Key 或 SkillHub Token。
+# WORKSPACE_ROOT 改为 OpenCode 项目的工作目录根；SSH_KEY_PATH 指向 OpenCode 上的专用密钥。
+# 保留旧 CODEX_WS_URL/TOKEN 供已绑定的历史 Codex 对话使用，先备份并迁移旧对话绑定。
 # B 上 codex app-server 的 WebSocket 地址，以及 capability token
 # （与 B 上 --ws-token-file 文件内容一致）
 CODEX_WS_URL = ws://127.0.0.1:4510
@@ -144,9 +177,10 @@ DATASET_EXPECTED_SOURCES = []
 DATASET_PROBE_RELATIVE_PATH =
 # 可选：探测文件的预期文本内容（去除首尾空白，最多 4096 字节）。
 DATASET_PROBE_EXPECTED_VALUE =
-# 本网站新对话的默认服务商；留空沿用 B 的默认值，例如 metax。
+# Codex 新对话的默认服务商；留空沿用 B 的默认值，例如 deepseek。
+# 使用执行 profile 时填入 [jira_executor:HPC:codex]；OpenCode 使用 OPENCODE_PROVIDER。
 MODEL_PROVIDER =
-# 上述服务商的默认模型；留空沿用其默认值，例如 GLM-5.3。
+# 上述服务商的默认模型；Codex 可留空沿用默认值，例如 deepseek-v4-pro。
 MODEL =
 # 可选服务商模型目录：JSON 对象，值为 B 上 Codex 模型目录的绝对路径。
 # provider 必须已在 B 的用户 config.toml 配好 URL / 认证；网站不接收或转发 Key。

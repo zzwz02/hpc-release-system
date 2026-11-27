@@ -5,8 +5,10 @@ import { ArrowLeft, History, Play, Plus, SlidersHorizontal, Upload } from "lucid
 import { useAuth } from "../../api/AuthContext";
 import { Markdown } from "../../components/Markdown";
 import { toast } from "../../lib/toast";
+import { ScoreSummary } from "./TestingScoring";
 import { TestingEvaluation } from "./TestingEvaluation";
 import { TestingRecords } from "./TestingRecords";
+import { TestingMetrics } from "./TestingMetrics";
 import { TestingImport } from "./TestingImport";
 import { ConversationBody } from "./JiraAgentPage";
 import { MachineChoice } from "./MachineChoice";
@@ -14,8 +16,8 @@ import { ModelChoice, type ModelSelection } from "./ModelChoice";
 import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
 import { cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
 import {
-  getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun,
-  exportTestPackage, previewTestPackage,
+  getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun, retryTestEvaluation,
+  exportTestPackage, previewTestPackage, refreshTestUsage,
   type CaseDraft, type CaseVersion, type ReviewDecision, type TestBatch, type TestRun, type TestInput,
 } from "./jiraTestingApi";
 
@@ -106,6 +108,15 @@ export function TestingWorkspace() {
     navigate(result.id);
     if (result.existing) toast.success("相同测试输入已存在，已打开已有用例。");
   }
+  async function retry(caseId: string, run: TestRun) {
+    if (busy || isActive(run)) return;
+    const action = currentResult(run).retest?.action;
+    if (action === "retest") return start([caseId]);
+    if (action !== "reevaluate") return;
+    setBusy(true);
+    try { await retryTestEvaluation(run.conversation_id); refresh(); }
+    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+  }
   async function importPackage(file: File) {
     setPackageError(""); setTransfer("import");
     try {
@@ -183,8 +194,9 @@ export function TestingWorkspace() {
             {suites.isPending && <p role="status">正在读取测试记录…</p>}{suites.isError && <p role="alert">{errorText(suites.error)}</p>}
             {suites.isSuccess && <TestingRecords records={records} caseId={id} suite={suite} selected={selected} selectSuite={selectSuite}
               selectRun={(value) => setParams((previous) => { const next = new URLSearchParams(previous); if (id) next.delete("suite"); else if (suite) next.set("suite", suite.id); value ? next.set("run", value) : next.delete("run"); return next; })}
-              action={(value) => void suiteAction(value)} rerun={(ids) => void start(ids)} busy={busy}>
+              action={(value) => void suiteAction(value)} rerun={(ids) => void start(ids)} retry={(caseId, run) => void retry(caseId, run)} occupied={occupied} busy={busy}>
               {entry && <RunDetail key={selected} title={entry.title} close={() => setParams((previous) => { const next = new URLSearchParams(previous); next.delete("run"); return next; })} batch={entry.batch} run={entry.run} input={selectedCase.data?.versions.find((version) => version.id === entry.batch.version_id)} refresh={refresh}
+                retry={() => void retry(entry.caseId, entry.run)} retryDisabled={busy || (currentResult(entry.run).retest?.action === "retest" && occupied.has(entry.caseId))}
                 review={reviews[selected]} setReview={(value) => setReviews((previous) => ({ ...previous, [selected]: value }))}
                 processOpen={folds[selected] ?? false} toggleProcess={(open) => setFolds((previous) => ({ ...previous, [selected]: open }))} />}
             </TestingRecords>}
@@ -196,13 +208,13 @@ export function TestingWorkspace() {
       {configuring && <>
         {(options.data?.groups.length ?? 0) > 1 && <label>分析组<select aria-label="分析组" value={group?.name ?? ""} onChange={(event) => { setGroupName(event.target.value); setMachine(defaultExecution()); setSelection({}); }}>{options.data?.groups.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}
         {group && <MachineChoice key={group.name} agentGroup={group.name} initialValue={machine ?? undefined} disabled={busy} onChange={setMachine} />}
-        {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy}
+        {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy || uploading}
           hint="设置应用于下一次提交的整批测试。" />}
         <p className="hint">使用分析服务当前的 skill。</p>
         <div className="dialog-actions"><button className="btn primary" disabled={machine === null || !group} onClick={() => setConfiguring(false)}>完成</button></div>
       </>}
     </TestDialog>
-    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog agentGroup={group.name} execution={machine}
+    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog key={selection.executor_backend} executorBackend={selection.executor_backend} agentGroup={group.name} execution={machine}
       context={{ kind: "suite", case_ids: pending.current }} onReady={submission => start(pending.current, submission)} onClose={() => setUploading(false)} />}
 
   </section>;
@@ -220,9 +232,10 @@ function TestDialog({ title, open, close, children, className = "" }: { title: s
   </dialog>;
 }
 
-function RunDetail({ title, close, batch, run, input, refresh, review, setReview, processOpen, toggleProcess }: {
+function RunDetail({ title, close, batch, run, input, refresh, review, setReview, processOpen, toggleProcess, retry, retryDisabled }: {
   title: string; close: () => void; batch: TestBatch; run: TestRun; input?: CaseVersion; refresh: () => void;
   review?: ReviewDraft; setReview: (value: ReviewDraft) => void; processOpen: boolean; toggleProcess: (open: boolean) => void;
+  retry: () => void; retryDisabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   async function cancel() {
@@ -236,19 +249,28 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     try { await resumeTestRun(run.conversation_id, run.turn_id); refresh(); }
     catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
   }
+  async function refreshUsage() {
+    setBusy(true);
+    try { await refreshTestUsage(run.conversation_id); refresh(); }
+    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+  }
   return <section id="test-run-detail" className="test-run-detail" aria-label="测试详情">
     <div className="test-run-heading test-detail-heading"><h3>{title}</h3><div className="actions">
-      {run.can_resume && <button className="btn primary sm" disabled={busy} onClick={() => void resume()}>{busy ? "正在提交…" : "继续执行"}</button>}
+      {(run.can_resume || run.can_retry_start) && <button className="btn primary sm" disabled={busy} onClick={() => void resume()}>{busy ? "正在提交…" : run.can_retry_start ? "重试启动" : "继续执行"}</button>}
       {["queued", "running"].includes(run.status) && <button className="btn danger sm" disabled={busy} onClick={() => void cancel()}>取消测试</button>}
       <button className="test-text-button" onClick={close}>收起详情</button></div>
     </div>
-    <RunReview run={run} refresh={refresh} draft={review} update={setReview} />
-    {run.error && (run.can_resume ? <details className="jira-agent-warning"><summary>模型调用或响应处理失败，可继续执行</summary><p>{run.error}</p></details>
+    <RunReview run={run} refresh={refresh} draft={review} update={setReview} retry={retry} retryDisabled={busy || retryDisabled} />
+    <TestingMetrics metrics={run.metrics} />
+    {batch.config.executor_backend === "opencode" && !["queued", "running"].includes(run.status)
+      && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
+        {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
+    {run.error && (run.can_resume || run.can_retry_start ? <details className="jira-agent-warning"><summary>{run.can_retry_start ? "尚未取得执行会话，可重试启动" : run.status === "cancelled" ? "测试已取消，可继续执行" : "模型调用或响应处理失败，可继续执行"}</summary><p>{run.error}</p></details>
       : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
     <TestingEvaluation run={run} refresh={refresh} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
     <details className="test-run-config"><summary>本次配置</summary>
-      <p>{batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
+      <p>执行后端：{batch.config.executor_backend === "opencode" ? "OpenCode" : "Codex"} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
       <p>选机方式：{batch.config.execution?.targets.map(t => t.target).join("、") || batch.config.machine || "agent 自动选择机器"}</p>
       {(run.machines_used?.length || run.machine_used) && <p>实际执行机器：{run.machines_used?.join("、") || run.machine_used}</p>}
       <p>{batch.config.skill_source === "analysis_service" ? "skill 服务快照" : "skill 仓库提交"}：<code>{batch.config.skill_source === "analysis_service" ? batch.config.skill_sha256 : batch.config.skill_commit}</code></p>
@@ -341,8 +363,9 @@ function CaseEditor({ draft, save, close, openCase, group }: {
 }
 
 
-function RunReview({ run, refresh, draft, update }: {
+function RunReview({ run, refresh, draft, update, retry, retryDisabled }: {
   run: TestRun; refresh: () => void; draft?: ReviewDraft; update: (value: ReviewDraft) => void;
+  retry: () => void; retryDisabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const latest = run.reviews.find((item) => item.current !== false);
@@ -365,6 +388,7 @@ function RunReview({ run, refresh, draft, update }: {
     <div className="test-run-heading"><h3>测试评价 <span className={`pill ${reviewTone(run)}`}>{active ? "待完成" : resultLabel(run)}</span></h3>
       {!active && !value.editing && <button className="btn sm" onClick={() => update({ ...value, editing: true })}>{latest ? "修改人工评价" : "人工评价"}</button>}
     </div>
+    <ScoreSummary score={effective.score} retest={effective.retest} retry={active ? undefined : retry} disabled={busy || retryDisabled} />
     {effective.note && <p className="test-review-note">{effective.note}<small className="muted">{latest ? `${latest.reviewer} · ${latest.created_at}` : effective.source === "ai" ? "AI 初评，人工评价可选" : ""}</small></p>}
     {!effective.note && !value.editing && <p className="muted">{active ? "测试结束后可填写评价。" : "可直接填写人工评价，不需要等待 AI 初评。"}</p>}
     {!active && value.editing && <div className="test-review-form">

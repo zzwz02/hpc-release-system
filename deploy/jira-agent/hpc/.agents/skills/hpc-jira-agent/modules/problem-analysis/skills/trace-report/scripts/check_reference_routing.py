@@ -17,8 +17,16 @@ REFERENCE = ROOT / "reference"
 
 
 def read(path: Path) -> str:
+    """Read only this skill's entry point and direct Markdown references."""
     try:
-        return path.read_text(encoding="utf-8")
+        root = ROOT.resolve(strict=True)
+        resolved = path.resolve(strict=True)
+        allowed = resolved == root / "SKILL.md" or (
+            resolved.parent == root / "reference" and resolved.suffix == ".md"
+        )
+        if not allowed or not resolved.is_file():
+            raise RuntimeError(f"not a regular skill/reference Markdown file: {path}")
+        return resolved.read_text(encoding="utf-8")
     except OSError as exc:
         raise RuntimeError(f"cannot read {path}: {exc}") from exc
 

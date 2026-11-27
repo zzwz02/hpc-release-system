@@ -87,3 +87,18 @@ it("offers no continue action when required SSH targets are unavailable", async 
   expect(screen.queryByText("继续可执行工作")).not.toBeInTheDocument();
   expect(onReady).not.toHaveBeenCalled();
 });
+
+it("reads the chosen backend key and carries that backend through verification and submission", async () => {
+  const onReady = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  vi.mocked(checkExecution).mockImplementation(async (_body, emit) => emit({ type: "completed", result: receipt(false) }));
+  wrap(<ExecutionPreflightDialog agentGroup="HPC" executorBackend="opencode"
+    execution={{ ...defaultExecution(), mode: "custom", targets: [{ target: "u@host", purpose: "C500" }] }}
+    context={{ kind: "jira", issue_key: "MC3-1" }} onReady={onReady} onClose={vi.fn()} />);
+  await waitFor(() => expect(screen.getByText("输入密码并检查")).toBeEnabled());
+  expect(getSshKeyInfo).toHaveBeenCalledWith("HPC", "opencode");
+  await user.click(screen.getByText("输入密码并检查"));
+  await user.click(await screen.findByText("验证 u@host"));
+  await waitFor(() => expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ executor_backend: "opencode", preflight_id: "preflight" })));
+  expect(checkExecution).toHaveBeenCalledWith(expect.objectContaining({ executor_backend: "opencode", key_sessions: { "u@host": "key-u@host" } }), expect.any(Function), expect.any(AbortSignal));
+});

@@ -79,6 +79,7 @@ class FakeCodex:
         self.thread_cwd: dict[str, str] = {}
         self.thread_providers: dict[str, str] = {}
         self.plans: list[str] = []
+        self.result_overrides: list[dict] = []
         self.turn_start_delay = 0.0
         self.resume_delay = 0.0
         self.read_delay = 0.0
@@ -86,6 +87,8 @@ class FakeCodex:
         self.remove_failure = False
         self.threads = 0
         self.turns = 0
+        self.usage_updates = False
+        self.usage_by_turn = {}
         self.turn_state: dict[str, dict] = {}  # turn id -> Turn as thread/turns/list returns it
         self.thread_turns: dict[str, list[str]] = {}
         # command/exec: tty processes ask for a password (ssh-copy-id); other
@@ -365,6 +368,19 @@ class FakeCodex:
             state.update(status="failed", error={"message": "The model is at capacity"})
             await self._send(thread_id, {"method": "turn/completed", "params": {"threadId": thread_id, "turn": dict(state)}})
 
+        async def usage(multiplier):
+            if not self.usage_updates:
+                return
+            self.usage_by_turn[turn_id] = {key: value * multiplier for key, value in {
+                'inputTokens': 50, 'outputTokens': 20, 'totalTokens': 70,
+                'cachedInputTokens': 15, 'cacheWriteInputTokens': 5, 'reasoningOutputTokens': 10}.items()}
+            total = {key: sum(self.usage_by_turn.get(t, {}).get(key, 0) for t in self.thread_turns[thread_id])
+                     for key in self.usage_by_turn[turn_id]}
+            # The protocol sends cumulative snapshots, including duplicate updates.
+            for _ in range(2):
+                await notify('thread/tokenUsage/updated', {'tokenUsage': {'total': total, 'last': self.usage_by_turn[turn_id]}})
+
+        await usage(1)
         if plan in ("cyber_warning", "cyber_error", "cyber_failed"):
             message = "Your request was flagged for potential cybersecurity risk."
             if plan == "cyber_failed":
@@ -415,8 +431,11 @@ class FakeCodex:
                 "body": "16777217 个元素验证 PASS，退出码 0。\n\n请 owner 审核候选修改和验证记录。",
                 "evidence_indices": [0], "commands": [], "link_text": "候选修改与验证记录",
             }}
+            if self.result_overrides:
+                result.update(self.result_overrides.pop(0))
             await notify("item/completed", {"item": {"type": "agentMessage", "id": f"final_{turn_id}", "text": 'invalid JSON' if plan == 'invalid_result' else json.dumps(result, ensure_ascii=False), "phase": "final_answer"}, "completedAtMs": 4})
             status = "completed"
+        await usage(2)
         state["status"] = status
         await self._send(thread_id, {"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": status, "items": [], "error": None}}})
 
@@ -1334,7 +1353,7 @@ def test_site_restart_reattaches_turn_still_running_on_codex(env) -> None:
     assert env.fake.turns == 1
     assert len(env.jira.comments) == 0
     assert [params["threadId"] for params in env.fake.params("thread/resume")] == ["thr_1"]
-    assert "已重新接管 Codex 上仍在运行的本轮" in _status_texts(detail)
+    assert "已重新接管执行服务上仍在运行的本轮" in _status_texts(detail)
     assert [e["payload"]["status"] for e in detail["events"] if e["kind"] == "command"] == ["completed"]
 
 
@@ -1400,7 +1419,7 @@ def test_unreachable_codex_at_restart_then_followup_stops_leftover_turn(env) -> 
     assert _latest(detail)["status"] == "completed"
     assert env.fake.params("turn/interrupt") == [{"threadId": "thr_1", "turnId": "turn_1"}]
     assert env.fake.turns == 2
-    assert "Codex 上本对话还有未结束的上一轮，先中断它" in _status_texts(detail)
+    assert "执行服务上本对话还有未结束的上一轮，先中断它" in _status_texts(detail)
 
 
 def test_startup_requeues_analysis_but_does_not_publish_pending_comment(env) -> None:
@@ -2231,6 +2250,50 @@ def test_site_default_model_is_used_without_user_override(env, provider, model, 
     assert _latest(detail)["status"] == "completed"
     assert (detail["conversation"]["model_provider"], _latest(detail)["model"], _latest(detail)["effort"]) == expected
     assert env.fake.params("thread/start")[-1]["modelProvider"] == expected[0]
+    assert not env.jira.comments
+
+
+@pytest.mark.parametrize("initial_provider,legacy_binding", [("openai", False), ("openai", True), ("deepseek", False)])
+def test_site_default_switch_preserves_existing_conversation(env, initial_provider, legacy_binding):
+    _enable_deepseek(env)
+    initial_model = "other-model" if initial_provider == "openai" else "deepseek-v4-pro"
+    new_provider, new_model, new_effort = ("deepseek", "deepseek-v4-pro", "high") if initial_provider == "openai" else (
+        "openai", "other-model", "medium")
+    old_config = f"MODEL_PROVIDER = {initial_provider}\nMODEL = {initial_model}"
+    env.conf.write_text(env.conf.read_text().replace(
+        "[jira_agent:HPC]\n", f"[jira_agent:HPC]\n{old_config}\n"))
+    cid = _handover(env, post_comment=False)["conversation"]["id"]
+    initial = _wait(env, cid, _done)
+    thread_id = initial["conversation"]["thread_id"]
+    assert _latest(initial)["status"] == "completed"
+    if legacy_binding:
+        conn = connect_jira_agent(settings.jira_agent_database_url)
+        try:
+            with transaction(conn):
+                saved = json.loads(conn.execute(
+                    "SELECT executor_binding_json FROM jira_agent_conversations WHERE id = ?", (cid,)).fetchone()[0])
+                saved.pop("model_provider", None)
+                conn.execute("UPDATE jira_agent_conversations SET executor_binding_json = ? WHERE id = ?",
+                             (json.dumps(saved), cid))
+        finally:
+            conn.close()
+    env.conf.write_text(env.conf.read_text().replace(
+        old_config, f"MODEL_PROVIDER = {new_provider}\nMODEL = {new_model}"))
+    env.stop_site()
+    env.start_site()
+    response = env.client.post(f"/api/jira-agent/conversations/{cid}/messages",
+                               json={"text": "继续核对", "post_comment": False})
+    assert response.status_code == 200, response.text
+    detail = _wait(env, cid, _done)
+    assert _latest(detail)["status"] == "completed"
+    assert detail["conversation"]["thread_id"] == thread_id
+    assert (detail["conversation"]["model_provider"], _latest(detail)["model"], _latest(detail)["effort"]) == (
+        initial_provider, initial_model, _latest(initial)["effort"])
+    new_cid = _handover(env, new_conversation=True, post_comment=False)["conversation"]["id"]
+    new_detail = _wait(env, new_cid, _done)
+    assert _latest(new_detail)["status"] == "completed"
+    assert (new_detail["conversation"]["model_provider"], _latest(new_detail)["model"], _latest(new_detail)["effort"]) == (
+        new_provider, new_model, new_effort)
     assert not env.jira.comments
 
 

@@ -148,6 +148,8 @@ RM 可在新建对话时选择服务商（例如 OpenAI / DeepSeek / MetaX）、
 
 实现入口：[jira_agent_service.py](app/services/jira_agent_service.py)（交单与对话规则）、[jira_agent_runner.py](app/services/jira_agent_runner.py)（排队与执行）、[codex_app_server.py](app/integrations/codex_app_server.py)（通用 Codex 协议客户端）、[jira_agent.py](app/domain/jira_agent.py)（结论 schema、提示词、评论格式）、[JiraAgentPage.tsx](web/src/features/jiraAgent/JiraAgentPage.tsx)，B 侧知识包与启动脚本在 [deploy/jira-agent/](deploy/jira-agent/)。
 
+AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCode 迁移说明](docs/jira-agent-opencode.md)。支持 RM 在新建任务时选择 Codex / OpenCode，再选择对应服务商和模型；公司 `litellm` 显示为 MetaX LLM。通过独立执行 profile 配置两种服务，`EXECUTOR_BACKEND` 指定默认值，历史对话保留原后端。配置和行为见 [执行后端切换说明](docs/jira-agent-executors.md)。启用前需验证平台后台认证及执行机连接；知识学习服务保持独立。
+
 后续阶段（尚未实现）：按 component 路由到其他组的数字员工、适配类与优化类任务。
 
 ## 周报
@@ -356,11 +358,13 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 ## 集成配置
 
-LDAP、JIRA、大模型、CICD Agent、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[ldap]`、`[jira]`、`[llm]`、`[cicd_agent]`、`[jenkins_pde]`、`[jenkins_cicd]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。大模型一节供 QA AI 分析和周报等所有功能共用，代码里统一经 [llm.py](app/integrations/llm.py) 的 `ask_json()` 调用；原来的 `[qa_llm]` 已改名为 `[llm]`，键名去掉 `QA_` 前缀，仍写旧节名时会提示如何改。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取，升级时把内容搬到对应节。
+LDAP、JIRA、大模型、CICD Agent、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[auth]`、`[ldap]`、`[jira]`、`[llm]`、`[cicd_agent]`、`[jenkins_pde]`、`[jenkins_cicd]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。大模型一节供 QA AI 分析和周报等所有功能共用，代码里统一经 [llm.py](app/integrations/llm.py) 的 `ask_json()` 调用；原来的 `[qa_llm]` 已改名为 `[llm]`，键名去掉 `QA_` 前缀，仍写旧节名时会提示如何改。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取，升级时把内容搬到对应节。
+
+同一域名/IP 部署多个网站时，可增加 `[auth] SESSION_COOKIE_NAME` 隔离登录会话，例如 8011 使用 `hpc_session_8011`、8013 使用 `hpc_session_8013`。浏览器 Cookie 不按端口隔离；不同站点必须配置不同名称。本地登录、LDAP 登录、身份读取、受保护接口和退出统一使用该配置，且不回退读取或清除旧名称。缺少整个 `[auth]` 节时保持历史 `hpc_session` 行为；一旦配置该节，名称必填。修改名称后需重新登录，不影响已提交任务。
 
 配置值支持成对的单引号或双引号，例如 `CODEX_WS_URL = "ws://127.0.0.1:4510"`；也兼容 URL 协议冒号写成 `\:`，其他反斜杠保持原样。引号内的空白保留，`""` 和 `''` 均表示空值。
 
-`[jira_agent:<组名>]` 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务商及模型，配置示例见 [对话模型设置](docs/jira-agent.md#对话服务商模型与-effort)。
+Codex 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务商及模型：单后端配置写在 `[jira_agent:<组名>]`，使用执行 profile 时写在 `[jira_executor:<组名>:codex]`。OpenCode 沿用 `OPENCODE_PROVIDER` 和 `MODEL`。配置示例见 [对话模型设置](docs/jira-agent.md#对话服务商模型与-effort)。
 
 环境变量只放文件位置和少数开发参数（下表），由 `app/config.py` 的 `Settings` 从环境变量和根目录 `.env` 读取，改后需重启。前后端共用的约定在 `shared/*.json`；调优参数和固定业务规则（如派单 JIRA 的项目、Component、issue 类型和 ETA 字段）是代码常量。新增配置放在哪里见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md) 的“配置落点”。
 

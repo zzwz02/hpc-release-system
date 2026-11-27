@@ -2,14 +2,16 @@
 import copy
 import json
 
+from app.integrations import jira_executor
 from app.api.errors import ApiError
 from app.db.connection import transaction
 from app.domain import jira_testing as domain, jira_agent, jira_test_package, jira_execution
 from app.integrations import knowledge_service
 from app.repositories import jira_testing_repo as repo, jira_agent_repo as agent, jira_test_evaluation_repo as evaluations
+from app.repositories import jira_usage_repo
 from app.repositories.base import dumps_json, new_id
 from app.services import jira_agent_runner as execution
-from app.services.jira_agent_service import assignee_name, _model_choice
+from app.services.jira_agent_service import assignee_name, _model_choice, execution_group
 from app.services import jira_agent_preflight as preflight
 from app.timeutil import beijing_timestamp
 
@@ -40,6 +42,40 @@ def batches(case_id):
         return {'batches': repo.batches(conn, case_id)}
 
 
+async def refresh_usage(cid):
+    """Explicitly backfill retained native usage without rerunning the test."""
+    with execution.open_db() as conn:
+        conversation = agent.get_conversation(conn, cid)
+        if not conversation or conversation['source_kind'] != 'test':
+            raise ApiError(404, '测试运行不存在')
+        turn = agent.latest_turn(conn, cid)
+        if turn['status'] in ('queued', 'running'):
+            raise ApiError(409, '测试正在执行，用量会自动更新')
+        group = execution.load_groups().get(conversation['agent_group'])
+        if not group:
+            raise ApiError(409, '原执行服务尚未配置')
+        group = jira_executor.for_conversation(group, conversation)
+        if group.executor_backend != 'opencode' or not conversation['thread_id']:
+            raise ApiError(409, '仅支持从已绑定的 OpenCode 会话补录历史用量')
+    async with jira_executor.create_client(group, workspace=conversation['workspace']) as client:
+        snapshot = await client.read_session_usage(conversation['thread_id'])
+    if snapshot['busy']:
+        raise ApiError(409, 'OpenCode 会话仍在执行，请结束后再补录')
+    if snapshot['usage'] is None:
+        raise ApiError(409, 'OpenCode 未保留可用的 Token 数据，不能补录为零')
+    with execution.open_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        with transaction(conn):
+            latest = agent.latest_turn(conn, cid)
+            current = agent.get_conversation(conn, cid)
+            if (not current or current['thread_id'] != conversation['thread_id'] or not latest
+                    or latest['id'] != turn['id'] or latest['status'] in ('queued', 'running')):
+                raise ApiError(409, '测试状态已改变，请刷新后再试')
+            jira_usage_repo.save(conn, cid, conversation['thread_id'], snapshot['remote_turn_id'],
+                                 snapshot['usage'], finalized=True)
+            return jira_usage_repo.metrics(conn, cid)
+
+
 def resume(user, cid, turn_id):
     with execution.open_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -54,11 +90,12 @@ def resume(user, cid, turn_id):
             turn = agent.latest_turn(conn, cid)
             if turn['id'] != turn_id:
                 raise ApiError(409, '测试记录已更新，请刷新后再操作')
-            if not domain.resumable(turn):
-                raise ApiError(409, '仅模型调用或响应处理失败的测试可以继续执行')
             conversation = agent.get_conversation(conn, cid)
-            if conversation['status'] != 'open' or not conversation['thread_id']:
-                raise ApiError(409, '原对话不可恢复，请重新运行测试')
+            action = domain.recovery_action(turn, conversation['thread_id'], conversation['status'],
+                has_remote_turn=any(t['codex_turn_id'] for t in agent.list_turns(conn, cid)))
+            if not action:
+                raise ApiError(409, '本次测试不能恢复，请重新运行测试')
+            label = '重试启动' if action == 'start' else '继续执行'
             if turn['id'] in execution.runner._active:
                 raise ApiError(409, '上次执行仍在收尾，请稍后再试')
             evaluation = evaluations.latest(conn, cid)
@@ -73,12 +110,13 @@ def resume(user, cid, turn_id):
             from app.services.jira_testing_execution import group_for
             group_for(conn, conversation, group)
             resumed = agent.create_turn(conn, conversation_id=cid, trigger='followup', created_by=user['username'],
-                                        input_text='继续执行：先核对已有实验和产物，再完成原测试。',
+                                        input_text=('重试启动：沿用原测试输入和配置。' if action == 'start' else
+                                                    '继续执行：先核对已有实验和产物，再完成原测试。'),
                                         post_comment=False, model=turn['model'], effort=turn['effort'])
             agent.update_turn(conn, resumed['id'], resume_from=turn_id,
                               execution_snapshot_json=turn['execution_snapshot_json'], machines_used_json=turn['machines_used_json'])
             agent.add_event(conn, conversation_id=cid, turn_id=resumed['id'], kind='status', payload={
-                'status': 'queued', 'text': f"{user['username']} 请求继续执行，已加入队列；上次中断：{turn['error']}",
+                'status': 'queued', 'text': f"{user['username']} 请求{label}，已加入队列；上次结束原因：{turn['error']}",
                 'resume_from': turn_id})
             if evaluation and evaluation['status'] == 'awaiting':
                 evaluations.update(conn, evaluation['id'], status='skipped', error='上次执行未形成结论，已请求继续执行', finished_at=beijing_timestamp())
@@ -144,6 +182,7 @@ async def run(user, case_id, body):
     group = execution.load_groups().get(body['agent_group'])
     if not group:
         raise ValueError('请选择有效的分析组')
+    group = execution_group(user, group, body.get('executor_backend', ''))
     with execution.open_db() as conn:
         prior = preflight.previous(conn, user, body)
         if prior:
@@ -169,7 +208,9 @@ def run_config(group, receipt, selection):
     config, snapshot = receipt['execution'], receipt['snapshot']
     model, effort, provider = selection
     machines = [{'ssh_target': r['target'], 'description': ''} for r in snapshot['results']]
-    return {'agent_group': group.name, 'endpoint': group.ws_url, 'model_provider': provider, 'model': model,
+    return {'agent_group': group.name, 'endpoint': group.endpoint,
+            'executor_backend': group.executor_backend, 'executor_binding': jira_executor.binding(group),
+            'model_provider': provider, 'model': model,
             'effort': effort, 'machine': jira_execution.legacy_machine(config), 'machines': machines,
             'execution': config, 'execution_snapshot': snapshot, 'timeout_seconds': group.turn_timeout_seconds}
 
@@ -196,7 +237,8 @@ def enqueue(conn, user, version, group, pack, settings):
                               agent_group=group.name, owner=user['username'], created_by=user['username'],
                               workspace=f'{group.workspace_root}/tests/{cid}', machine=config['machine'], source_kind='test',
                               model_provider=config.get('model_provider', ''),
-                              execution_config=config.get('execution'), execution_snapshot=config.get('execution_snapshot'))
+                              execution_config=config.get('execution'), execution_snapshot=config.get('execution_snapshot'),
+                              executor_binding=jira_executor.binding(group))
     conn.execute('INSERT INTO jira_test_runs VALUES(?,?,?)', (cid, bid, 1))
     turn = agent.create_turn(conn, conversation_id=cid, trigger='handover', created_by=user['username'],
                              input_text=version['input']['note'], post_comment=False,
@@ -208,7 +250,7 @@ def enqueue(conn, user, version, group, pack, settings):
 
 
 def review(user, conversation_id, body):
-    with execution.open_db() as conn, transaction(conn):
+    with execution.open_db() as conn, transaction(conn, immediate=True):
         if not repo.one(conn, 'SELECT 1 FROM jira_test_runs WHERE conversation_id=?', (conversation_id,)):
             raise ApiError(404, '测试运行不存在')
         turn = agent.latest_turn(conn, conversation_id)
@@ -231,7 +273,7 @@ def review(user, conversation_id, body):
         if not note:
             raise ValueError('请填写评价依据')
         rid = new_id('jrv')
-        conn.execute('INSERT INTO jira_test_reviews VALUES(?,?,?,?,?,?)',
+        conn.execute('INSERT INTO jira_test_reviews(id,conversation_id,decision,note,reviewer,created_at) VALUES(?,?,?,?,?,?)',
                      (rid, conversation_id, body['decision'], note, user['username'], beijing_timestamp()))
         conn.execute('INSERT INTO jira_test_review_links VALUES(?,?,?)', (rid, evaluation['id'] if evaluation else '', key))
     return {'ok': True}

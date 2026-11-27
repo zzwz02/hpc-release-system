@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { scoreLabel, levelLabel } from "./TestingScoring";
 import { toast } from "../../lib/toast";
 import { currentResult, CURRENT_LABELS, getTestEvidence, getTestEvaluations, retryTestEvaluation, type TestRun } from "./jiraTestingApi";
 
@@ -29,6 +30,8 @@ export function TestingEvaluation({ run, refresh }: { run: TestRun; refresh: () 
   const summary = evaluation.status === "completed" ? counts.filter((item) => item.status === "met" || item.count > 0)
     .map((item) => `${item.label} ${item.count} 项`).join("，")
     : ({ awaiting: "等待分析结束", queued: "等待初评", running: "初评中", failed: "初评失败", skipped: "未初评" }[evaluation.status] ?? "");
+  const scored = !!evaluation.snapshot.scoring;
+  const criteria = evaluation.snapshot.criteria;
   async function retry() {
     setBusy(true);
     try { await retryTestEvaluation(run.conversation_id); refresh(); }
@@ -40,11 +43,13 @@ export function TestingEvaluation({ run, refresh }: { run: TestRun; refresh: () 
     <div className="test-disclosure-body">
     {["awaiting", "queued", "running"].includes(evaluation.status) && <p className="hint">{evaluation.status === "awaiting" ? "分析和文件回收结束后自动初评。" : evaluation.status === "queued" ? "等待 AI 初评。" : "AI 正在逐项核对。"}</p>}
     {evaluation.error && <p className="jira-agent-warning">{evaluation.error}</p>}
-    {result.source === "human" && evaluation.result.decision && <p className="hint">AI 初评：{CURRENT_LABELS[evaluation.result.decision]}。当前采用人工评价。{evaluation.result.summary}</p>}
-    {!!evaluation.snapshot.criteria.length && <div className="test-table-wrap"><table className="test-criteria-table"><thead><tr><th>标准</th><th>AI 核对</th><th>依据</th></tr></thead>
-      <tbody>{evaluation.snapshot.criteria.map((criterion) => {
+    {result.source === "human" && evaluation.result.decision && <p className="hint">AI 初评：{CURRENT_LABELS[evaluation.result.decision]}{evaluation.result.score && ` · ${scoreLabel(evaluation.result.score)}`}。当前采用人工评价。{evaluation.result.summary}</p>}
+    {scored && <p className="hint">每条原标准满分 100 分，总分按各条等权平均；待判定项不折算为满分。</p>}
+    {evaluation.result.critical_error && <p className="jira-agent-warning">关键结论错误：{evaluation.result.critical_error}</p>}
+    {!!criteria.length && <div className="test-table-wrap"><table className="test-criteria-table"><thead><tr><th>标准</th><th>AI 核对</th><th>依据</th></tr></thead>
+      <tbody>{criteria.map((criterion) => {
         const item = evaluation.result.criteria?.find((item) => item.id === criterion.id);
-        return <tr key={criterion.id}><td>{criterion.text}</td><td>{item ? CRITERION_LABELS[item.status] : "待核对"}</td>
+        return <tr key={criterion.id}><td>{criterion.text}</td><td>{item ? scored ? item.level == null ? "待判定" : `${item.level} 分 · ${levelLabel(item.level)}` : CRITERION_LABELS[item.status] : "待核对"}</td>
           <td>{item?.reason}{item?.evidence_ids.map((id, index) => <button className="test-evidence-link" key={id} aria-haspopup="dialog" onClick={() => setSource(id)}>查看依据 {index + 1}</button>)}</td></tr>;
       })}</tbody></table></div>}
     <dialog ref={dialog} className="test-dialog test-evidence-dialog" aria-label="引用材料" onCancel={(event) => { event.preventDefault(); setSource(""); }}>
@@ -60,7 +65,7 @@ export function TestingEvaluation({ run, refresh }: { run: TestRun; refresh: () 
     <details className="test-run-config" onToggle={(event) => setHistory(event.currentTarget.open)}><summary>历史初评与参考结果</summary>
       {evaluation.snapshot.reference && <details><summary>本次参考结果</summary><pre>{evaluation.snapshot.reference}</pre></details>}
       {records.isError && <p role="alert">评价记录读取失败</p>}
-      {records.data?.evaluations.map((item) => <p key={item.id}>{item.created_at} · {item.result.decision ? CURRENT_LABELS[item.result.decision] : ({ awaiting: "等待分析结束", queued: "等待初评", running: "初评中", failed: "初评失败", skipped: "未初评" }[item.status] ?? item.status)} · {item.result.summary || item.error}</p>)}
+      {records.data?.evaluations.map((item) => <p key={item.id}>{item.created_at} · {item.result.decision ? CURRENT_LABELS[item.result.decision] : ({ awaiting: "等待分析结束", queued: "等待初评", running: "初评中", failed: "初评失败", skipped: "未初评" }[item.status] ?? item.status)} · {item.result.score ? scoreLabel(item.result.score) + " · " : ""}{item.result.summary || item.error}</p>)}
     </details>
     </div>
   </details>;

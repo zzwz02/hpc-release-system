@@ -89,7 +89,7 @@ export function SshKeyUploadDialog({
     setBusy(true);
     setError("");
     try {
-      const started = await startKeySession({ agent_group: keyInfo.agent_group, target });
+      const started = await startKeySession({ agent_group: keyInfo.agent_group, executor_backend: keyInfo.executor_backend, target });
       offsetRef.current = started.offset;
       setOutput(stripAnsi(started.output));
       setSession(started);

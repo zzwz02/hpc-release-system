@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--evaluation', action='store_true')
     parser.add_argument('--learning', action='store_true')
     parser.add_argument('--providers', action='store_true')
+    parser.add_argument('--executors', action='store_true')
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='jira-testing-browser-'))
     for key, value in {
@@ -44,6 +45,7 @@ def main():
         settings.jira_testing_cases_dir.mkdir()
 
     fake = FakeCodex().start()
+    fake.usage_updates = True
     fake.files[f'{KEY_PATH}.pub'] = PUBKEY
     _write_conf(folder / 'runtime.conf', fake.url)
     with (folder / 'runtime.conf').open('a') as config:
@@ -82,8 +84,45 @@ def main():
         setattr(jira, name, getattr(source, name))
     with (folder / 'runtime.conf').open('a') as config:
         config.write('\n[jira]\nJIRA_BASE_URL = https://jira.example.test\n')
+    native = None
+    if args.executors:
+        from types import SimpleNamespace
+        from tests.test_opencode_executor import NativeServer
+        from tests.test_jira_executor_switch import configure, switch_default
+        native_root = folder / 'native'
+        native_root.mkdir()
+        import shutil
+        shutil.copy2(fake.pack_root / 'AGENTS.md', folder / 'AGENTS.md')
+        shutil.copytree(fake.pack_root / '.agents', folder / '.agents')
+        native = NativeServer(native_root)
+        local = SimpleNamespace(conf=folder / 'runtime.conf', fake=fake)
+        configure(local, native, patch)
     app = create_app()
-    faults = {'missing_artifacts': False, 'missing_inputs': False}
+    @app.post('/api/_testing/clear-usage/{cid}')
+    def clear_usage(cid: str):
+        with connect_jira_agent(settings.jira_agent_database_url) as conn, transaction(conn):
+            conn.execute('DELETE FROM jira_agent_usage WHERE conversation_id=?', (cid,))
+        return {'ok': True}
+    app.router.routes.insert(0, app.router.routes.pop())
+    if args.executors:
+        @app.post('/api/_testing/executor-default')
+        def executor_default(backend: str):
+            assert backend in ('codex', 'opencode')
+            switch_default(local, backend)
+            return {'ok': True}
+        app.router.routes.insert(0, app.router.routes.pop())
+    faults = {'missing_artifacts': False, 'missing_inputs': False, 'startup_failure': False}
+    from app.integrations import jira_executor
+    from app.integrations.codex_app_server import CodexTransportError
+    original_client = jira_executor.create_client
+    def create_client(group, *, workspace='', **kwargs):
+        client = original_client(group, workspace=workspace, **kwargs)
+        if workspace and faults['startup_failure']:
+            async def unavailable():
+                raise CodexTransportError('Local test: connection failed before session creation')
+            client.connect = unavailable
+        return client
+    patch.setattr(jira_executor, 'create_client', create_client)
     publication = {'accepted_timeout': False, 'post_calls': 0}
     def post_comment(key, body):
         publication['post_calls'] += 1
@@ -112,15 +151,16 @@ def main():
     fake._result = result
 
     @app.post('/api/_testing/plan')
-    def prepare(plan: str = 'complete', read_delay: float = 0, missing_artifacts: bool = False, missing_inputs: bool = False, evaluation_plan: str = 'complete'):
+    def prepare(plan: str = 'complete', read_delay: float = 0, missing_artifacts: bool = False, missing_inputs: bool = False, startup_failure: bool = False, evaluation_plan: str = 'complete'):
         # Local fixture only; production create_app() has no such route.
         assert plan in ('complete', 'hold', 'capacity_after_tool', 'stream_error', 'auth_error', 'invalid_result')
         assert 0 <= read_delay <= 5
-        assert evaluation_plan in ('complete', 'partial', 'invalid_partial')
+        assert evaluation_plan in ('complete', 'partial', 'invalid_partial', 'scored_blocked')
         if evaluator:
             evaluator.plans = [evaluation_plan]
         faults['missing_artifacts'] = missing_artifacts
         faults['missing_inputs'] = missing_inputs
+        faults['startup_failure'] = startup_failure
         fake.plans = [plan]
         fake.read_delay = read_delay
         return {'ok': True}
@@ -182,6 +222,8 @@ def main():
         uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
     finally:
         fake.stop()
+        if native:
+            native.close()
         if evaluator:
             evaluator.stop()
         if learner:

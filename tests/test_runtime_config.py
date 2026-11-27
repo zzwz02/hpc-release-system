@@ -135,6 +135,7 @@ def test_example_file_parses_into_every_section(monkeypatch: pytest.MonkeyPatch)
 
     assert ldap.current_ldap_config()["uri"].startswith(("ldap://", "ldaps://"))
     assert runtime_config.section("jira")["JIRA_BASE_URL"]
+    assert runtime_config.session_cookie_name() == "hpc_session_release"
     assert runtime_config.section("llm")["LLM_MODEL"]
     assert cicd_agent._agent_timeout_seconds() == 90
     jenkins = runtime_config.section("jenkins_pde")

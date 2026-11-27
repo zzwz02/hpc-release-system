@@ -27,11 +27,13 @@ class LearningGroup:
 
 def load_groups() -> dict[str, LearningGroup]:
     groups = {}
+    analysis, executors = runtime_config.agent_execution_sections()
     for name, values in runtime_config.learning_group_sections().items():
         section = runtime_config.LEARNING_GROUP_PREFIX + name
         url = runtime_config.required(section, values, "CODEX_WS_URL")
-        analysis = runtime_config.agent_group_sections().get(name, {})
-        if url.rstrip('/') == analysis.get('CODEX_WS_URL', '').rstrip('/'):
+        analysis_profiles = [analysis.get(name, {}), *[value for key, value in executors.items()
+                                                     if key.rpartition(':')[0] == name]]
+        if any(url.rstrip('/') == value.get('CODEX_WS_URL', '').rstrip('/') for value in analysis_profiles):
             raise runtime_config.ConfigError(f'release_system.conf [{section}] 必须使用独立学习 app-server')
         token = runtime_config.required(section, values, "CODEX_WS_TOKEN")
         root = runtime_config.required(section, values, "WORKSPACE_ROOT").rstrip("/")

@@ -1,8 +1,4 @@
-"""Combine server-default models with explicitly configured provider catalogs.
-
-Credentials and model instructions stay on server B. The website only exposes
-provider names, model identifiers and the effort options needed by its picker.
-"""
+"""Read model and effort choices without overriding Codex runtime defaults."""
 from __future__ import annotations
 
 import json
@@ -95,8 +91,6 @@ class ModelCatalog:
 
 def thread_config(group: AgentGroup, provider: str) -> dict:
     path = dict(group.model_catalogs).get(provider)
-    # Codex loads model_catalog_json at app-server startup; a thread override
-    # is ignored. Server B must load the combined catalog before serving tasks.
     # Third-party Responses endpoints need not implement built-in web search.
     return {"web_search": "disabled"} if path else {}
 
@@ -105,6 +99,24 @@ async def read_catalog(client: CodexAppServerClient, group: AgentGroup) -> Model
     settings = await client.model_settings(group.workspace_root)
     default_provider = settings["provider"]
     default_models = await client.list_models()
+    if group.executor_backend == 'opencode':
+        models = [_model_view(m, m['provider']) for m in default_models if not m.get('hidden')]
+        providers = []
+        for provider, details in settings['providers'].items():
+            available = [m for m in models if m['provider'] == provider]
+            if not available:
+                continue
+            default = (group.model or settings['model']) if provider == default_provider else (
+                details.get('default_model') or next(
+                    (m['model'] for m in default_models if m['provider'] == provider and m.get('isDefault')), available[0]['model']))
+            if default not in {m['model'] for m in available}:
+                raise ValueError('默认模型不在 OpenCode 模型列表中，请检查 MODEL 配置')
+            providers.append({'id': provider, 'name': details['name'],
+                              'default_model': default, 'default_effort': next(
+                                  m['defaultReasoningEffort'] for m in available if m['model'] == default)})
+        catalog = ModelCatalog(models, providers, default_provider, [])
+        catalog.provider(default_provider)
+        return catalog
     models = [_model_view(m, default_provider) for m in default_models if not m.get("hidden")]
     if not models:
         raise ValueError("app-server 未返回可用模型")

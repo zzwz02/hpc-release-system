@@ -196,7 +196,15 @@ class ResultIntegrationTests(unittest.TestCase):
         return payload
 
     def collect(self, *flags):
-        return subprocess.run([sys.executable, "-B", str(SCRIPTS / "result-example.py"), "--job-dir", str(self.local), *flags], capture_output=True, text=True, timeout=30, env={**os.environ, "SSH_AUTH_SOCK": "", "PYTHONDONTWRITEBYTECODE": "1"})
+        # The fixture supplies its own SSH key and known_hosts. The child needs
+        # system tools and a UTF-8 locale, not the developer's tokens, proxies,
+        # Python startup settings or SSH agent.
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "result-example.py"), "--job-dir", str(self.local), *flags],
+            capture_output=True, text=True, timeout=30, shell=False,
+            stdin=subprocess.DEVNULL,
+            env={"PATH": os.defpath, "LANG": "C.UTF-8", "SSH_AUTH_SOCK": "", "PYTHONDONTWRITEBYTECODE": "1"},
+        )
 
     def cache(self):
         return json.loads((self.local / "result.cache.json").read_text())

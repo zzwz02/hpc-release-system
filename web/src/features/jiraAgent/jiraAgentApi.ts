@@ -71,6 +71,7 @@ export interface AgentTurn {
 }
 
 export interface AgentConversation {
+  executor_backend?: string;
   model_provider?: string;
   execution?: ExecutionConfig;
   execution_snapshot?: ExecutionSnapshot;
@@ -83,6 +84,8 @@ export interface AgentConversation {
   owner: string;
   created_by: string;
   thread_id: string;
+  /** Native session link, available only after an OpenCode session is created. */
+  opencode_session_url?: string;
   workspace: string;
   /** "" = the agent picks from the system machine list; else user@host. */
   machine: string;
@@ -328,6 +331,7 @@ export function handoverIssue(body: ExecutionSubmission & {
   post_comment?: boolean;
   model?: string;
   effort?: string;
+  executor_backend?: string;
   model_provider?: string;
 }) {
   return apiPost<{ created: boolean; conversation: AgentConversation }>(
@@ -348,7 +352,7 @@ export function getConversationEvents(id: string, after: number) {
 
 export function sendConversationMessage(
   id: string,
-  body: { text: string; files?: UploadPayload[]; post_comment?: boolean; model?: string; effort?: string; model_provider?: string },
+  body: { text: string; files?: UploadPayload[]; post_comment?: boolean; executor_backend?: string; model?: string; effort?: string; model_provider?: string },
 ) {
   return apiPost<{ mode: "steer" | "merged" | "queued"; conversation: AgentConversation }>(
     `/api/jira-agent/conversations/${encodeURIComponent(id)}/messages`,
@@ -413,6 +417,7 @@ export interface MachinesResponse {
 
 export interface SshKeyInfo {
   agent_group: string;
+  executor_backend?: string;
   display_name: string;
   fingerprint: string;
   comment: string;
@@ -435,7 +440,7 @@ export interface KeySession {
 }
 
 export const JIRA_AGENT_MACHINES_KEY = ["jira-agent", "machines"] as const;
-export const jiraAgentSshKeyInfoKey = (group: string) => ["jira-agent", "ssh-key-info", group] as const;
+export const jiraAgentSshKeyInfoKey = (group: string, backend = "") => ["jira-agent", "ssh-key-info", group, backend] as const;
 
 /** A system machine or a user-given ssh target: user@host, no port. */
 export const SSH_TARGET_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}@[A-Za-z0-9][A-Za-z0-9.-]*$/;
@@ -459,11 +464,11 @@ export function deleteMachine(id: string) {
   return apiFetch<{ ok: boolean }>(`/api/jira-agent/machines/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export function getSshKeyInfo(group: string) {
-  return apiGet<SshKeyInfo>(`/api/jira-agent/ssh-key-info?group=${encodeURIComponent(group)}`);
+export function getSshKeyInfo(group: string, backend = "") {
+  return apiGet<SshKeyInfo>(`/api/jira-agent/ssh-key-info?group=${encodeURIComponent(group)}${backend ? `&executor_backend=${encodeURIComponent(backend)}` : ""}`);
 }
 
-export function startKeySession(body: { agent_group: string; target: string }) {
+export function startKeySession(body: { agent_group: string; target: string; executor_backend?: string }) {
   return apiPost<KeySession>("/api/jira-agent/ssh-key-sessions", body);
 }
 
@@ -503,10 +508,17 @@ export interface AgentModelCatalog {
   errors: { provider: string; message: string }[];
 }
 
-export function listAgentModels(group: string) {
-  return apiGet<AgentModelCatalog>(
-    `/api/jira-agent/models?group=${encodeURIComponent(group)}`,
+export function listAgentExecutors(group: string) {
+  return apiGet<{ executors: { id: string; name: string }[]; default_executor: string }>(
+    `/api/jira-agent/executors?group=${encodeURIComponent(group)}`,
   );
+}
+
+export function listAgentModels(group: string, backend = "", conversationId = "") {
+  const params = new URLSearchParams({ group });
+  if (backend) params.set("executor_backend", backend);
+  if (conversationId) params.set("conversation_id", conversationId);
+  return apiGet<AgentModelCatalog>(`/api/jira-agent/models?${params}`);
 }
 
 
@@ -521,10 +533,10 @@ export interface ExecutionCheck { status: "pass" | "fail" | "unknown" | "skipped
 export interface ExecutionTargetResult { target: string; ssh: ExecutionCheck; dataset: ExecutionCheck; checked_at: string }
 export interface ExecutionSnapshot { results: ExecutionTargetResult[]; can_submit: boolean; requires_acknowledgement: boolean; warning_ids: string[]; available_targets: string[]; dataset_path: string; checked_at: string }
 export interface ExecutionPreflight { id: string; execution: ExecutionConfig; snapshot: ExecutionSnapshot; expires_at: number }
-export interface ExecutionSubmission { preflight_id: string; request_id: string; acknowledged_issue_ids: string[] }
+export interface ExecutionSubmission { executor_backend?: string; preflight_id: string; request_id: string; acknowledged_issue_ids: string[] }
 export interface PreflightContext { kind: "jira" | "test" | "suite"; issue_key?: string; case_id?: string; version_id?: string; case_ids?: string[] }
 export type PreflightEvent = { type: "target"; result: ExecutionTargetResult } | { type: "completed"; result: ExecutionPreflight } | { type: "error"; error: string };
-export function checkExecution(body: { agent_group: string; context: PreflightContext; execution: ExecutionConfig; key_sessions: Record<string, string> }, onItem: (item: PreflightEvent) => void, signal: AbortSignal) {
+export function checkExecution(body: { agent_group: string; executor_backend?: string; context: PreflightContext; execution: ExecutionConfig; key_sessions: Record<string, string> }, onItem: (item: PreflightEvent) => void, signal: AbortSignal) {
   return apiPostNdjson("/api/jira-agent/execution-preflights", body, onItem, { signal });
 }
 export const executionRequestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");

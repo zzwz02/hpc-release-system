@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import json
+from app.domain import jira_test_scoring as scoring
 import logging
 import time
 
@@ -76,7 +77,12 @@ class TestingRunner:
         try:
             config = json.loads(suite['config_json'])
             group = execution.load_groups().get(config['agent_group'])
-            if not group or group.ws_url != config['endpoint']:
+            if group and config.get('executor_binding'):
+                from app.integrations import jira_executor
+                group = jira_executor.for_conversation(group, {
+                    'executor_binding_json': json.dumps(config['executor_binding']),
+                    'model_provider': config.get('model_provider', '')})
+            if not group or group.endpoint != config['endpoint']:
                 raise ValueError('分析服务配置已改变，请重新创建批次')
             async with asyncio.timeout(180):
                 pack = await knowledge_service.capture(group, complete=True)
@@ -166,6 +172,7 @@ class TestingRunner:
                 row['evidence_key'] = key
                 write(eid, material_json=dumps_json(material), material_hash=domain.digest(material), evidence_key=key)
             snapshot = json.loads(row['snapshot_json'])
+            correction = material.get('reference_correction')
             async with asyncio.timeout(max(1, config['timeout'] - elapsed(row['started_at']))):
                 client = CodexAppServerClient(config['endpoint'], current['token'], client_name='jira_test_evaluation',
                                               dynamic_tools=bool(material.get('material_access')))
@@ -183,70 +190,91 @@ class TestingRunner:
                 else:
                     await client.resume_thread(row['thread_id'], model=config['model'])
                     turns = await client.list_turns(row['thread_id'], limit=10)
+                    if correction:
+                        turns = [turn for turn in turns if turn['id'] != correction['previous_turn_id']]
                     remote = next((turn for turn in turns if turn['id'] == row['turn_id']), None) if row['turn_id'] else next(iter(turns), None)
                 if not remote and uncertain:
                     write(eid, phase='recovering', error='正在核对上次初评请求，不重复启动')
                     return
-                if not remote:
-                    prompt = '阅读 material.json，通过 read_evaluation_material 按需读取结果和证据，按保存的标准逐项评价本次分析。只返回规定的 JSON。'
-                    with execution.open_db() as conn:
-                        previous_error = repo.previous_error(conn, row)
-                    if previous_error:
-                        prompt += ('\n同一标准与材料的上次初评失败信息（仅用于纠错，不是评价依据）：\n'
-                                   + dumps_json({'error': previous_error})
-                                   + '\n请依据本次实际读取的证据检查逐项状态、证据引用与总体评价的一致性。'
-                                   '不要为通过校验改变事实或降低标准；仍有缺口时如实评价。')
-                    write(eid, phase='starting')
-                    uncertain = True
-                    remote = await client.start_turn(row['thread_id'], prompt,
-                                                     output_schema=grading.SCHEMA, model=config['model'], effort=config['effort'])
-                row['turn_id'] = remote['id']
-                write(eid, turn_id=remote['id'], phase='running', error='')
-                polled = time.monotonic()
-                while remote['status'] == 'inProgress':
-                    event = await client.next_event(timeout=max(0, SCAN_SECONDS - (time.monotonic() - polled)))
-                    if event and event.get('method') == 'item/tool/call':
-                        params = event.get('params') or {}
-                        valid = (material.get('material_access') and params.get('threadId') == row['thread_id']
-                                 and params.get('turnId') == row['turn_id'] and params.get('tool') == evidence.TOOL['name']
-                                 and not params.get('namespace') and isinstance(params.get('arguments'), dict))
-                        response = {'success': False, 'contentItems': [{'type': 'inputText', 'text': '该工具或请求不属于本次初评任务'}]}
-                        if valid:
-                            try:
-                                response = await materials.execute('read', directory, params['arguments'], params['callId'], True)
-                            except ValueError as exc:
-                                response = {'success': False, 'contentItems': [{'type': 'inputText', 'text': str(exc)}]}
-                        await client.respond_tool(event['id'], response)
-                    if time.monotonic() - polled >= SCAN_SECONDS:
-                        turns = await client.list_turns(row['thread_id'], limit=10)
-                        remote = next((turn for turn in turns if turn['id'] == row['turn_id']), remote)
-                        polled = time.monotonic()
-                uncertain = False
-                if remote['status'] != 'completed':
-                    error = remote.get('error')
-                    if remote['status'] == 'failed' and isinstance(error, dict) and error.get('codexErrorInfo') == 'serverOverloaded':
-                        attempt = row['retry_count']
-                        if attempt >= len(OVERLOAD_RETRY_DELAYS):
-                            raise ValueError(f'初评模型持续繁忙，自动重试 {attempt} 次仍未成功；可稍后重新初评')
-                        delay = OVERLOAD_RETRY_DELAYS[attempt]
-                        if elapsed(row['started_at']) + delay >= config['timeout']:
-                            raise TimeoutError('初评超时')
-                        retry_at = (beijing_now() + datetime.timedelta(seconds=delay)).isoformat(sep=' ')
-                        # The old turn has definitively failed. A fresh read-only
-                        # thread avoids confusing it with an uncertain retry start.
-                        log.info('初评容量过载：%s thread=%s turn=%s，%s 秒后重试',
-                                 eid, row['thread_id'], row['turn_id'], delay)
-                        write(eid, status='queued', phase='', thread_id='', turn_id='',
-                              retry_count=attempt + 1, retry_at=retry_at,
-                              error=f'初评模型暂时繁忙，已安排 {delay} 秒后自动重试（第 {attempt + 1}/{len(OVERLOAD_RETRY_DELAYS)} 次）')
-                        return
-                    raise ValueError('初评会话未正常完成：' + str(error or remote['status']))
-                messages = [item.get('text', '') for item in remote.get('items', []) if item.get('type') == 'agentMessage']
-                if material.get('material_access'):
-                    material = await asyncio.to_thread(evidence.read_evidence, material, directory)
-                    write(eid, material_json=dumps_json(material), material_hash=domain.digest(material))
-                value = grading.validate(messages[-1] if messages else '', snapshot, material)
-                write(eid, status='completed', result_json=dumps_json(value), phase='', error='', finished_at=beijing_timestamp())
+                while True:
+                    if not remote:
+                        prompt = '阅读 material.json，通过 read_evaluation_material 按需读取结果和证据，按保存的标准逐项评价本次分析。只返回规定的 JSON。'
+                        with execution.open_db() as conn:
+                            previous_error = repo.previous_error(conn, row)
+                        if previous_error:
+                            prompt += ('\n同一标准与材料的上次初评失败信息（仅用于纠错，不是评价依据）：\n'
+                                       + dumps_json({'error': previous_error})
+                                       + '\n请依据本次实际读取的证据检查逐项状态、证据引用与总体评价的一致性。'
+                                       '不要为通过校验改变事实或降低标准；仍有缺口时如实评价。')
+                        if correction:
+                            prompt = grading.reference_prompt(correction, material)
+                        write(eid, phase='starting')
+                        uncertain = True
+                        remote = await client.start_turn(row['thread_id'], prompt,
+                                                         output_schema=grading.REFERENCE_SCHEMA if correction else (scoring.schema() if snapshot.get('scoring') else grading.SCHEMA), model=config['model'], effort=config['effort'])
+                    row['turn_id'] = remote['id']
+                    write(eid, turn_id=remote['id'], phase='running', error='')
+                    polled = time.monotonic()
+                    while remote['status'] == 'inProgress':
+                        event = await client.next_event(timeout=max(0, SCAN_SECONDS - (time.monotonic() - polled)))
+                        if event and event.get('method') == 'item/tool/call':
+                            params = event.get('params') or {}
+                            valid = (not correction and material.get('material_access') and params.get('threadId') == row['thread_id']
+                                     and params.get('turnId') == row['turn_id'] and params.get('tool') == evidence.TOOL['name']
+                                     and not params.get('namespace') and isinstance(params.get('arguments'), dict))
+                            response = {'success': False, 'contentItems': [{'type': 'inputText', 'text': '该工具或请求不属于本次初评任务'}]}
+                            if valid:
+                                try:
+                                    response = await materials.execute('read', directory, params['arguments'], params['callId'], True)
+                                except ValueError as exc:
+                                    response = {'success': False, 'contentItems': [{'type': 'inputText', 'text': str(exc)}]}
+                            await client.respond_tool(event['id'], response)
+                        if time.monotonic() - polled >= SCAN_SECONDS:
+                            turns = await client.list_turns(row['thread_id'], limit=10)
+                            remote = next((turn for turn in turns if turn['id'] == row['turn_id']), remote)
+                            polled = time.monotonic()
+                    uncertain = False
+                    if remote['status'] != 'completed':
+                        error = remote.get('error')
+                        if not correction and remote['status'] == 'failed' and isinstance(error, dict) and error.get('codexErrorInfo') == 'serverOverloaded':
+                            attempt = row['retry_count']
+                            if attempt >= len(OVERLOAD_RETRY_DELAYS):
+                                raise ValueError(f'初评模型持续繁忙，自动重试 {attempt} 次仍未成功；可稍后重新初评')
+                            delay = OVERLOAD_RETRY_DELAYS[attempt]
+                            if elapsed(row['started_at']) + delay >= config['timeout']:
+                                raise TimeoutError('初评超时')
+                            retry_at = (beijing_now() + datetime.timedelta(seconds=delay)).isoformat(sep=' ')
+                            # The old turn has definitively failed. A fresh read-only
+                            # thread avoids confusing it with an uncertain retry start.
+                            log.info('初评容量过载：%s thread=%s turn=%s，%s 秒后重试',
+                                     eid, row['thread_id'], row['turn_id'], delay)
+                            write(eid, status='queued', phase='', thread_id='', turn_id='',
+                                  retry_count=attempt + 1, retry_at=retry_at,
+                                  error=f'初评模型暂时繁忙，已安排 {delay} 秒后自动重试（第 {attempt + 1}/{len(OVERLOAD_RETRY_DELAYS)} 次）')
+                            return
+                        raise ValueError('初评会话未正常完成：' + str(error or remote['status']))
+                    messages = [item.get('text', '') for item in remote.get('items', []) if item.get('type') == 'agentMessage']
+                    if material.get('material_access'):
+                        material = await asyncio.to_thread(evidence.read_evidence, material, directory)
+                        write(eid, material_json=dumps_json(material), material_hash=domain.digest(material))
+                    raw = messages[-1] if messages else ''
+                    if correction:
+                        value = grading.correct_references(raw, correction, snapshot, material)
+                    else:
+                        try:
+                            value = grading.validate(raw, snapshot, material)
+                        except grading.EvidenceReferenceError as exc:
+                            correction = {'value': exc.value, 'references': exc.references,
+                                          'previous_turn_id': remote['id']}
+                            material['reference_correction'] = correction
+                            # Persist before starting the sole correction turn; restart must not repeat it.
+                            write(eid, material_json=dumps_json(material), material_hash=domain.digest(material),
+                                  turn_id='', phase='correction_pending')
+                            row['turn_id'] = ''
+                            remote = None
+                            continue
+                    write(eid, status='completed', result_json=dumps_json(value), phase='', error='', finished_at=beijing_timestamp())
+                    break
         except asyncio.CancelledError:
             # Leave identifiers intact; restart reconnects without rerunning analysis or grading.
             raise

@@ -1,19 +1,30 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { isRM } from "../../lib/roles";
-import { listAgentModels } from "./jiraAgentApi";
+import { listAgentExecutors, listAgentModels } from "./jiraAgentApi";
 
-export interface ModelSelection { model_provider?: string; model?: string; effort?: string }
+export interface ModelSelection { executor_backend?: string; model_provider?: string; model?: string; effort?: string }
 
-export function ModelChoice({ group, value, onChange, disabled = false, lockProvider = false, hint }: {
+export function ModelChoice({ group, value, onChange, disabled = false, lockProvider = false, conversationId = "", hint }: {
   group: string; value: ModelSelection; onChange: (value: ModelSelection) => void;
-  disabled?: boolean; lockProvider?: boolean; hint?: string;
+  disabled?: boolean; lockProvider?: boolean; conversationId?: string; hint?: string;
 }) {
   const { user } = useAuth();
   const rm = isRM(user);
+  const executors = useQuery({
+    queryKey: ["jira-agent-executors", group, user?.username, user?.role],
+    queryFn: () => listAgentExecutors(group),
+    enabled: rm && Boolean(group) && !disabled && !lockProvider,
+  });
+  const backend = value.executor_backend || (lockProvider ? "codex" : executors.data?.default_executor) || "";
+  useEffect(() => {
+    if (!lockProvider && !disabled && !value.executor_backend && executors.data?.default_executor)
+      onChange({ ...value, executor_backend: executors.data.default_executor });
+  }, [lockProvider, disabled, value, executors.data, onChange]);
   const query = useQuery({
-    queryKey: ["jira-agent-models", group, user?.username, user?.role],
-    queryFn: () => listAgentModels(group),
+    queryKey: ["jira-agent-models", group, backend, conversationId, user?.username, user?.role],
+    queryFn: () => listAgentModels(group, backend, conversationId),
     enabled: rm && Boolean(group) && !disabled,
   });
   if (!rm) return null;
@@ -25,15 +36,22 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
   const defaultEffort = value.model ? selected?.defaultReasoningEffort : provider?.default_effort;
   return (
     <div className="jira-agent-model-choice">
+      <label>执行后端 <select aria-label="执行后端" value={backend} disabled={disabled || lockProvider || !executors.data}
+        onChange={(event) => onChange({ executor_backend: event.target.value, model_provider: "", model: "", effort: "" })}>
+        {lockProvider ? <option value={backend}>{backend === "opencode" ? "OpenCode" : "Codex"}</option> : <>
+          {!executors.data && <option value="">加载中…</option>}
+          {executors.data?.executors.map(item => <option key={item.id} value={item.id}>{item.name}{item.id === executors.data.default_executor ? "（默认）" : ""}</option>)}
+        </>}
+      </select></label>
       <label>服务商 <select aria-label="服务商" value={providerId} disabled={disabled || lockProvider || !query.data}
-        onChange={(event) => onChange({ model_provider: event.target.value, model: "", effort: "" })}>
+        onChange={(event) => onChange({ executor_backend: backend, model_provider: event.target.value, model: "", effort: "" })}>
         {!provider && <option value={providerId}>{providerId || (legacy ? "原对话服务商待确认" : "加载中…")}</option>}
         {query.data?.providers.map((item) => <option key={item.id} value={item.id}>
           {item.name}{item.id === query.data.default_provider ? " (default)" : ""}
         </option>)}
       </select></label>
       <label>模型 <select aria-label="模型" value={value.model || ""} disabled={disabled || legacy || !provider}
-        onChange={(event) => onChange({ model_provider: providerId, model: event.target.value, effort: "" })}>
+        onChange={(event) => onChange({ executor_backend: backend, model_provider: providerId, model: event.target.value, effort: "" })}>
         <option value="">{provider?.default_model ? `${provider.default_model} (default)` : query.isError ? "未能读取默认模型" : "加载中…"}</option>
         {value.model && !selected && <option value={value.model}>{value.model}</option>}
         {models.map((model) => <option key={model.model} value={model.model}>{model.displayName}</option>)}
@@ -46,8 +64,9 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
           <option key={effort.reasoningEffort} value={effort.reasoningEffort}>{effort.reasoningEffort}</option>
         ))}
       </select></label>
-      <span className="muted">{hint ?? (legacy ? "旧对话的服务商将在续办时确认" : lockProvider ? "切换服务商需新建对话" : "服务商在本对话内固定")}</span>
-      <button type="button" className="btn" disabled={query.isFetching} onClick={() => void query.refetch()}>刷新模型</button>
+      <span className="muted">{hint ?? (legacy ? "旧对话的服务商将在续办时确认" : lockProvider ? "切换执行后端或服务商需新建对话" : "执行后端和服务商在本对话内固定")}</span>
+      <button type="button" className="btn" disabled={query.isFetching} onClick={() => { void query.refetch(); if (!lockProvider) void executors.refetch(); }}>刷新模型</button>
+      {executors.isError && <span className="error">执行后端列表加载失败：{String(executors.error)}</span>}
       {query.isError && <span className="error">模型列表加载失败：{String(query.error)}</span>}
       {query.data?.errors.map((error) => <span className="error" key={error.provider}>{error.provider}：{error.message}</span>)}
     </div>

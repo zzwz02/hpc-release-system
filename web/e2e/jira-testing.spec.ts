@@ -127,6 +127,8 @@ test("batch selection, AI verdict, optional review and foldable process share on
   await launch(page);
   expect((await posting).postDataJSON().case_ids).toHaveLength(2);
   await expect(rows(page)).toHaveCount(2, { timeout: 20000 });
+  await expect(page.getByRole("columnheader", { name: "执行后端", exact: true })).toBeVisible();
+  await expect(rows(page).getByRole("cell", { name: "Codex", exact: true })).toHaveCount(2);
   await expect(page.locator(".test-run-review")).toHaveText(["通过 · AI", "通过 · AI"], { timeout: 20000 });
   await expect(page.locator('.test-suite-meta')).toContainText("2 个用例 · 已完成");
   await expect(page.getByRole('table', { name: '批次记录' })).toHaveCount(0);
@@ -180,12 +182,14 @@ test("batch selection, AI verdict, optional review and foldable process share on
   await page.goto(`${base}/jira-agent?view=testing&tab=records&case=${first.id}`);
   await expect(detail(page)).toHaveCount(0);
   await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).getByRole("cell", { name: "Codex", exact: true })).toBeVisible();
   await expect(page.locator('.test-sidebar-case.selected')).toContainText('批量甲');
   await expect(page.getByRole('region', { name: '用例详情' }).getByRole('heading', { name: '批量甲', exact: true })).toBeVisible();
   await openRun(page);
   await expect(page.locator(".test-process")).not.toHaveAttribute("open");
   await page.getByRole('button', { name: '测试记录', exact: true }).click();
   await expect(page.getByRole('table', { name: '批次记录' })).toBeVisible();
+  await expect(page.getByRole('table', { name: '批次记录' }).getByRole("cell", { name: "Codex", exact: true }).first()).toBeVisible();
   await expect(detail(page)).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: '测试用例' })).toBeVisible();
   await page.locator('.test-case-button').filter({ hasText: '批量乙' }).click();

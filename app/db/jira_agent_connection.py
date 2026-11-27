@@ -315,6 +315,7 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
                 REFERENCES jira_agent_preflights(id)
         );
     """)
+    _ensure_column(conn, "jira_agent_conversations", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS jira_agent_comment_drafts (
             turn_id TEXT PRIMARY KEY REFERENCES jira_agent_turns(id) ON DELETE CASCADE,
@@ -472,6 +473,8 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jira_agent_conversations", "source_kind", "TEXT NOT NULL DEFAULT 'jira'")
     from app.repositories.jira_testing_repo import initialize
     initialize(conn)
+    from app.repositories import jira_usage_repo
+    jira_usage_repo.initialize(conn)
     # A user-given machine needs a fresh key upload on every hand-over.
     conn.execute("DROP TABLE IF EXISTS jira_agent_ssh_keys")
     from app.repositories.jira_agent_repo import backfill_issue_locks

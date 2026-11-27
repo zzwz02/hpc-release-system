@@ -8,7 +8,8 @@ from pathlib import Path, PurePosixPath
 
 from app.api.errors import ApiError
 from app.domain import jira_testing as domain, jira_agent
-from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
+from app.integrations import jira_executor
+from app.integrations.codex_app_server import CodexAppServerError
 from app.repositories import jira_agent_repo as agent
 from app.services import jira_agent_runner as execution
 from app.timeutil import beijing_timestamp
@@ -36,7 +37,8 @@ async def _source(cid, expected=''):
         if not group:
             raise ApiError(409, '原分析服务配置不可用')
         records = agent.list_files(conn, cid)
-    async with CodexAppServerClient(group.ws_url, group.ws_token) as client:
+    group = jira_executor.for_conversation(group, conversation)
+    async with jira_executor.create_client(group, workspace=conversation["workspace"]) as client:
         raw = await client.read_file(conversation['workspace'] + '/issue.json')
         if len(raw) > domain.MAX_BYTES:
             raise ValueError('工单快照过大')

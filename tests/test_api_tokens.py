@@ -130,6 +130,22 @@ def test_bearer_errors_do_not_fallback_to_browser_cookie(client):
     assert client.get("/api/apps/owner-lookup?git_url=a&branch=b").status_code == 200
 
 
+def test_owner_lookup_uses_configured_session_cookie(client, tmp_path, monkeypatch):
+    from app.config import settings
+
+    conf = tmp_path / "cookies.conf"
+    conf.write_text("[auth]\nSESSION_COOKIE_NAME = site_session\n")
+    monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    path = "/api/apps/owner-lookup?git_url=a&branch=b"
+    assert client.get(path).status_code == 401
+    client.cookies.set("site_session", "owner-cookie")
+    assert client.get(path).status_code == 200
+    assert client.get(path, headers=bearer("rsapi_invalid")).status_code == 401
+    created = issue(client)
+    client.cookies.clear()
+    assert client.get(path, headers=bearer(created["token"])).status_code == 200
+
+
 def test_management_csrf_limits_validation_and_schema_upgrade(client, temp_db):
     assert client.post("/api/account/tokens", headers={"Origin": "https://evil.example"}, json={"name": "bad"}).status_code == 403
     for body in ({"name": ""}, {"name": "a" * 61}, {"name": "x", "username": "rm"}):

@@ -12,12 +12,13 @@ import hashlib
 import json
 import posixpath
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, ValidationError
 
 from app import runtime_config
+from app.domain.jira_result import validate_assistance
 from app.domain.jira_format import (
     _MONOSPACE, _outside_macros, format_jira_comment, jira_monospace_spacing,
 )
@@ -168,16 +169,65 @@ class AgentGroup:
     # Provider -> absolute Codex model catalog path on server B.
     model_catalogs: tuple[tuple[str, str], ...] = ()
     dataset_policy: dict = field(default_factory=dict)
+    # Empty legacy config means Codex; new deployments specify this explicitly.
+    executor_backend: str = "codex"
+    opencode_url: str = ""
+    opencode_agent: str = ""
+    opencode_provider: str = ""
+    opencode_auth_type: str = ""
+    opencode_token: str = field(default="", repr=False)
+    opencode_username: str = ""
+    opencode_password: str = field(default="", repr=False)
+    opencode_ca_file: str = ""
+    executors: tuple[AgentGroup, ...] = field(default=(), repr=False, compare=False)
     model_provider: str = ""
 
+    @property
+    def endpoint(self) -> str:
+        return self.opencode_url if self.executor_backend == "opencode" else self.ws_url
 
-def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, AgentGroup]:
+
+def groups_from_sections(sections: dict[str, dict[str, str]],
+                         executor_sections: dict[str, dict[str, str]] | None = None) -> dict[str, AgentGroup]:
     """Build groups from the [jira_agent:<group>] sections, one per digital employee.
 
     MODEL_PROVIDER, MODEL, COMPONENTS, JIRA_MEMBERS_GROUP and SSH_KEY_PATH are optional (empty
     switches that feature off); every other key is required.
     """
     from app.domain.jira_execution import dataset_policy
+    if executor_sections:
+        # Business policy stays on the group; connection fields never leak from
+        # one backend's profile into the other backend's profile.
+        execution_keys = {
+            'EXECUTOR_BACKEND', 'CODEX_WS_URL', 'CODEX_WS_TOKEN', 'WORKSPACE_ROOT',
+            'SSH_KEY_PATH', 'MODEL_PROVIDER', 'MODEL', 'MODEL_CATALOGS', 'OPENCODE_URL', 'OPENCODE_AGENT',
+            'OPENCODE_PROVIDER', 'OPENCODE_AUTH_TYPE', 'OPENCODE_TOKEN',
+            'OPENCODE_USERNAME', 'OPENCODE_PASSWORD', 'OPENCODE_CA_FILE',
+        }
+        profiles: dict[str, dict[str, AgentGroup]] = {}
+        for profile, values in executor_sections.items():
+            group_name, separator, backend = profile.rpartition(':')
+            where = runtime_config.EXECUTOR_PREFIX + profile
+            if not separator or group_name not in sections or backend not in {'codex', 'opencode'}:
+                raise runtime_config.ConfigError(f'无效执行配置 [{where}]')
+            if set(values) - (execution_keys - {'EXECUTOR_BACKEND'}):
+                raise runtime_config.ConfigError(f'[{where}] 只能配置连接、工作目录、SSH 和模型字段')
+            runtime_config.required(where, values, 'WORKSPACE_ROOT')
+            common = {k: v for k, v in sections[group_name].items() if k not in execution_keys}
+            try:
+                configured = groups_from_sections({group_name: {**common, **values, 'EXECUTOR_BACKEND': backend}})[group_name]
+            except runtime_config.ConfigError as exc:
+                raise runtime_config.ConfigError(str(exc).replace(runtime_config.AGENT_GROUP_PREFIX + group_name, where)) from exc
+            profiles.setdefault(group_name, {})[backend] = configured
+        result = {}
+        for name, values in sections.items():
+            default = values.get('EXECUTOR_BACKEND') or 'codex'
+            available = profiles.get(name, {})
+            if default not in available:
+                available[default] = groups_from_sections({name: values})[name]
+            primary = available[default]
+            result[name] = replace(primary, executors=tuple(available.values()))
+        return result
     groups: dict[str, AgentGroup] = {}
     for name, values in sections.items():
         where = f"{runtime_config.AGENT_GROUP_PREFIX}{name}"
@@ -204,8 +254,42 @@ def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, Agent
             raise runtime_config.ConfigError(
                 f"release_system.conf [{where}] MODEL_CATALOGS 必须是 provider 到 B 上绝对路径的 JSON 对象"
             ) from exc
-        ws_url = runtime_config.required(where, values, "CODEX_WS_URL")
-        validate_ws_url(ws_url, where)
+        backend = values.get("EXECUTOR_BACKEND") or "codex"
+        if backend not in {"codex", "opencode"}:
+            raise runtime_config.ConfigError(f"release_system.conf [{where}] EXECUTOR_BACKEND 必须是 codex 或 opencode")
+        ws_url = values.get("CODEX_WS_URL", "")
+        ws_token = values.get("CODEX_WS_TOKEN", "")
+        opencode = {}
+        if backend == "codex":
+            ws_url = runtime_config.required(where, values, "CODEX_WS_URL")
+            ws_token = runtime_config.required(where, values, "CODEX_WS_TOKEN")
+        else:
+            endpoint = runtime_config.required(where, values, "OPENCODE_URL")
+            try:
+                parsed = urlsplit(endpoint)
+                valid = (parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username
+                         and not parsed.password and not parsed.query and not parsed.fragment
+                         and not any(c.isspace() for c in endpoint)
+                         and (parsed.port is None or 0 < parsed.port <= 65535))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OPENCODE_URL 必须是 HTTPS 地址且不含凭据、查询或片段")
+            auth = runtime_config.required(where, values, "OPENCODE_AUTH_TYPE")
+            if auth not in {"basic", "bearer"}:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OPENCODE_AUTH_TYPE 必须是 basic 或 bearer")
+            opencode = dict(opencode_url=endpoint.rstrip("/"), opencode_auth_type=auth,
+                opencode_agent=runtime_config.required(where, values, "OPENCODE_AGENT"),
+                opencode_provider=runtime_config.required(where, values, "OPENCODE_PROVIDER"),
+                opencode_token=runtime_config.required(where, values, "OPENCODE_TOKEN") if auth == "bearer" else "",
+                opencode_username=runtime_config.required(where, values, "OPENCODE_USERNAME") if auth == "basic" else "",
+                opencode_password=runtime_config.required(where, values, "OPENCODE_PASSWORD") if auth == "basic" else "",
+                opencode_ca_file=values.get("OPENCODE_CA_FILE", ""))
+            runtime_config.required(where, values, "MODEL")
+            if catalogs:
+                raise runtime_config.ConfigError(f"release_system.conf [{where}] OpenCode 使用原生模型目录，不能配置 MODEL_CATALOGS")
+        if ws_url:
+            validate_ws_url(ws_url, where)
         timeout = runtime_config.required_int(where, values, "TURN_TIMEOUT_SECONDS")
         if timeout <= 0:
             raise runtime_config.ConfigError(f"release_system.conf [{where}] TURN_TIMEOUT_SECONDS 必须大于 0")
@@ -213,7 +297,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]]) -> dict[str, Agent
             name=name,
             display_name=runtime_config.required(where, values, "DISPLAY_NAME"),
             ws_url=ws_url,
-            ws_token=runtime_config.required(where, values, "CODEX_WS_TOKEN"),
+            ws_token=ws_token, executor_backend=backend, **opencode,
             workspace_root=root,
             components=tuple(
                 c.strip() for c in values.get("COMPONENTS", "").split(",") if c.strip()
@@ -598,8 +682,8 @@ def parse_submitted_result(arguments: object, schema: dict, *, flat: bool = Fals
     return parse_result(json.dumps(arguments, ensure_ascii=False))
 
 
-def parse_result(text: str) -> dict:
-    """Parse the final agent message constrained by RESULT_SCHEMA."""
+def parse_result(text: str, *, schema: dict | None = None) -> dict:
+    """Validate the turn's output schema before applying business rules."""
     raw = (text or "").strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.S)
     if fenced:
@@ -608,6 +692,12 @@ def parse_result(text: str) -> dict:
         data = json.loads(raw)
     except ValueError as exc:
         raise ValueError("agent 最终输出不是有效的 JSON 结构化结论") from exc
+    if schema is not None:
+        try:
+            Draft202012Validator(schema).validate(data)
+        except ValidationError as exc:
+            path = '.'.join(str(part) for part in exc.absolute_path) or '$'
+            raise ValueError(f"{path}: {exc.message[:500]}") from exc
     if not isinstance(data, dict) or data.get("conclusion") not in CONCLUSIONS:
         raise ValueError("agent 结构化结论缺少有效的 conclusion")
     conclusion = data["conclusion"]
@@ -616,22 +706,7 @@ def parse_result(text: str) -> dict:
         raise ValueError("agent 结构化结论缺少有效的 action_required")
     if action not in ALLOWED_ACTIONS[conclusion]:
         raise ValueError(f"conclusion={conclusion} 与 action_required={action} 不匹配")
-    assistance = data.get("assistance")
-    if not isinstance(assistance, dict):
-        raise ValueError("agent 结构化结论缺少 assistance")
-    # Handoff details have dedicated fields. Clearing redundant assistance is
-    # deterministic and avoids failing completed analysis over presentation.
-    if action == "needs_handoff":
-        assistance = {"current_issue": "", "owner": "", "request": ""}
-        data["assistance"] = assistance
-    details = [
-        str(assistance.get(key) or "").strip()
-        for key in ("current_issue", "owner", "request")
-    ]
-    if action in {"needs_info", "needs_help"} and not all(details):
-        raise ValueError("需要补充或协助时，assistance 必须写清当前问题、提供方和具体请求")
-    if action not in {"needs_info", "needs_help"} and any(details):
-        raise ValueError("只有需要补充或协助时才填写 assistance")
+    validate_assistance(data)
     if conclusion == "cannot_reproduce" and (data.get("reproduction") or {}).get("reproduced"):
         raise ValueError("cannot_reproduce 与 reproduction.reproduced=true 不匹配")
     if conclusion == "reproduced" and not (data.get("reproduction") or {}).get("reproduced"):

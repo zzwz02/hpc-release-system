@@ -143,12 +143,11 @@ def print_json_response(response: Response) -> int:
         try:
             return emit_json(response_to_json(response))
         except ValueError:
-            print(response.text)
-            return 0
+            print("响应不是有效的 JSON；未输出原始响应内容", file=sys.stderr)
+            return 1
 
-    print(f"请求失败: HTTP {response.status_code}", file=sys.stderr)
-    if response.text:
-        print(response.text, file=sys.stderr)
+    # Error bodies can contain request details or private issue content.
+    print(f"请求失败: HTTP {response.status_code}；未输出原始响应内容", file=sys.stderr)
     return 1
 
 

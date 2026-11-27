@@ -10,8 +10,9 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Generator
 
-from fastapi import Cookie, Depends
+from fastapi import Depends, Request
 
+from app import runtime_config
 from app.api.errors import AuthzError
 from app.config import settings
 from app.db.assistant_connection import connect_assistant
@@ -47,8 +48,16 @@ def get_assistant_db() -> Generator[sqlite3.Connection, None, None]:
         conn.close()
 
 
+def get_session_token(
+    request: Request,
+    cookie_name: str = Depends(runtime_config.session_cookie_name),
+) -> str | None:
+    """Read only this deployment's cookie; never fall back to another name."""
+    return request.cookies.get(cookie_name)
+
+
 def require_login(
-    hpc_session: str | None = Cookie(default=None),
+    session_token: str | None = Depends(get_session_token),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     """Return the session user dict or raise 401.
@@ -56,8 +65,8 @@ def require_login(
     Mirrors server.py current_user(required=True): reads cookie →
     sessions_repo.get_session → raises PermissionError (→ 401) if no match.
     """
-    if hpc_session:
-        user = sessions_repo.get_session(conn, hpc_session)
+    if session_token:
+        user = sessions_repo.get_session(conn, session_token)
         if user:
             return user
     raise PermissionError("Login required")

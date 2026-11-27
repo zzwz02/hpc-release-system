@@ -8,7 +8,7 @@ from app.timeutil import beijing_timestamp
 
 
 async def capture(group: str) -> dict:
-    config = jira_agent.groups_from_sections(runtime_config.agent_group_sections()).get(group)
+    config = jira_agent.groups_from_sections(*runtime_config.agent_execution_sections()).get(group)
     if config is None:
         raise ValueError('未配置对应分析服务，无法采集实际 skill')
     return await knowledge_service.capture(config)

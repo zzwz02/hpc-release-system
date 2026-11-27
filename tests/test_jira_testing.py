@@ -237,25 +237,28 @@ def test_custom_machine_uses_verified_session_and_empty_list_allows_only_custom(
     assert f'用户指定的机器 `ssh {target}`' in prompt and SYSTEM_MACHINE not in prompt
 
 
-def test_auto_and_custom_runs_serialize_overlapping_hosts_only(setup, monkeypatch):
+def test_auto_and_custom_runs_share_hosts_with_bounded_parallelism(setup, monkeypatch):
     from app.config import settings
-    monkeypatch.setattr(settings, "jira_testing_max_concurrent", 5)
+    monkeypatch.setattr(settings, "jira_testing_max_concurrent", 2)
     env, root, body, case = setup
     _write_conf(env.conf, env.fake.url, max_concurrent=5)
-    env.fake.plans = ['hold', 'complete', 'complete']
+    env.fake.plans = ['hold', 'hold', 'complete']
     first = start(env, case)['runs'][0]['conversation_id']
     _wait(env, first, lambda detail: detail['conversation']['phase'] == 'running')
-    # A different login on the same host still conflicts with the auto run.
+    # A shared candidate host no longer serializes whole analyses. GPU work
+    # still follows the knowledge pack's resource checks and host-side locks.
     target = 'tester@' + SYSTEM_MACHINE.split('@')[1]
     second = start(env, case, machine=target, ssh_key_session_id=_upload_key(env, target))['runs'][0]['conversation_id']
-    other = 'tester@10.0.0.99'
-    third = start(env, case, machine=other, ssh_key_session_id=_upload_key(env, other))['runs'][0]['conversation_id']
-    assert _wait(env, third, _done)['turns'][0]['status'] == 'completed'
-    assert _detail(env, second)['turns'][0]['status'] == 'queued'
+    _wait(env, second, lambda detail: detail['conversation']['phase'] == 'running')
+    third = start(env, case)['runs'][0]['conversation_id']
+    assert _detail(env, third)['turns'][0]['status'] == 'queued'
     assert env.fake.turns == 2
     env.client.post(f'/api/jira-agent/conversations/{first}/cancel')
     _wait(env, first, _done)
-    assert _wait(env, second, _done)['turns'][0]['status'] == 'completed'
+    assert _wait(env, third, _done)['turns'][0]['status'] == 'completed'
+    assert _detail(env, second)['turns'][0]['status'] == 'running'
+    env.client.post(f'/api/jira-agent/conversations/{second}/cancel')
+    _wait(env, second, _done)
 
 
 def test_separate_starts_are_isolated_frozen_and_never_touch_jira(setup, monkeypatch):
@@ -420,6 +423,10 @@ def test_pack_resources_and_scripts_are_preserved(setup):
     detail = _wait(env, batch['runs'][0]['conversation_id'], _done)
     assert detail['turns'][0]['status'] == 'completed'
     workspace = detail['conversation']['workspace']
+    progress = [e for e in detail['events'] if e['payload'].get('phase') == 'preparing']
+    assert len(progress) == 1
+    assert progress[0]['payload']['text'] == '测试输入与知识包准备完成，正在启动模型'
+    assert progress[0]['rev'] > progress[0]['seq']
     assert env.fake.files[f'{workspace}/{resource}'] == b'{"required":true}'
     assert ['chmod', 'u+x', '--', f'{workspace}/{script}'] in [item['command'] for item in env.fake.params('command/exec')]
 

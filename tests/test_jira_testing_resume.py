@@ -19,7 +19,7 @@ def resume(env, cid, turn):
 def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(grading_setup, monkeypatch, plan):
     env, peer, root, body, case = grading_setup
     calls = forbid_jira(monkeypatch)
-    env.fake.plans = [plan]
+    env.fake.plans = [plan] * (2 if plan == 'invalid_result' else 1)
     batch = suite(env, [case['id']])
     value = wait_suite(env, batch['id'], lambda s: not s['active'])
     run = value['entries'][0]['batch']['runs'][0]
@@ -48,7 +48,7 @@ def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(gra
     assert completed['turns'][1]['status'] == 'completed'
     assert completed['conversation']['thread_id'] == initial['conversation']['thread_id']
     assert completed['conversation']['workspace'] == initial['conversation']['workspace']
-    assert env.fake.threads == 1 and env.fake.turns == 2
+    assert env.fake.threads == 1 and env.fake.turns == (3 if plan == 'invalid_result' else 2)
     assert len(env.fake.params('fs/writeFile')) == writes
     assert result['snapshot'] == previous['snapshot']
     assert result['id'] != previous['id']
@@ -56,6 +56,9 @@ def test_manual_resume_preserves_context_and_regrades_without_duplicate_runs(gra
     assert final['model'] == 'tested-model'
     assert final['outputSchema'] == env.fake.params('turn/start')[0]['outputSchema']
     assert '不重复启动' in json.dumps(final, ensure_ascii=False)
+    prompt = final['input'][0]['text']
+    assert failed['error'] in prompt
+    assert ('不重复已完成的实验' in prompt) == (plan == 'invalid_result')
     assert 'REVIEW_ONLY_CRITERIA' not in json.dumps(final)
     assert 'SECRET_REFERENCE_RESULT' not in json.dumps(final)
     assert not calls and not env.jira.comments
@@ -119,7 +122,70 @@ def test_resume_permissions_cancellation_and_stale_requests(setup):
     assert env.client.post(f'/api/jira-agent/conversations/{cid}/cancel').status_code == 200
     done = _wait(env, cid, _done)
     assert done['turns'][-1]['status'] == 'cancelled'
-    assert resume(env, cid, done['turns'][-1]).status_code == 409
+    cancelled = done['turns'][-1]
+    env.as_user('alice')
+    assert resume(env, cid, cancelled).status_code == 403
+    env.as_user('carol')
+    env.fake.plans = ['complete']
+    response = resume(env, cid, cancelled)
+    assert response.status_code == 200, response.text
+    assert resume(env, cid, cancelled).json() == response.json()
+    completed = _wait(env, cid, _done)
+    assert completed['turns'][:-1] == done['turns']
+    assert completed['turns'][-1]['status'] == 'completed'
+    assert completed['conversation']['thread_id'] == done['conversation']['thread_id']
+    assert env.fake.threads == 1 and env.fake.turns == 3
+    prompt = env.fake.params('turn/start')[-1]['input'][0]['text']
+    assert '现按用户要求继续执行' in prompt and '不重复启动' in prompt
+    assert '模型调用或响应处理错误' not in prompt
+
+
+@pytest.mark.parametrize('has_session', [False, True])
+def test_stopped_queued_test_or_continuation_recovers_only_when_requested(grading_setup, monkeypatch, has_session):
+    env, _, root, _, case = grading_setup
+    schedule = runner.runner._schedule_once
+    if has_session:
+        env.fake.plans = ['stream_error']
+    else:
+        monkeypatch.setattr(runner.runner, '_schedule_once', lambda: None)
+    submitted = suite(env, [case['id']])
+    value = wait_suite(env, submitted['id'], lambda s: bool(s['entries'][0]['batch']))
+    cid = value['entries'][0]['batch']['runs'][0]['conversation_id']
+    if has_session:
+        failed = _wait(env, cid, _done)['turns'][-1]
+        wait_eval(env, cid, 'skipped')
+        monkeypatch.setattr(runner.runner, '_schedule_once', lambda: None)
+        assert resume(env, cid, failed).status_code == 200
+    response = env.client.post(BASE + f'/suites/{submitted["id"]}/stop')
+    assert response.status_code == 200, response.text
+    stopped = _wait(env, cid, _done)
+    cancelled = stopped['turns'][-1]
+    assert cancelled['status'] == 'cancelled' and not cancelled['started_at']
+    assert not cancelled['codex_turn_id']
+    wait_eval(env, cid, 'skipped')
+    record = env.client.get(BASE + '/suites/' + submitted['id']).json()['entries'][0]['batch']
+    assert record['runs'][0]['can_resume'] == has_session
+    assert record['runs'][0]['can_retry_start'] != has_session
+    assert env.fake.turns == (1 if has_session else 0)
+    original_skill = (root / 'AGENTS.md').read_bytes()
+    (root / 'AGENTS.md').write_text('updated after cancellation')
+    response = resume(env, cid, cancelled)
+    assert response.status_code == 200, response.text
+    assert resume(env, cid, cancelled).json() == response.json()
+    monkeypatch.setattr(runner.runner, '_schedule_once', schedule)
+    runner.runner.wake()
+    completed = _wait(env, cid, _done)
+    assert completed['turns'][:-1] == stopped['turns']
+    assert completed['turns'][-1]['status'] == 'completed', completed['turns'][-1]
+    assert completed['conversation']['workspace'] == stopped['conversation']['workspace']
+    if has_session:
+        assert completed['conversation']['thread_id'] == stopped['conversation']['thread_id']
+    assert env.fake.threads == 1 and env.fake.turns == (2 if has_session else 1)
+    assert env.fake.files[completed['conversation']['workspace'] + '/AGENTS.md'] == original_skill
+    assert wait_eval(env, cid)['result']['decision'] == 'pass'
+    final = wait_suite(env, submitted['id'], lambda s: not s['active'])
+    assert final['total'] == 1 and final['counts'] == {'pass': 1}
+    assert final['entries'][0]['batch']['config'] == record['config']
 
 
 def test_non_model_failure_cannot_be_resumed(setup):
@@ -163,3 +229,125 @@ def test_repeated_manual_recovery_keeps_all_failures_and_one_summary(grading_set
     run = value['entries'][0]['batch']['runs'][0]
     assert run['resume_count'] == 2
     assert len(_wait(env, cid, _done)['turns']) == 3
+
+
+def startup_failure(setup, monkeypatch, **options):
+    from app.integrations import jira_executor
+    from app.integrations.codex_app_server import CodexTransportError
+    env, root, body, case = setup
+    original = jira_executor.create_client
+    fault = {'enabled': True}
+    def create(group, *, workspace='', **kwargs):
+        client = original(group, workspace=workspace, **kwargs)
+        if workspace and fault['enabled']:
+            async def unavailable():
+                raise CodexTransportError('执行服务网络请求失败：ConnectError')
+            client.connect = unavailable
+        return client
+    monkeypatch.setattr(jira_executor, 'create_client', create)
+    monkeypatch.setattr(runner, '_RECOVERY_BACKOFF_SECONDS', .01)
+    cid = start(env, case, **options)['runs'][0]['conversation_id']
+    detail = _wait(env, cid, _done)
+    assert detail['turns'][-1]['failure_kind'] == 'startup'
+    assert '网站重启' not in detail['turns'][-1]['error']
+    assert '可重试启动' in detail['turns'][-1]['error']
+    assert not detail['conversation']['thread_id'] and env.fake.turns == 0
+    return env, cid, fault
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_retry_start_keeps_snapshot_failure_and_idempotency(setup, monkeypatch, legacy):
+    env, root, _, case = setup
+    calls = forbid_jira(monkeypatch)
+    original_skill = (root / 'AGENTS.md').read_bytes()
+    env, cid, fault = startup_failure(setup, monkeypatch)
+    initial = _wait(env, cid, _done)
+    failed = initial['turns'][-1]
+    if legacy:
+        with runner.open_db() as conn, transaction(conn):
+            agent.update_turn(conn, failed['id'], status='interrupted', failure_kind='model',
+                              error='网站重启后未能重新接管本轮（OpenCode 网络请求失败：ConnectError）；发送消息可继续处理')
+        failed = _wait(env, cid, _done)['turns'][-1]
+    batches_url = BASE + f'/cases/{case["id"]}/batches'
+    before = env.client.get(batches_url).json()['batches'][0]
+    assert before['runs'][0]['can_retry_start'] and not before['runs'][0]['can_resume']
+    (root / 'AGENTS.md').write_text('changed after first failure')
+    with runner.open_db() as conn, transaction(conn):
+        agent.create_machine(conn, agent_group='HPC', ssh_target='new@192.0.2.123',
+                             description='Not in original test scope', created_by='carol')
+    fault['enabled'] = False
+    request = resume(env, cid, failed)
+    assert request.status_code == 200, request.text
+    assert resume(env, cid, failed).json() == request.json()
+    done = _wait(env, cid, _done)
+    assert len(done['turns']) == 2 and done['turns'][0] == failed
+    assert done['turns'][-1]['status'] == 'completed'
+    assert done['conversation']['workspace'] == initial['conversation']['workspace']
+    assert env.fake.turns == env.fake.threads == 1
+    workspace = done['conversation']['workspace']
+    assert env.fake.files[workspace + '/AGENTS.md'] == original_skill
+    assert env.fake.files[workspace + '/uploads/input.txt'] == b'original input'
+    assert 'new@192.0.2.123' not in done['turns'][-1]['execution_snapshot']['available_targets']
+    after = env.client.get(batches_url).json()['batches']
+    assert len(after) == len(after[0]['runs']) == 1
+    assert after[0]['config'] == before['config']
+    assert not after[0]['runs'][0]['can_retry_start']
+    assert not calls and not env.jira.comments
+
+
+def test_retry_start_can_fail_again_and_preserves_each_attempt(setup, monkeypatch):
+    env, cid, fault = startup_failure(setup, monkeypatch)
+    first = _wait(env, cid, _done)['turns'][-1]
+    assert resume(env, cid, first).status_code == 200
+    second = _wait(env, cid, _done)['turns'][-1]
+    assert second['status'] == 'failed' and second['failure_kind'] == 'startup'
+    assert resume(env, cid, first).json()['turn_id'] == second['id']
+    assert env.fake.turns == env.fake.threads == 0
+    fault['enabled'] = False
+    assert resume(env, cid, second).status_code == 200
+    done = _wait(env, cid, _done)
+    assert len(done['turns']) == 3 and done['turns'][-1]['status'] == 'completed'
+    assert env.fake.turns == env.fake.threads == 1
+
+
+def test_retry_start_rechecks_permissions_and_refuses_lost_executed_session(setup, monkeypatch):
+    env, cid, fault = startup_failure(setup, monkeypatch)
+    failed = _wait(env, cid, _done)['turns'][-1]
+    env.as_user('alice')
+    assert resume(env, cid, failed).status_code == 403
+    env.as_user('carol')
+    assert resume(env, cid, {'id': 'old-request'}).status_code == 409
+    with runner.open_db() as conn, transaction(conn):
+        agent.update_turn(conn, failed['id'], codex_turn_id='previously-executed')
+    assert resume(env, cid, failed).status_code == 409
+    with runner.open_db() as conn, transaction(conn):
+        agent.update_turn(conn, failed['id'], status='cancelled')
+    assert resume(env, cid, failed).status_code == 409
+    with runner.open_db() as conn, transaction(conn):
+        agent.update_turn(conn, failed['id'], status='failed')
+        conn.execute("UPDATE jira_agent_conversations SET status='closed' WHERE id=?", (cid,))
+    assert resume(env, cid, failed).status_code == 409
+    assert env.fake.turns == env.fake.threads == 0
+
+
+def test_site_restart_after_retry_creates_empty_session_does_not_duplicate_execution(setup, monkeypatch):
+    import asyncio
+    from app.integrations.codex_app_server import CodexAppServerClient
+    env, cid, fault = startup_failure(setup, monkeypatch)
+    failed = _wait(env, cid, _done)['turns'][-1]
+    original = CodexAppServerClient.start_turn
+    async def before_send(self, *args, **kwargs):
+        await asyncio.Event().wait()
+    monkeypatch.setattr(CodexAppServerClient, 'start_turn', before_send)
+    fault['enabled'] = False
+    assert resume(env, cid, failed).status_code == 200
+    active = _wait(env, cid, lambda d: d['conversation']['phase'] == 'starting')
+    sid = active['conversation']['thread_id']
+    assert sid and env.fake.threads == 1 and env.fake.turns == 0
+    env.stop_site()
+    monkeypatch.setattr(CodexAppServerClient, 'start_turn', original)
+    env.start_site()
+    done = _wait(env, cid, _done)
+    assert done['turns'][-1]['status'] == 'completed', done['turns'][-1]
+    assert done['conversation']['thread_id'] == sid
+    assert env.fake.threads == env.fake.turns == 1

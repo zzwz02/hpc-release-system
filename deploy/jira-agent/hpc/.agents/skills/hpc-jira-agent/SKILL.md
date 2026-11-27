@@ -1,5 +1,6 @@
 ---
 name: hpc-jira-agent
+compatibility: Requires Python 3.10+, PyYAML, Bash, OpenSSH and Linux/POSIX tools; standalone Jira clients in full source packages additionally require requests; network access is required for task-authorized SSH hosts, approved source/SDK/image/release services, and the separately authorized standalone Jira clients; website mode delegates Jira access to the website. GPU profiling additionally needs the target MACA SDK.
 description: 处理指定 HPC Jira：读取要求，复现并定位构建、运行、正确性和性能问题；在授权范围内修复验证或交接，也支持应用适配与优化。
 ---
 

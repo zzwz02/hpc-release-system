@@ -766,6 +766,7 @@ function IssueView({
               <span>owner：{conversation.owner}</span>
               <span>交单人：{conversation.created_by}</span>
               <span>数字员工：{conversation.agent_group}</span>
+              <span>执行后端：{conversation.executor_backend === "opencode" ? "OpenCode" : "Codex"}</span>
               {conversation.model_provider && <span>服务商：{conversation.model_provider}</span>}
               <span>机器：{machineText(conversation)}</span>
               {conversation.latest_turn?.model && <span>模型：{conversation.latest_turn.model} · {conversation.latest_turn.effort}</span>}
@@ -789,7 +790,7 @@ function IssueView({
           {draft && open && (preview.can_handover && (!conversation?.risk_locked || isRM(user))) && (
             <p className="jira-agent-warning">
               {open.owner_is_assignee
-                ? `交给 agent 后，当前对话（${open.owner}）将结束并变为只读，新对话使用新的 Codex 会话和工作目录。`
+                ? `交给 agent 后，当前对话（${open.owner}）将结束并变为只读，新对话使用新的 agent 会话和工作目录。`
                 : `现有对话属于 ${open.owner}（assignee 已变更），交给 agent 后旧对话结束并新建对话。`}
             </p>
           )}
@@ -860,7 +861,7 @@ function HandoverComposer({ preview, onCreated }: { preview: IssuePreview; onCre
       && !(await confirmDialog({
         title: "交给 agent",
         body: open.owner_is_assignee
-          ? "当前对话将结束并变为只读（运行中会先中断），新对话使用新的 Codex 会话和工作目录。确认交给 agent？"
+          ? "当前对话将结束并变为只读（运行中会先中断），新对话使用新的 agent 会话和工作目录。确认交给 agent？"
           : `现有对话属于 ${open.owner}，将结束并新建对话。确认交给 agent？`,
         confirmText: "交给 agent",
       }))
@@ -917,7 +918,7 @@ function HandoverComposer({ preview, onCreated }: { preview: IssuePreview; onCre
         </AttachmentInput>
         {recovering && <p className="jira-agent-warning">{RECOVERING_TEXT}</p>}
       </div>
-      {uploading && machine?.mode === "custom" && <ExecutionPreflightDialog agentGroup={preview.agent_group} execution={machine}
+      {uploading && machine?.mode === "custom" && <ExecutionPreflightDialog key={selection.executor_backend} executorBackend={selection.executor_backend} agentGroup={preview.agent_group} execution={machine}
         context={{ kind: "jira", issue_key: preview.issue.key }} onReady={handover} onClose={() => setUploading(false)} />}
 
     </div>
@@ -967,6 +968,7 @@ export function ConversationBody({ id, onChanged, testing }: {
         if (
           response.conversation.state !== conversation.state
           || response.conversation.phase !== conversation.phase
+          || response.conversation.opencode_session_url !== conversation.opencode_session_url
           || after?.id !== before?.id
           || after?.status !== before?.status
           || after?.comment_status !== before?.comment_status
@@ -994,7 +996,11 @@ export function ConversationBody({ id, onChanged, testing }: {
     return <div className="panel empty">加载中...</div>;
   }
 
-  const timelineEvents = events.length ? events : detail.events;
+  const timelineEvents = (events.length ? events : detail.events).filter((event) => !event.item_id.startsWith("result-tool:"));
+  const nativeSessionLink = conversation.opencode_session_url && <div className="actions">
+    <a className="btn sm" href={conversation.opencode_session_url} target="_blank" rel="noopener noreferrer"
+      title="在新标签页查看此任务的 OpenCode 对话">在 OpenCode 中查看</a>
+  </div>;
   const latestTurn = conversation.latest_turn;
   const pendingTurn = ["queued", "running"].includes(conversation.state)
     && !timelineEvents.some((event) => event.turn_id === latestTurn?.id && event.kind === "result")
@@ -1043,10 +1049,17 @@ export function ConversationBody({ id, onChanged, testing }: {
     const files = detail.files.filter((file) => file.turn_id === turn?.id && file.source === "artifact");
     const inputs = detail.files.filter((file) => file.direction === "input");
     const pending = turn?.delivery_status === "collecting" || turn?.delivery_status === "incomplete";
+    const preparation = [...timelineEvents].reverse().find((item) => item.turn_id === turn?.id
+      && item.kind === "status" && item.payload.phase === "preparing");
+    const pendingText = conversation.state === "queued" ? "测试排队中，尚未开始执行。"
+      : conversation.phase === "preparing" ? String(preparation?.payload.text ?? "正在准备测试环境和输入文件。")
+      : conversation.phase === "starting" ? "测试准备完成，正在启动模型。"
+      : "agent 正在处理，尚未生成结论。";
     return <div className="test-conversation">
+      {nativeSessionLink}
       {turn?.comment_body && <CommentCard key={`comment-${turn.id}`} body={turn.comment_body} result={result} />}
       {result ? <ResultCard key={`result-${turn?.id}`} title="分析结论" result={result} files={files} pending={pending} showFiles={false} showStatus={!turn?.comment_body} foldEvidence fold />
-        : <p className="muted">{active ? "agent 正在处理，尚未生成结论。" : "本次测试没有生成分析结论。"}</p>}
+        : <p className="muted" role="status">{active ? pendingText : "本次测试没有生成分析结论。"}</p>}
       {pending && <DeliveryEvent turn={turn} canRetry={conversation.can_write || conversation.source_kind === "test"} onChanged={onChanged} />}
       {result && <section className="test-delivery"><h3>交付文件</h3>
         {files.length > 0 && <ResultFiles result={result} files={files} fold />}
@@ -1061,6 +1074,7 @@ export function ConversationBody({ id, onChanged, testing }: {
   }
   return (
     <>
+      {nativeSessionLink}
       {timeline}
       {conversation.can_write && <Composer conversation={conversation} limits={detail.upload_limits} onSent={onChanged} />}
     </>
@@ -1595,12 +1609,13 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
   const savedModel = conversation.latest_turn?.model || "";
   const savedEffort = conversation.latest_turn?.effort || "";
   const savedProvider = conversation.model_provider || "";
-  const [selection, setSelection] = useState<ModelSelection>({ model_provider: savedProvider, model: savedModel, effort: savedEffort });
+  const savedBackend = conversation.executor_backend || "codex";
+  const [selection, setSelection] = useState<ModelSelection>({ executor_backend: savedBackend, model_provider: savedProvider, model: savedModel, effort: savedEffort });
   const [modelChanged, setModelChanged] = useState(false);
   useEffect(() => {
-    setSelection({ model_provider: savedProvider, model: savedModel, effort: savedEffort });
+    setSelection({ executor_backend: savedBackend, model_provider: savedProvider, model: savedModel, effort: savedEffort });
     setModelChanged(false);
-  }, [conversation.id, savedProvider, savedModel, savedEffort]);
+  }, [conversation.id, savedBackend, savedProvider, savedModel, savedEffort]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const activeTurn = conversation.state === "running" || conversation.state === "queued"
@@ -1644,7 +1659,7 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <ModelChoice group={conversation.agent_group} value={selection} lockProvider onChange={(value) => { setSelection(value); setModelChanged(true); }} disabled={busy || Boolean(activeTurn) || recovering || delivering} />
+        <ModelChoice group={conversation.agent_group} conversationId={conversation.id} value={selection} lockProvider onChange={(value) => { setSelection(value); setModelChanged(true); }} disabled={busy || Boolean(activeTurn) || recovering || delivering} />
         <AttachmentInput files={attachments} onChange={setAttachments} limits={limits} disabled={busy || recovering || delivering}>
           <button
             type="button"

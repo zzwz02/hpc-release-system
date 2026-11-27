@@ -65,6 +65,7 @@ def run_checked(
     capture: bool = False,
     env: dict[str, str] | None = None,
     stdin=subprocess.DEVNULL,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
@@ -74,6 +75,7 @@ def run_checked(
         errors="replace",
         env=env,
         stdin=stdin,
+        timeout=timeout,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )

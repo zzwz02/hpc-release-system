@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from app.api.errors import ApiError
 from app.domain import jira_agent as domain
+from app.integrations import jira_executor
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
 from app.repositories.base import new_id
 from app.services.jira_agent_runner import load_groups
@@ -75,6 +76,7 @@ class KeySession:
         return {
             "id": self.id,
             "agent_group": self.group.name,
+            "executor_backend": self.group.executor_backend,
             "target": self.target,
             "fingerprint": self.fingerprint,
             "status": self.status,
@@ -85,11 +87,12 @@ class KeySession:
         }
 
 
-def _group(agent_group: str) -> domain.AgentGroup:
+def _group(agent_group: str, backend: str = "", user: dict | None = None) -> domain.AgentGroup:
     group = load_groups().get(agent_group)
     if group is None:
         raise ApiError(404, f"未配置数字员工组 {agent_group}")
-    return group
+    from app.services.jira_agent_service import execution_group
+    return execution_group(user or {}, group, backend)
 
 
 async def public_key(group: domain.AgentGroup) -> dict:
@@ -98,8 +101,8 @@ async def public_key(group: domain.AgentGroup) -> dict:
         raise ApiError(409, f"{group.display_name} 未配置 SSH_KEY_PATH（release_system.conf）")
     path = f"{group.ssh_key_path}.pub"
     try:
-        async with CodexAppServerClient(
-            group.ws_url, group.ws_token, open_timeout=5, request_timeout=15
+        async with jira_executor.create_client(
+            group, open_timeout=5, request_timeout=15
         ) as client:
             data = await client.read_file(path)
         info = domain.ssh_public_key_info(data.decode("utf-8", "replace"))
@@ -110,11 +113,12 @@ async def public_key(group: domain.AgentGroup) -> dict:
     return {**info, "path": path}
 
 
-async def key_info(agent_group: str) -> dict:
-    group = _group(agent_group)
+async def key_info(agent_group: str, executor_backend: str = "", user: dict | None = None) -> dict:
+    group = _group(agent_group, executor_backend, user)
     key = await public_key(group)
     return {
         "agent_group": group.name,
+        "executor_backend": group.executor_backend,
         "display_name": group.display_name,
         "fingerprint": key["fingerprint"],
         "comment": key["comment"],
@@ -139,8 +143,8 @@ class KeySessionManager:
             raise ApiError(404, "上传会话不存在或已过期")
         return session
 
-    async def start(self, user: dict, agent_group: str, target: str) -> dict:
-        group = _group(agent_group)
+    async def start(self, user: dict, agent_group: str, target: str, executor_backend: str = "") -> dict:
+        group = _group(agent_group, executor_backend, user)
         target = domain.parse_ssh_target(target)
         self._prune()
         if any(
@@ -149,7 +153,7 @@ class KeySessionManager:
         ):
             raise ApiError(409, "你已有一个进行中的上传会话，请先关闭它")
         key = await public_key(group)
-        client = CodexAppServerClient(group.ws_url, group.ws_token, open_timeout=5, request_timeout=30)
+        client = jira_executor.create_client(group, open_timeout=5, request_timeout=30)
         try:
             await client.connect()
             session = KeySession(
@@ -181,6 +185,9 @@ class KeySessionManager:
             session is None
             or session.username.casefold() != user["username"].casefold()
             or session.group.name != group.name
+            or session.group.executor_backend != group.executor_backend
+            or session.group.endpoint != group.endpoint
+            or session.key_path != group.ssh_key_path
             or session.target != target
             or session.status != "succeeded"
         ):

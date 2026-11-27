@@ -1,0 +1,104 @@
+import { test, expect } from "@playwright/test";
+const base = process.env.JIRA_TESTING_E2E_URL ?? "";
+test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires isolated testing site");
+const api = `${base}/api/jira-agent/testing`;
+
+test("compact scores, optional human review and reevaluation with frozen standards", async ({ page }) => {
+  test.setTimeout(90000);
+  expect((await page.request.post(`${base}/api/login`, { data: { username: "rm", password: "rm" } })).ok()).toBeTruthy();
+  const title = `评分验收 ${Date.now()}`;
+  const draft = { title, input: { issue: { key: "TEST-1", summary: title, description: "原始测试输入" }, note: "完成定位与验证", files: [] },
+    criteria: "定位异常调用\n交付验证程序", reference: "已知事实" };
+  const saved = await (await page.request.post(`${api}/cases`, { data: draft })).json();
+  expect(saved.id).toBeTruthy();
+  expect((await page.request.post(`${base}/api/_testing/plan?evaluation_plan=scored_blocked`)).ok()).toBeTruthy();
+  await page.goto(`${base}/jira-agent?view=testing`);
+  await page.getByLabel(`选择 ${title}`, { exact: true }).check();
+  await page.getByRole("button", { name: "开始测试", exact: true }).click();
+  const rows = page.getByRole("table", { name: "测试记录" }).locator("tbody tr");
+  await expect(rows.first()).toContainText("50/100", { timeout: 25000 });
+  await expect(rows.first().getByRole("button", { name: "重新测试", exact: true })).toBeEnabled();
+  await rows.first().getByRole("button", { name: "展开", exact: true }).click();
+  const detail = page.getByRole("region", { name: "测试详情", exact: true });
+  await expect(page.locator(".test-suite-summary .test-score-meta")).toHaveText("AI 均分 50");
+  await expect(detail.getByRole("button", { name: "重新测试", exact: true })).toBeEnabled();
+  await expect(detail.getByText("待判定 50 分", { exact: true })).toHaveCount(0);
+  const retest = detail.locator(".test-retest");
+  await expect(retest.getByText("恢复条件：恢复所需数据挂载后重测")).not.toBeVisible();
+  await retest.locator("summary").click();
+  await expect(retest.getByText("恢复条件：恢复所需数据挂载后重测")).toBeVisible();
+  await detail.locator(".test-evaluation > summary").click();
+  await expect(detail.locator(".test-criteria-table th")).toHaveCount(3);
+  await expect(detail.locator(".test-criteria-table")).toContainText("100 分 · 完全完成");
+  await detail.getByRole("button", { name: "查看依据 1", exact: true }).first().click();
+  await expect(page.getByRole("dialog", { name: "引用材料" }).locator("pre")).not.toBeEmpty();
+  await page.getByRole("dialog", { name: "引用材料" }).getByRole("button", { name: "关闭", exact: true }).click();
+  await detail.getByRole("button", { name: "人工评价", exact: true }).click();
+  await expect(detail.getByLabel("C2 完成程度")).toHaveCount(0);
+  await detail.getByRole("combobox", { name: "人工评价", exact: true }).selectOption("pass");
+  await detail.getByLabel("评价说明").fill("人工核查后确认两项满足");
+  await detail.getByRole("button", { name: "保存评价", exact: true }).click();
+  await expect(rows.first()).toContainText("通过 · 人工");
+  await expect(rows.first().locator(".test-score-cell")).toHaveText("50/100");
+  await expect(page.locator(".test-suite-summary .test-score-meta")).toHaveText("AI 均分 50");
+  await expect(detail.locator(".test-score-summary")).toContainText("AI 得分：50/100");
+  const batch = (await (await page.request.get(`${api}/cases/${saved.id}/batches`)).json()).batches[0];
+  const run = batch.runs[0];
+  const original = await (await page.request.get(`${base}/api/jira-agent/conversations/${run.conversation_id}`)).json();
+  draft.criteria = "定位异常调用\n交付验证程序和说明";
+  expect((await page.request.post(`${api}/cases/${saved.id}/versions`, { data: draft })).ok()).toBeTruthy();
+  await page.reload();
+  await page.locator(".test-evaluation > summary").click();
+  await expect(page.getByRole("button", { name: "按新评分规则重评", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "重新初评", exact: true }).click();
+  await expect.poll(async () => {
+    const latest = (await (await page.request.get(`${api}/runs/${run.conversation_id}/evaluations`)).json()).evaluations[0];
+    return latest.id !== run.evaluation.id && latest.status === "completed";
+  }, { timeout: 25000 }).toBeTruthy();
+  await expect(rows.first()).toContainText("通过 · 人工");
+  await expect(rows.first().locator(".test-score-cell")).toHaveText("100/100");
+  await expect(page.locator(".test-suite-summary .test-score-meta")).toHaveText("AI 均分 100");
+  await expect(page.locator(".test-criteria-table")).toContainText("100 分 · 完全完成", { timeout: 15000 });
+  await expect(page.locator(".test-criteria-table")).toContainText("交付验证程序");
+  await expect(page.locator(".test-criteria-table")).not.toContainText("交付验证程序和说明");
+  const after = await (await page.request.get(`${base}/api/jira-agent/conversations/${run.conversation_id}`)).json();
+  expect(after.turns.length).toBe(original.turns.length);
+  await page.screenshot({ path: "/tmp/jira-scoring-results.png", fullPage: true });
+  await page.goto(`${base}/jira-agent?view=testing&case=${saved.id}`);
+  await page.getByRole("button", { name: "修改用例", exact: true }).click();
+  await expect(page.getByLabel("通过标准", { exact: true })).toHaveValue(draft.criteria);
+  await expect(page.getByLabel("分值 1")).toHaveCount(0);
+  await page.screenshot({ path: "/tmp/jira-scoring-editor.png", fullPage: true });
+});
+
+test("a blocked case keeps the batch average and can be retested without losing history", async ({ page }) => {
+  test.setTimeout(90000);
+  expect((await page.request.post(`${base}/api/login`, { data: { username: "rm", password: "rm" } })).ok()).toBeTruthy();
+  const titles = [`重测甲 ${Date.now()}`, `重测乙 ${Date.now()}`];
+  for (const title of titles) {
+    expect((await page.request.post(`${api}/cases`, { data: { title, criteria: "定位异常调用\n交付验证程序",
+      input: { issue: { key: "TEST-1", summary: title, description: "测试输入" }, note: "复现与定位", files: [] } } })).ok()).toBeTruthy();
+  }
+  expect((await page.request.post(`${base}/api/_testing/plan?evaluation_plan=scored_blocked`)).ok()).toBeTruthy();
+  await page.goto(`${base}/jira-agent?view=testing`);
+  for (const title of titles) await page.getByLabel(`选择 ${title}`, { exact: true }).check();
+  await page.getByRole("button", { name: "开始测试", exact: true }).click();
+  const rows = page.getByRole("table", { name: "测试记录" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator(".test-suite-summary .test-score-meta")).toHaveText("AI 均分 75", { timeout: 25000 });
+  const original = await (await page.request.get(`${api}/suites/${new URL(page.url()).searchParams.get("suite")}`)).json();
+  const blocked = original.entries.find((entry: { batch: { runs: { current: { retest?: { action: string } } }[] } }) => entry.batch.runs[0].current.retest?.action === "retest");
+  expect(blocked).toBeTruthy();
+  const request = page.waitForRequest((value) => value.method() === "POST" && value.url().endsWith("/suites"));
+  await rows.getByRole("button", { name: "重新测试", exact: true }).click();
+  expect((await request).postDataJSON().case_ids).toEqual([blocked.case_id]);
+  await expect.poll(() => new URL(page.url()).searchParams.get("suite")).not.toBe(original.id);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("通过 · AI", { timeout: 25000 });
+  const saved = await (await page.request.get(`${api}/suites/${original.id}`)).json();
+  expect(saved.entries).toEqual(original.entries);
+  await page.goto(`${base}/jira-agent?view=testing&tab=records&suite=${original.id}`);
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator(".test-suite-summary .test-score-meta")).toHaveText("AI 均分 75");
+  await page.screenshot({ path: "/tmp/jira-scoring-retest.png", fullPage: true });
+});

@@ -9,7 +9,7 @@ import pytest
 
 from app.config import settings
 from app.db.connection import transaction
-from app.domain import jira_test_evaluation as grading
+from app.domain import jira_test_evaluation as grading, jira_test_scoring as scoring
 from app.repositories import jira_test_evaluation_repo as evaluations, jira_agent_repo as agent
 from app.services import jira_agent_runner, jira_testing_runner
 from app.services import jira_test_evaluation as evidence
@@ -59,6 +59,12 @@ class Evaluator(FakeCodex):
         if cwd + '/input.json' in self.files:
             self.turn_state[turn_id].update(status='completed', items=[{'type':'agentMessage', 'id':'draft', 'text':json.dumps({'criteria':['复现问题并提供运行证据']})}])
             return
+        if params.get('outputSchema') == grading.REFERENCE_SCHEMA:
+            request = json.loads(params['input'][0]['text'].split('\n', 1)[1])
+            source = self.read_sources[params['threadId']] if plan != 'invalid' else 'still-invented'
+            response = {'corrections': [{**item, 'evidence_id': source} for item in request['invalid_references']]}
+            self.turn_state[turn_id].update(status='completed', items=[{'type': 'agentMessage', 'id': 'correction', 'text': json.dumps(response)}])
+            return
         material = json.loads(self.files[cwd + '/material.json'])
         thread = params['threadId']
         response, _ = await self.read(thread, turn_id, {}, threadId='another-task')
@@ -69,21 +75,29 @@ class Evaluator(FakeCodex):
         response, observed = await self.read(thread, turn_id, {'source_id': source})
         assert response['success'] and observed['text']
         source = observed['evidence_id']
+        if not hasattr(self, 'read_sources'):
+            self.read_sources = {}
+        self.read_sources[thread] = source
         response = {'decision': 'pass', 'summary': '完成约定分析并交付运行证据。', 'criteria': [
             {'id': item['id'], 'status': 'met', 'reason': '交付记录与标准相符', 'evidence_ids': [source]}
             for item in material['standards']['criteria']]}
+        if material['standards'].get('scoring'):
+            response = {'summary': '按原通过标准核对完成程度。',
+                        'critical_error': '', 'critical_evidence_ids': [], 'criteria': [
+                {'id': item['id'], 'level': 100, 'reason': '记录提供了该项验证', 'evidence_ids': [source],
+                 'blocker': 'none', 'retry_condition': ''} for item in material['standards']['criteria']]}
+            if plan == 'scored_blocked':
+                response['criteria'][-1].update(level=None, blocker='environment',
+                    reason='记录显示所需数据挂载失效', retry_condition='恢复所需数据挂载后重测')
         if plan == 'invalid':
             response['criteria'][0]['evidence_ids'] = ['invented']
-        if plan in ('invalid_partial', 'unmet'):
-            response['decision'] = 'partial' if plan == 'invalid_partial' else 'fail'
-            response['summary'] = '完成部分工作，但未满足完整验收标准。'
+        if plan in ('invalid_partial', 'unmet', 'partial', 'partial_invalid'):
+            level = 13 if plan == 'invalid_partial' else 0 if plan == 'unmet' else 50
+            response['summary'] = '已有进展，尚需补充验证。'
             for item in response['criteria']:
-                item.update(status='unmet', reason='已读取的记录仍缺少要求的验证')
-        if plan == 'partial':
-            response['decision'] = 'partial'
-            response['summary'] = '各项均有证据支持的进展，仍需补充验证。'
-            for item in response['criteria']:
-                item.update(status='partial', reason='已完成：交付修改代码。缺项：完整运行对照。影响：验证完整性，尚不能确认全部要求。')
+                item.update(level=level, reason='已完成代码修改；缺少运行对照，尚不能确认验证要求。')
+        if plan == 'partial_invalid':
+            response['criteria'][0]['evidence_ids'] = [source, source.rsplit(':', 1)[0] + ':wrong-hash']
         self.turn_state[turn_id].update(status='completed', items=[{'type': 'agentMessage', 'id': 'answer', 'text': json.dumps(response)}])
 
 
@@ -269,28 +283,87 @@ def test_manual_review_is_optional_and_invalidated_by_new_evidence(grading_setup
 
 def test_failed_grading_retries_without_running_experiment_and_resumes(grading_setup):
     env, peer, root, body, case = grading_setup
-    peer.plans = ['invalid','hold']
+    peer.plans = ['invalid','invalid','hold']
     batch = start(env, case)
     cid = batch['runs'][0]['conversation_id']
     failed = wait_eval(env, cid, 'failed')
-    assert '不存在' in failed['error']
+    assert '纠错后仍未找到已读取的证据' in failed['error']
     assert env.client.post(BASE + f'/runs/{cid}/evaluate').status_code == 200
     deadline = time.monotonic() + 10
-    while peer.turns < 2 and time.monotonic() < deadline:
+    while peer.turns < 3 and time.monotonic() < deadline:
         time.sleep(.05)
-    assert peer.turns == 2
+    assert peer.turns == 3
     env.stop_site()
     env.start_site()
     peer.release()
     completed = wait_eval(env, cid)
     assert completed['result']['decision'] == 'pass'
-    assert env.fake.turns == 1 and peer.turns == 2
+    assert env.fake.turns == 1 and peer.turns == 3
     assert len(env.client.get(BASE + f'/runs/{cid}/evaluations').json()['evaluations']) == 2
     assert failed['error'] in peer.params('turn/start')[-1]['input'][0]['text']
 
 
+@pytest.mark.parametrize('plan', ['invalid', 'partial_invalid'])
+def test_reference_correction_preserves_verdict_and_analysis(grading_setup, plan):
+    env, peer, _, _, case = grading_setup
+    peer.plans = [plan, 'complete']
+    cid = start(env, case)['runs'][0]['conversation_id']
+    completed = wait_eval(env, cid)
+    calls = peer.params('turn/start')
+    assert len(calls) == 2 and calls[0]['threadId'] == calls[1]['threadId']
+    assert calls[0]['outputSchema'] == scoring.schema()
+    assert calls[1]['outputSchema'] == grading.REFERENCE_SCHEMA
+    assert env.fake.turns == 1
+    with jira_agent_runner.open_db() as conn:
+        row = evaluations.latest(conn, cid)
+    material = json.loads(row['material_json'])
+    original = material['reference_correction']['value']
+    value = completed['result']
+    assert value['decision'] == ('partial' if plan == 'partial_invalid' else 'pass')
+    assert value['summary'] == original['summary']
+    for before, after in zip(original['criteria'], value['criteria']):
+        assert {k: v for k, v in before.items() if k != 'evidence_ids'} == {k: v for k, v in after.items() if k not in ('evidence_ids', 'status')}
+        assert len(before['evidence_ids']) == len(after['evidence_ids'])
+        assert all(ref == peer.read_sources[calls[0]['threadId']] for ref in after['evidence_ids'])
+    assert len(env.client.get(BASE + f'/runs/{cid}/evaluations').json()['evaluations']) == 1
+
+
+@pytest.mark.parametrize('phase', ['starting', 'running'])
+def test_reference_correction_resumes_without_repeating_turn(grading_setup, phase):
+    env, peer, _, _, case = grading_setup
+    peer.plans = ['invalid', 'hold']
+    peer.turn_start_delay = .8 if phase == 'starting' else 0
+    cid = start(env, case)['runs'][0]['conversation_id']
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with jira_agent_runner.open_db() as conn:
+            row = evaluations.latest(conn, cid)
+        if 'reference_correction' in json.loads(row['material_json']) and row['phase'] == phase:
+            break
+        time.sleep(.02)
+    assert row['phase'] == phase and 'reference_correction' in json.loads(row['material_json'])
+    started = row['started_at']
+    env.stop_site()
+    env.start_site()
+    peer.release()
+    assert wait_eval(env, cid)['result']['decision'] == 'pass'
+    assert peer.turns == 2 and env.fake.turns == 1
+    with jira_agent_runner.open_db() as conn:
+        assert evaluations.latest(conn, cid)['started_at'] == started
+
+
+def test_reference_correction_does_not_restart_on_capacity_failure(grading_setup, monkeypatch):
+    env, peer, _, _, case = grading_setup
+    monkeypatch.setattr(jira_testing_runner, 'OVERLOAD_RETRY_DELAYS', (0, 0))
+    peer.plans = ['invalid', 'overloaded']
+    cid = start(env, case)['runs'][0]['conversation_id']
+    failed = wait_eval(env, cid, 'failed')
+    assert 'serverOverloaded' in failed['error']
+    assert failed['result'] == {} and peer.turns == 2 and env.fake.turns == 1
+
+
 @pytest.mark.parametrize('changed_material', [False, True])
-def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(grading_setup, changed_material):
+def test_invalid_level_is_rejected_and_retry_accepts_partial_progress(grading_setup, changed_material):
     env, peer, _, body, case = grading_setup
     body = copy.deepcopy(body)
     body['criteria'] = '完整重复验证\n说明有效样本与结论范围\n如实列出待补测项'
@@ -300,7 +373,7 @@ def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(gradin
     peer.plans = ['invalid_partial', 'partial', 'partial']
     cid = start(env, case)['runs'][0]['conversation_id']
     failed = wait_eval(env, cid, 'failed')
-    error = '部分符合应包含满足或部分满足项，并存在缺项'
+    error = '评分输出格式错误（分值只允许 0/25/50/75/100 或待判定）：criteria.0.level'
     assert failed['error'] == error and failed['result'] == {}
     assert peer.turns == env.fake.turns == 1
     original_turns = _wait(env, cid, _done)['turns']
@@ -323,7 +396,7 @@ def test_all_unmet_partial_is_rejected_and_retry_accepts_partial_progress(gradin
     assert env.fake.turns == 1 and peer.turns == 2
     assert _wait(env, cid, _done)['turns'] == original_turns
     assert env.client.get(BASE + f'/runs/{cid}/evaluations').json()['evaluations'][1] == failed
-    assert peer.params('turn/start')[-1]['outputSchema'] == grading.SCHEMA
+    assert peer.params('turn/start')[-1]['outputSchema'] == scoring.schema()
     # A new review after a valid verdict must not inherit an older failure.
     assert env.client.post(BASE + f'/runs/{cid}/evaluate').status_code == 200
     assert wait_eval(env, cid)['result']['decision'] == 'partial'
@@ -398,7 +471,7 @@ def test_capacity_backoff_survives_restart_and_does_not_block_other_cases(gradin
     ('overloaded', (0, 0), 3, '自动重试 2 次仍未成功'),
     ('overloaded', (120,), 1, '初评超时'),
     ('upstream_error', (0, 0), 1, 'Usage limit reached'),
-    ('invalid', (0, 0), 1, '不存在的证据'),
+    ('invalid', (0, 0), 2, '纠错后仍未找到已读取的证据'),
 ])
 def test_capacity_retry_is_bounded_and_only_for_explicit_overload(grading_setup, monkeypatch, plan, delays, attempts, message):
     env, peer, _, _, case = grading_setup
@@ -457,7 +530,7 @@ def test_manual_evaluation_before_ai_completion_survives_and_can_be_updated(grad
 
 def test_manual_evaluation_works_when_ai_fails(grading_setup):
     env, peer, root, body, case = grading_setup
-    peer.plans = ['invalid']
+    peer.plans = ['invalid', 'invalid']
     submitted = suite(env, [case['id']])
     completed = wait_suite(env, submitted['id'], lambda s: not s['active'])
     cid = completed['entries'][0]['batch']['runs'][0]['conversation_id']
@@ -483,6 +556,8 @@ def test_old_single_case_runs_are_visible_in_batch_records(setup, repeated):
     records = env.client.get(BASE + '/suites').json()['suites']
     assert len(records) == 1
     assert records[0]['id'] == 'legacy:' + batch['id']
+    assert records[0]['executor_backend'] == batch['config']['executor_backend'] == 'codex'
+    assert 'config_json' not in records[0]
     assert records[0]['entries'][0]['batch']['runs'][0]['conversation_id'] == cid
     assert records[0]['total'] == records[0]['finished'] == (2 if repeated else 1)
     assert 'preparing' not in records[0]['counts']
@@ -522,6 +597,50 @@ def test_invalid_ai_verdicts_are_not_saved(change):
         value['decision'] = 'unknown'
     with pytest.raises(ValueError):
         grading.validate(json.dumps(value), snapshot, material)
+
+
+@pytest.mark.parametrize('change', ['none', 'unread', 'unknown', 'missing', 'duplicate', 'extra_verdict'])
+def test_reference_correction_only_accepts_complete_read_evidence_mapping(change):
+    valid = 'agent:artifact:jaf_example:excerpt:8042f0da4989d8d17880'
+    invalid = 'agent:artifact:jaf_example:excerpt:1dc2df72a61031e82f6e'
+    snapshot = {'criteria': [{'id': 'C1', 'text': '复现并验证输出'}]}
+    material = {'sources': [{'id': valid, 'name': 'md_ab_original.log', 'text': 'Measured timings'},
+                            {'id': 'unread', 'name': 'unread.log', 'text': ''}],
+                'status': 'completed', 'delivery_status': 'complete'}
+    value = {'decision': 'partial', 'summary': '复现已完成，输出验证仍缺失。', 'criteria': [
+        {'id': 'C1', 'status': 'partial', 'reason': '程序未比较计算结果。', 'evidence_ids': [valid, invalid]}]}
+    with pytest.raises(grading.EvidenceReferenceError) as error:
+        grading.validate(json.dumps(value), snapshot, material)
+    correction = {'value': error.value.value, 'references': error.value.references}
+    response = {'corrections': [{'criterion_id': 'C1', 'invalid_id': invalid, 'evidence_id': valid}]}
+    if change in ('unread', 'unknown'):
+        response['corrections'][0]['evidence_id'] = change
+    if change == 'missing':
+        response['corrections'] = []
+    if change == 'duplicate':
+        response['corrections'] *= 2
+    if change == 'extra_verdict':
+        response['decision'] = 'pass'
+    before = copy.deepcopy(value)
+    if change == 'none':
+        result = grading.correct_references(json.dumps(response), correction, snapshot, material)
+        expected = copy.deepcopy(value)
+        expected['criteria'][0]['evidence_ids'] = [valid, valid]
+        assert result == expected
+    else:
+        with pytest.raises(ValueError):
+            grading.correct_references(json.dumps(response), correction, snapshot, material)
+    assert value == before
+
+
+def test_reference_error_does_not_mask_contradictory_verdict():
+    snapshot = {'criteria': [{'id': 'C1', 'text': '复现'}]}
+    material = {'sources': [], 'status': 'completed', 'delivery_status': 'complete'}
+    value = {'decision': 'pass', 'summary': 'done', 'criteria': [
+        {'id': 'C1', 'status': 'unmet', 'reason': '缺少验证', 'evidence_ids': ['invented']}]}
+    with pytest.raises(ValueError, match='不能判定通过') as error:
+        grading.validate(json.dumps(value), snapshot, material)
+    assert not isinstance(error.value, grading.EvidenceReferenceError)
 
 
 @pytest.mark.parametrize('statuses,decision,accepted', [
@@ -594,6 +713,29 @@ def test_simultaneous_submission_is_idempotent_and_preparation_can_retry(setup, 
     finished = wait_suite(env, sid, lambda s: not s['active'])
     assert finished['entries'][0]['batch'] and env.fake.turns == 1
     assert finished['counts'] == {'evaluation_failed':1}  # Missing evaluator config isn't an analysis failure.
+
+
+@pytest.mark.parametrize('backend,status', [('codex', 'preparing'), ('opencode', 'failed'), ('', 'stopped')])
+def test_suite_backend_is_read_from_snapshot_without_a_session(setup, monkeypatch, backend, status):
+    env, _, _, case = setup
+    env.stop_site()
+    monkeypatch.setattr(settings, 'jira_testing_runner_enabled', False)
+    env.start_site()
+    submitted = suite(env, [case['id']])
+    assert submitted['executor_backend'] == 'codex'
+    # Simulate saved snapshots, including one predating executor selection.
+    config = {'executor_backend': backend} if backend else {}
+    config['internal_only'] = 'DO_NOT_EXPOSE_SUITE_CONFIG'
+    with jira_agent_runner.open_db() as conn, transaction(conn):
+        conn.execute('UPDATE jira_test_suites SET config_json=?,status=? WHERE id=?',
+                     (json.dumps(config), status, submitted['id']))
+    response = env.client.get(BASE + '/suites/' + submitted['id'])
+    assert response.status_code == 200
+    assert response.json()['executor_backend'] == backend
+    assert response.json()['entries'][0]['batch'] is None
+    assert 'config_json' not in response.json() and config['internal_only'] not in response.text
+    assert env.client.get(BASE + '/suites').json()['suites'][0]['executor_backend'] == backend
+    assert env.fake.turns == 0
 
 
 def test_cancel_before_preparation_stays_cancelled_on_restart(setup, monkeypatch):

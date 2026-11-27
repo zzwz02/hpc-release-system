@@ -6,7 +6,7 @@
 
 ## 访客登录
 
-用户明确允许在本 Skill 保存该站点的共享访客账号：用户名 `guest`，密码 `guest`，选择**内建账号**，不是 LDAP。仅用于 `https://hpc-release.swlab.metax-tech.com` 的访客读取，不尝试登录 Jira、Harbor、SSH 或其他域名。
+访问账号由当前部署配置提供：从已有安全配置或 HPC_RELEASE_USERNAME / HPC_RELEASE_PASSWORD 环境变量读取，选择与该账号匹配的登录方式。技能包不保存账号密码；未配置时报告接入缺口，不猜测默认凭据。凭据仅用于 https://hpc-release.swlab.metax-tech.com 的已授权访客读取，不尝试登录 Jira、Harbor、SSH 或其他域名。
 
 账号失效时报告接入缺口，不尝试其他账户。会话 Cookie 只在本次受限会话使用，不写入 Skill/Git/Jira；不要输出登录响应头或完整账号资料。正常校验 HTTPS，不默认跳过证书验证；当前主机不可达时，可使用本次已授权且信任配置正常的网络环境，不能从本文件推断任意 SSH 主机授权。
 
@@ -16,7 +16,7 @@
 
 本部署访问此目录时，单独绕过模型出网代理并直连该站点。例如 curl 使用 `--noproxy hpc-release.swlab.metax-tech.com`；Python 使用仅访问本站的专用 opener，配置 `urllib.request.ProxyHandler({})` 并保留 Cookie 与同源重定向检查。不要因此清除模型进程的全局代理，也不使用未授权跳板机。
 
-1. `POST /api/login`，JSON 为 `{"username":"guest","password":"guest"}`，保持 Cookie。
+1. `POST /api/login`，JSON 为 `{"username":"<HPC_RELEASE_USERNAME>","password":"<HPC_RELEASE_PASSWORD>"}`，保持 Cookie。
 2. `GET /api/state`，读取当前批次、可见批次及应用记录；使用 `Cache-Control: no-cache` 等方式请求重新校验，避免仅使用浏览器缓存。
 3. 仅当 Jira 指定其他批次或当前批次不足以匹配时，从响应的 `releases` 解析真实 ID，再 `GET /api/state?release_id=<URL 编码后的真实 ID>`；核对返回的 `release.id/name`，不能只因 HTTP 200 就认定取到了目标版本。
 4. 关联记录并仅输出下表字段。当前接口返回整批数据，摘要在本地提取；未验证的单应用或字段过滤参数（如 `?app=`、`?fields=`）不可使用。

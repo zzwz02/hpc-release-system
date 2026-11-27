@@ -7,7 +7,7 @@ import { useAuth } from "../../../api/AuthContext";
 import { apiFetch, apiGet, apiPost, apiPostNdjson } from "../../../api/http";
 import { confirmDialog } from "../../../lib/confirm";
 import { toast } from "../../../lib/toast";
-import { JiraAgentPage } from "../JiraAgentPage";
+import { ConversationBody, JiraAgentPage } from "../JiraAgentPage";
 import { jiraAgentConversationKey, type AgentEvent } from "../jiraAgentApi";
 import { type LearningJob, type LearningProposal } from "../jiraLearningApi";
 
@@ -259,15 +259,16 @@ function mockBackend({
   proposals?: LearningProposal[];
 } = {}) {
   vi.mocked(apiGet).mockImplementation(async (path: string) => {
-    if (path === "/api/jira-agent/models?group=HPC") return {
+    if (path.startsWith("/api/jira-agent/models?group=HPC")) return {
       default_provider: "openai", default_model: "default-model", default_effort: "medium", errors: [],
       providers: [{ id: "openai", name: "OpenAI", default_model: "default-model", default_effort: "medium" }], models: ["default-model", "other-model"].map((model) => ({
         model, provider: "openai", displayName: model, defaultReasoningEffort: "medium",
         supportedReasoningEfforts: ["medium", "high"].map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })),
       })),
     };
+    if (path === "/api/jira-agent/executors?group=HPC") return { executors: [{ id: "codex", name: "Codex" }, { id: "opencode", name: "OpenCode" }], default_executor: "codex" };
     if (path === "/api/jira-agent/machines") return { ...machinesResponse, can_manage: rm };
-    if (path === "/api/jira-agent/ssh-key-info?group=HPC") return keyInfoResponse;
+    if (path.startsWith("/api/jira-agent/ssh-key-info?group=HPC")) return keyInfoResponse;
     if (path === "/api/jira-agent/issues?scope=handled") return handledResponse();
     if (path.startsWith("/api/jira-agent/learning/jobs?")) {
       const key = new URL(path, "http://test").searchParams.get("issue_key");
@@ -351,6 +352,43 @@ describe("JiraAgentPage", () => {
     });
     vi.mocked(confirmDialog).mockResolvedValue(true);
     mockUser("Owner");
+  });
+
+  it("shows live preparation progress while the test process is collapsed", async () => {
+    const runningTurn = { ...turn, status: "running", result: null, comment_body: "", delivery_status: "" };
+    const preparing = { ...conversation, state: "running", phase: "preparing", latest_turn: runningTurn };
+    const event = { ...detail.events[0], kind: "status", item_id: "test-preparation-jat_1",
+      payload: { status: "running", phase: "preparing", text: "正在准备测试知识包（177 个文件）" } };
+    vi.mocked(apiGet).mockImplementation(async (path) => path.includes("/events?")
+      ? { conversation: preparing, events: [{ ...event, rev: 2,
+          payload: { ...event.payload, text: "正在批量同步测试知识包（177 个文件）" } }], rev: 2 }
+      : { ...detail, conversation: preparing, turns: [runningTurn], events: [event], rev: 1 });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter>
+      <ConversationBody id="jac_1" onChanged={() => undefined}
+        testing={{ processOpen: false, onProcessToggle: () => undefined }} />
+    </MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByRole("status")).toHaveTextContent("正在准备测试知识包（177 个文件）");
+    const process = screen.getByText("agent 处理过程").closest("details");
+    expect(process).not.toHaveAttribute("open");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在批量同步测试知识包（177 个文件）"), { timeout: 3500 });
+    expect(process).not.toHaveAttribute("open");
+  });
+
+  it.each([false, true])("opens the native session outside the collapsed process (testing=%s)", async (testing) => {
+    const url = "https://native.example/L3dvcms/session/ses_saved";
+    vi.mocked(apiGet).mockResolvedValue({ ...detail, conversation: { ...conversation, opencode_session_url: url } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter>
+      <ConversationBody id="jac_1" onChanged={() => undefined}
+        testing={testing ? { processOpen: false, onProcessToggle: () => undefined } : undefined} />
+    </MemoryRouter></QueryClientProvider>);
+    const link = await screen.findByRole("link", { name: "在 OpenCode 中查看" });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.closest("details")).toBeNull();
+    expect(apiPost).not.toHaveBeenCalled();
   });
 
   it.each(["Owner", "RM"])("shows cybersecurity lock with %s permissions", async (role) => {
@@ -1029,7 +1067,7 @@ describe("JiraAgentPage", () => {
       latest_turn: { ...turn, model: "deepseek-flash", effort: "high", post_comment: false },
     };
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
-      if (path === "/api/jira-agent/models?group=HPC") {
+      if (path.startsWith("/api/jira-agent/models?group=HPC")) {
         const original = await base(path) as { providers: unknown[]; models: unknown[] };
         return {
           ...original,
@@ -1050,7 +1088,7 @@ describe("JiraAgentPage", () => {
     if (followup) {
       expect(provider).toBeDisabled();
       expect(provider).toHaveValue("deepseek");
-      expect(screen.getByText("切换服务商需新建对话")).toBeInTheDocument();
+      expect(screen.getByText("切换执行后端或服务商需新建对话")).toBeInTheDocument();
     } else {
       await waitFor(() => expect(provider).toBeEnabled());
       expect(provider).toHaveValue("openai");

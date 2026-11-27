@@ -137,7 +137,7 @@ def _emit_stage_error(stage: str, message: str) -> None:
 def _bool_enabled(config: dict[str, str], key: str) -> bool:
     return bool_text(config, key) == "true"
 
-def _free_gpu_ids(config: dict[str, str]) -> list[int]:
+def _free_gpu_ids(config: dict[str, str], deadline: float) -> list[int]:
     try:
         busy_threshold = float(os.environ.get("MACA_MEM_BUSY_PCT", "3.0"))
     except ValueError as exc:
@@ -149,11 +149,18 @@ def _free_gpu_ids(config: dict[str, str]) -> list[int]:
         ("process", ["mx-smi", "--show-process"]),
         ("memory", ["mx-smi", "--show-memory"]),
     ):
-        result = run_checked(
-            target_test_command(config, argv),
-            capture=True,
-            env=target_process_env(config),
-        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ConfigError("automatic GPU selection timed out before " + name)
+        try:
+            result = run_checked(
+                target_test_command(config, argv),
+                capture=True,
+                env=target_process_env(config),
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ConfigError("automatic GPU selection timed out during " + name) from exc
         if result.returncode != 0:
             detail = _last_error_line(result) or f"exit={result.returncode}"
             raise ConfigError(f"automatic GPU selection failed during {name}: {detail}")
@@ -205,8 +212,8 @@ def _select_collect_device(config: dict[str, str]) -> tuple[str, str, bool]:
         raise ConfigError("AUTO_SELECT_DEVICE_TIMEOUT_SECONDS must be a positive integer number of seconds")
 
     deadline = time.monotonic() + timeout_seconds
-    while True:
-        free_devices = _free_gpu_ids(config)
+    while time.monotonic() < deadline:
+        free_devices = _free_gpu_ids(config, deadline)
         if free_devices:
             selected = str(random.choice(free_devices))
             config["MACA_VISIBLE_DEVICES"] = selected
@@ -230,6 +237,9 @@ def _select_collect_device(config: dict[str, str]) -> tuple[str, str, bool]:
             flush=True,
         )
         time.sleep(sleep_seconds)
+    raise ConfigError(
+        f"automatic GPU selection timed out after {timeout_seconds} seconds; all GPUs are busy"
+    )
 
 def _result_log_text(label: str, command: list[str], result: subprocess.CompletedProcess[str]) -> str:
     parts = [
