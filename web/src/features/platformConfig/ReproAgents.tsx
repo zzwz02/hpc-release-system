@@ -178,7 +178,7 @@ export function ReproAgents() {
         <label><input type="checkbox" checked={draft.enabled} onChange={e => change("enabled", e.target.checked)} /> 启用此配置</label>
         {error && <p role="alert" className="repro-config-error repro-form-wide">{error}</p>}
         <p className="platform-help repro-form-wide">保存后请检查连接，再设为默认；读取模型和保存均不会切换当前 Agent。单次请求超时不包含源码准备和构建，多轮模型请求分别计时。
-          {draft.engine === "opencode" && " 历史日志分析单次最多 5 分钟、全部轮次合计最多 10 分钟，且不超过所填超时；为一次自动重试预留时间。源码复现后的分析仍使用所填超时。"}</p>
+          {draft.engine === "opencode" && " 历史分析、修复分析和报告整理的每次请求均使用所填超时；超时或输出长度不足时最多重试一次。每轮请求及其重试的等待预算最多为所填超时的两倍，并受整条复议任务的剩余预算限制。"}</p>
       </fieldset>
       <footer className="platform-card-footer"><span /><div className="platform-footer-actions">
         <button className="btn" type="button" disabled={busy} onClick={() => {setDraft(undefined); setCatalog(undefined); setError("");}}>取消</button>
