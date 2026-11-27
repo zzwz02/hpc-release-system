@@ -2774,6 +2774,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .cicd-repro-form { display: grid; grid-template-columns: 100px minmax(200px, 1fr) auto; gap: 12px; align-items: center; margin: 16px 0; }
 .cicd-repro-form textarea { resize: vertical; min-height: 64px; width: 100%; }
 .cicd-repro-active { display: flex; gap: 18px; align-items: center; padding: 12px 0; color: #28656b; }
+.cicd-repro-continue { flex-wrap: wrap; }
+.cicd-repro-continue > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.cicd-repro-continue label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cicd-repro-continue select { max-width: 100%; }
 .cicd-repro-history { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; align-items: center; margin: 16px 0; }
 .cicd-repro-history select { width: 100%; min-width: 0; }
 .cicd-repro-result { border-top: 1px solid #dce3e9; padding-top: 16px; overflow-wrap: anywhere; }

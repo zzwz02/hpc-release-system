@@ -16,10 +16,22 @@ interface BuildFact {
   pull?: boolean;
 }
 
+interface AgentSnapshot {
+  engine: string;
+  agent_name: string;
+  revision: number;
+  model: string;
+  variant?: string;
+}
+
+function agentDescription(agent?: AgentSnapshot | null) {
+  return agent ? `${agent.agent_name} · v${agent.revision} · ${agent.model || agent.engine}${agent.variant ? ` / ${agent.variant}` : ""}` : "未读取到配置";
+}
+
 export interface ReproTask {
   id: string;
   failure_id: number;
-  agent?: { engine: string; agent_name: string; revision: number; model: string } | null;
+  agent?: AgentSnapshot | null;
   status: string;
   reason: string;
   requested_by: string;
@@ -30,6 +42,9 @@ export interface ReproTask {
   cancel_requested: boolean;
   resolved_by: string | null;
   adoptable?: boolean;
+  continued_from_task_id?: string | null;
+  continuation_agent?: { mode: "original" | "current_default"; changed: boolean; previous: AgentSnapshot; selected: AgentSnapshot } | null;
+  continuation?: { available: boolean; phase?: string; patch_attempts?: number; normal_limit?: number; hard_limit?: number; reused_steps?: string[] };
   history: { status: string; at: string; detail: string }[];
   report: null | {
     diagnoser?: {
@@ -48,11 +63,15 @@ export interface ReproTask {
     source_commit: string;
     arch: string;
     verified: boolean;
+    final_patch?: string;
     base_digests_match: boolean;
     environment_error: string;
     suggested_owner_account: string;
     builds: { attempt: number; results: { target: string; exit_code: number | null; log: string }[] }[];
-    patches: { patch: string; verified: boolean }[];
+    patches: { patch: string; verified: boolean; number?: number; attempt?: number; extension?: boolean; next_change?: string }[];
+    model_step_incomplete?: string;
+    stop_reason?: string;
+    reused_steps?: string[];
     log_review?: {
       decision: "log_sufficient" | "reproduce" | "insufficient_evidence";
       reason: string;
@@ -89,6 +108,7 @@ export interface ReproTask {
 const LABELS: Record<string, string> = {
   queued: "排队中", analyzing_history: "历史日志分析中", preparing: "准备源码与证据", selecting_node: "选择复现节点",
   reproducing: "复现构建中", diagnosing: "模型诊断中", verifying: "验证补丁中",
+  formatting: "整理诊断报告中", resuming: "恢复诊断进度",
   completed: "诊断完成，待发起人更新", blocked: "环境阻塞", failed: "执行失败",
   cancelled: "已取消", interrupted: "执行中断",
 };
@@ -127,6 +147,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
+  const [continueAgentMode, setContinueAgentMode] = useState<"original" | "current_default">("original");
   const [error, setError] = useState("");
   const [logsOpen, setLogsOpen] = useState(false);
   const [logName, setLogName] = useState("");
@@ -134,6 +155,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const query = useQuery({
     queryKey: ["cicd-agent", "repro-tasks", recordId, user?.username, user?.role],
     queryFn: () => apiGet<{ tasks: ReproTask[]; enabled: boolean; worker_online?: boolean;
+      default_agent?: { agent: AgentSnapshot | null; selection_revision: number; available: boolean };
       evidence_archive?: { status: string; captured_at?: string; expired_at?: string } }>(`/api/cicd-agent/failures/${recordId}/repro-tasks`),
     refetchOnMount: "always",
     refetchInterval: (q) => q.state.data?.tasks.some((t) => !FINISHED.has(t.status))
@@ -150,6 +172,8 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   }, [queryClient, reviewVersion]);
   const active = tasks.find((task) => !FINISHED.has(task.status));
   const task = tasks.find((item) => item.id === selected) ?? tasks[0];
+  useEffect(() => setContinueAgentMode("original"), [task?.id]);
+  const defaultAgent = query.data?.default_agent;
   const report = task?.report;
   const engine = task ? engineLabel(task) : "";
   const model = report?.diagnoser?.model ?? task?.agent?.model;
@@ -217,6 +241,19 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
     finally { setBusy(false); }
   }
 
+  async function continueDiagnosis() {
+    if (!task) return;
+    setBusy(true); setError("");
+    try {
+      const created = await apiPost<ReproTask>(`/api/cicd-agent/repro-tasks/${task.id}/continue`, {
+        reason: "继续上次诊断", agent_mode: continueAgentMode,
+        ...(continueAgentMode === "current_default" ? { expected_selection_revision: defaultAgent?.selection_revision } : {}),
+      });
+      setSelected(created.id); await query.refetch();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); await query.refetch(); }
+    finally { setBusy(false); }
+  }
+
   return <section className="cicd-repro-panel" aria-label="复议诊断">
     <div className="section-head-row">
       <h4>复议诊断</h4>
@@ -236,13 +273,14 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
       {(user?.role === "RM" || user?.username === active.requested_by) && <button type="button" className="btn sm"
         disabled={busy || active.cancel_requested} onClick={() => void cancel()}>取消复议</button>}
     </div> : canRequest && <details className="cicd-repro-new" open={tasks.length === 0 ? true : undefined}>
-      <summary>{tasks.length ? "发起新的复议" : "发起复议"}</summary>
+      <summary>{tasks.length ? "重新发起分析" : "发起复议"}</summary>
+      {tasks.length > 0 && <p className="muted small">重新分析历史日志；需要复现时重新准备源码和构建。使用当前默认 Agent，不复用旧构建结果。</p>}
       <form className="cicd-repro-form" onSubmit={(e) => void submit(e)}>
       <label htmlFor="repro-reason">复议原因</label>
       <textarea id="repro-reason" rows={2} value={reason} maxLength={4000} required
         onChange={(e) => setReason(e.target.value)} />
       <button className="btn sm cicd-agent-detail-trigger" disabled={busy || !query.data?.enabled || !reason.trim()}>
-        {busy ? "提交中..." : tasks.length ? "重新发起复议" : "提交复议"}
+        {busy ? "提交中..." : tasks.length ? "重新发起分析" : "提交复议"}
       </button>
     </form></details>}
     {tasks.length > 0 && <label className="cicd-repro-history">复议记录
@@ -279,6 +317,29 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
       </details>}
       {reusedEvidence && <p className="muted small">本次为分阶段续测，复用了先前记录的分析或复现结果；具体来源保存在任务报告中。</p>}
       {task.error && <p className="error-banner">{task.error}</p>}
+      {report?.model_step_incomplete && <p className="cicd-repro-warning">{report.model_step_incomplete === "diagnosis" ? "报告整理中断" : "模型分析中断"}；已完成的构建、补丁和日志仍保留。</p>}
+      {task.continued_from_task_id && <div className="muted small">
+        <p>本次接续先前任务；复用{report?.reused_steps?.join("、") || "已完成的有效步骤"}，补丁次数和执行预算累计。
+          {task.continuation_agent?.mode === "current_default" ? "使用提交时的默认 Agent 配置。" : "沿用原 Agent 配置。"}</p>
+        {task.continuation_agent?.changed && <p>Agent 切换：{agentDescription(task.continuation_agent.previous)} → {agentDescription(task.continuation_agent.selected)}</p>}
+      </div>}
+      {report && !historicalOnly && <p className="muted small">补丁尝试：{report.patches.length}/5；默认最多 3 次，有验证进展时 Agent 可继续至 5 次。</p>}
+      {report?.stop_reason && <p className="muted small">停止原因：{report.stop_reason}</p>}
+      {!active && canRequest && task.id === latest?.id && task.continuation?.available && <div className="cicd-repro-active cicd-repro-continue">
+        <div><b>继续诊断</b><p className="muted small">核对并复用已完成的有效步骤；补丁次数和执行预算累计，历史报告保留。</p>
+          <label>继续诊断使用的 Agent
+            <select value={continueAgentMode} disabled={busy} onChange={e => setContinueAgentMode(e.target.value as "original" | "current_default")}>
+              <option value="original">沿用原 Agent</option>
+              <option value="current_default" disabled={!defaultAgent?.available}>使用当前默认 Agent</option>
+            </select>
+          </label>
+          <p className="muted small">{agentDescription(continueAgentMode === "current_default" ? defaultAgent?.agent : task.agent)}</p>
+          {continueAgentMode === "current_default" && <p className="muted small">新 Agent 将基于已完成的验证继续分析。使用其实际模型参数，不自动调整生成上限。</p>}
+        </div>
+        <button className="btn sm cicd-agent-detail-trigger" disabled={busy || !query.data?.enabled || (continueAgentMode === "current_default" && !defaultAgent?.available)} onClick={() => void continueDiagnosis()}>
+          {busy ? "提交中..." : "继续诊断"}
+        </button>
+      </div>}
       {task.stale && !task.resolved_by && <p className="cicd-repro-warning">责任认定已变化，此报告不能覆盖新的认定。</p>}
       {task.resolved_by && <p className="muted">已由 {task.resolved_by} 处理</p>}
       {report?.environment_error && <p className="cicd-repro-warning">{report.environment_error}</p>}
@@ -359,7 +420,11 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
           </details>}
         </details>
       </>}
-      {!historicalOnly && report?.patches.map((patch, i) => <details key={i}><summary>修复补丁 · {patch.verified ? "验证通过" : task.status === "verifying" ? "验证中" : "未验证通过"}</summary><pre>{patch.patch}</pre></details>)}
+      {report?.verified && report.final_patch && <details><summary>已验证的累计补丁</summary>
+        <p className="muted small">相对未修改副本的完整改动，包含本轮必要的前序修改。验证范围以构建结果为准。</p><pre>{report.final_patch}</pre></details>}
+      {!historicalOnly && report?.patches.map((patch, i) => <details key={i}><summary>修复补丁{report.patches.length > 1 ? ` ${patch.number ?? i + 1}` : ""} · {patch.verified ? "验证通过" : task.status === "verifying" && i === report.patches.length - 1 ? "验证中" : "未验证通过"}</summary>
+        {i > 0 && <p className="muted small">本次增量修改基于前一次候选副本；完整改动见验证通过后的累计补丁。</p>}
+        {patch.extension && <p>Agent 根据验证进展追加尝试：{patch.next_change}</p>}<pre>{patch.patch}</pre></details>)}
       <details ref={logsRef} open={logsOpen} onToggle={(e) => setLogsOpen(e.currentTarget.open)}>
         <summary>过程日志</summary>
         {logsOpen && <ReproTaskLogs key={`${task.id}:${logName}`} taskId={task.id} initialName={logName} running={!FINISHED.has(task.status)} />}

@@ -484,3 +484,58 @@ describe("FailureReproPanel", () => {
     expect(screen.queryByText(/已跳过源码准备/)).not.toBeInTheDocument();
   });
 });
+
+describe('continuing reconsideration', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const resumable: ReproTask = {...task, status:'failed', error:'报告整理超时', continuation:{available:true,patch_attempts:2,normal_limit:3,hard_limit:5},
+    report:{...task.report!, model_step_incomplete:'diagnosis', stop_reason:'', patches:[]}};
+  it('offers continuation separately from full restart and selects the queued child', async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[resumable],enabled:true,worker_online:true});
+    vi.mocked(apiPost).mockImplementation(async () => {
+      const child = {...resumable,id:'child',status:'queued',continued_from_task_id:resumable.id};
+      vi.mocked(apiGet).mockResolvedValue({tasks:[child,resumable],enabled:true,worker_online:true});
+      return child;
+    });
+    panel();
+    expect(await screen.findByText('重新发起分析',{selector:'summary'})).toBeVisible();
+    await userEvent.click(screen.getByRole('button',{name:'继续诊断'}));
+    expect(apiPost).toHaveBeenCalledWith('/api/cicd-agent/repro-tasks/abc/continue',{reason:'继续上次诊断',agent_mode:'original'});
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('排队'));
+    expect(screen.queryByRole('button',{name:'继续诊断'})).not.toBeInTheDocument();
+  });
+  it('does not let a read-only observer continue', async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[resumable],enabled:true,worker_online:true});
+    panel(false,false);
+    expect(await screen.findByText('报告整理超时')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'继续诊断'})).not.toBeInTheDocument();
+  });
+  it('submits an explicit current default choice with its revision and shows switch provenance', async () => {
+    const oldAgent = {engine:'opencode',agent_name:'Old agent',revision:1,model:'litellm/GLM-5.3'};
+    const newAgent = {engine:'opencode',agent_name:'32K agent',revision:2,model:'cicd-validation/GLM-5.3',variant:'cicd-low'};
+    const previous = {...resumable,agent:oldAgent};
+    vi.mocked(apiGet).mockResolvedValue({tasks:[previous],enabled:true,
+      default_agent:{available:true,selection_revision:8,agent:newAgent}});
+    vi.mocked(apiPost).mockImplementation(async () => {
+      const child = {...previous,id:'child',status:'queued',agent:newAgent,continued_from_task_id:previous.id,
+        continuation_agent:{mode:'current_default',changed:true,previous:oldAgent,selected:newAgent}};
+      vi.mocked(apiGet).mockResolvedValue({tasks:[child,previous],enabled:true});
+      return child;
+    });
+    panel();
+    const choice = await screen.findByRole('combobox',{name:'继续诊断使用的 Agent'});
+    expect(choice).toHaveValue('original');
+    await userEvent.selectOptions(choice,'current_default');
+    expect(screen.getByText(/32K agent · v2/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button',{name:'继续诊断'}));
+    expect(apiPost).toHaveBeenCalledWith('/api/cicd-agent/repro-tasks/abc/continue',
+      {reason:'继续上次诊断',agent_mode:'current_default',expected_selection_revision:8});
+    expect(await screen.findByText(/Agent 切换：Old agent/)).toHaveTextContent('32K agent');
+  });
+  it('does not enable a default choice before a usable configuration is read', async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[resumable],enabled:true,
+      default_agent:{available:false,agent:null,selection_revision:8}});
+    panel();
+    expect(await screen.findByRole('option',{name:'使用当前默认 Agent'})).toBeDisabled();
+    expect(screen.getByRole('combobox',{name:'继续诊断使用的 Agent'})).toHaveValue('original');
+  });
+});

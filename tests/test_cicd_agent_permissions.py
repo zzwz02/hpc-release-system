@@ -340,3 +340,35 @@ def test_repro_nodes_are_rm_only_and_use_session_actor(monkeypatch, role):
         assert captured[2][0] == ('POST', '/api/v1/repro-nodes/check')
     else:
         assert captured == []
+
+
+@pytest.mark.parametrize('role', ALL_ROLES)
+def test_continue_repro_forwards_logged_in_actor(monkeypatch, role):
+    captured = []
+    def responder(*args, **kwargs):
+        captured.append((args, kwargs))
+        return JSONResponse({'id': 'child'})
+    allowed = role in roles_for_tab('jenkins-failures')
+    with _client_for_role(monkeypatch, role, responder) as client:
+        response = client.post('/api/cicd-agent/repro-tasks/' + 'a' * 32 + '/continue',
+            json={'reason': '继续', 'actor_user': 'fake', 'actor_role': 'RM'})
+        assert response.status_code == (200 if allowed else 403)
+    if allowed:
+        assert captured[0][1]['body'] == {'reason': '继续', 'agent_mode': 'original',
+            'expected_selection_revision': None, 'actor_user': role.lower(), 'actor_role': role}
+
+
+def test_continue_repro_forwards_explicit_default_choice_and_validates_mode(monkeypatch):
+    captured = []
+    def responder(*args, **kwargs):
+        captured.append(kwargs['body'])
+        return JSONResponse({'id': 'child'})
+    with _client_for_role(monkeypatch, 'RM', responder) as client:
+        url = '/api/cicd-agent/repro-tasks/' + 'a' * 32 + '/continue'
+        response = client.post(url, json={'agent_mode': 'current_default', 'expected_selection_revision': 8,
+            'actor_user': 'fake', 'actor_role': 'Owner'})
+        assert response.status_code == 200
+        assert captured == [{'reason': '继续上次诊断', 'agent_mode': 'current_default',
+            'expected_selection_revision': 8, 'actor_user': 'rm', 'actor_role': 'RM'}]
+        assert client.post(url, json={'agent_mode': 'some-profile-id'}).status_code == 422
+        assert len(captured) == 1

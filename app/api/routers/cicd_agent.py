@@ -901,6 +901,21 @@ def cancel_failure_repro_task(task_id: str, user: dict = Depends(require_jenkins
         "actor_user": _assistant_user_id(user), "actor_role": str(user.get("role") or "")})
 
 
+class FailureReproContinue(BaseModel):
+    reason: str = Field(default="继续上次诊断", max_length=4000)
+    agent_mode: Literal["original", "current_default"] = "original"
+    expected_selection_revision: int | None = Field(default=None, ge=1)
+
+
+@router.post("/repro-tasks/{task_id}/continue")
+def continue_failure_repro_task(task_id: str, payload: FailureReproContinue,
+                               user: dict = Depends(require_jenkins_access)):
+    return _request_agent("POST", f"/api/v1/repro-tasks/{urllib.parse.quote(task_id, safe='')}/continue", body={
+        "reason": payload.reason, "agent_mode": payload.agent_mode,
+        "expected_selection_revision": payload.expected_selection_revision,
+        "actor_user": _assistant_user_id(user), "actor_role": str(user.get("role") or "")})
+
+
 @router.get("/repro-tasks/{task_id}/logs")
 def list_repro_logs(task_id: str, _user: dict = Depends(require_jenkins_access)):
     response = _request_agent("GET", f"/api/v1/repro-tasks/{urllib.parse.quote(task_id, safe='')}/logs")
