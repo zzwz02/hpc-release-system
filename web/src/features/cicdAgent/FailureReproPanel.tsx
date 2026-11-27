@@ -19,6 +19,7 @@ interface BuildFact {
 export interface ReproTask {
   id: string;
   failure_id: number;
+  agent?: { engine: string; agent_name: string; revision: number; model: string } | null;
   status: string;
   reason: string;
   requested_by: string;
@@ -31,6 +32,14 @@ export interface ReproTask {
   adoptable?: boolean;
   history: { status: string; at: string; detail: string }[];
   report: null | {
+    diagnoser?: {
+      engine?: string;
+      model?: string | { providerID?: string; modelID?: string };
+      history_reused_from_artifact?: string;
+      history_reused_from_task?: string;
+      baseline_reused_from_task?: string;
+      analysis_reused_from_artifact?: string;
+    };
     outcome: string;
     source_commit: string;
     arch: string;
@@ -48,6 +57,7 @@ export interface ReproTask {
       evidence: { start_line: number; end_line: number; quote: string }[];
       validation?: { status: "passed" | "failed"; errors: string[] };
     };
+    citation_validation_errors?: string[];
     build_skipped_reason?: string;
     verification?: {
       execution_mode?: "historical_logs" | "build";
@@ -74,7 +84,7 @@ export interface ReproTask {
 
 const LABELS: Record<string, string> = {
   queued: "排队中", analyzing_history: "历史日志分析中", preparing: "准备源码与证据", selecting_node: "选择复现节点",
-  reproducing: "复现构建中", diagnosing: "Codex 诊断中", verifying: "验证补丁中",
+  reproducing: "复现构建中", diagnosing: "模型诊断中", verifying: "验证补丁中",
   completed: "诊断完成，待发起人更新", blocked: "环境阻塞", failed: "执行失败",
   cancelled: "已取消", interrupted: "执行中断",
 };
@@ -83,11 +93,23 @@ const OUTCOMES: Record<string, string> = {
   reproduced: "已复现原错误", different_failure: "出现不同错误，尚未复现", fix_verified: "补丁构建验证通过",
   historical_log_confirmed: "历史日志诊断完成 · 未执行构建", evidence_insufficient: "历史证据不足，待人工复核",
   history_validation_failed: "历史日志已读取，诊断证据待复核",
+  analysis_incomplete: "构建已执行，模型分析未完成",
+  diagnosis_validation_failed: "模型建议已保留，日志引文待核验",
 };
 const LOG_DECISIONS: Record<string, string> = {
   log_sufficient: "历史日志证据充分", reproduce: "需要复现构建", insufficient_evidence: "历史证据不足",
 };
 const FINISHED = new Set(["completed", "blocked", "failed", "cancelled", "interrupted"]);
+
+function engineLabel(task: ReproTask) {
+  const engine = task.report?.diagnoser?.engine ?? task.agent?.engine;
+  return engine === "opencode" ? "OpenCode" : engine === "codex" ? "Codex" : "";
+}
+
+function statusLabel(task: ReproTask, status = task.status) {
+  const engine = engineLabel(task);
+  return status === "diagnosing" && engine ? `${engine} 诊断中` : LABELS[status] || status;
+}
 
 export function FailureReproPanel({ recordId, canResolve, canRequest, onUseReport }: {
   recordId: number;
@@ -124,13 +146,19 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const active = tasks.find((task) => !FINISHED.has(task.status));
   const task = tasks.find((item) => item.id === selected) ?? tasks[0];
   const report = task?.report;
-  const diagnosis = report?.diagnosis;
+  const engine = task ? engineLabel(task) : "";
+  const model = report?.diagnoser?.model ?? task?.agent?.model;
+  const modelLabel = typeof model === "string" ? model : model?.modelID;
+  const reusedEvidence = report?.diagnoser && (report.diagnoser.history_reused_from_artifact
+    || report.diagnoser.history_reused_from_task || report.diagnoser.baseline_reused_from_task
+    || report.diagnoser.analysis_reused_from_artifact);
+  const diagnosis = report?.diagnosis?.summary ? report.diagnosis : null;
   const verification = report?.verification;
   const logReview = report?.log_review;
   const historicalOnly = verification?.execution_mode === "historical_logs"
     || ["historical_log_confirmed", "evidence_insufficient", "history_validation_failed"].includes(report?.outcome ?? "");
   const logOnly = historicalOnly || report?.outcome === "log_only";
-  const verified = report?.verified && !logOnly;
+  const verified = report?.verified && !logOnly && task?.status === "completed";
   const historyDisplay = logOnly || task?.status === "analyzing_history";
   const outcome = historicalOnly && report?.outcome === "fix_verified"
     ? logReview?.decision === "insufficient_evidence" ? "evidence_insufficient" : "historical_log_confirmed"
@@ -150,7 +178,8 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const canUseReport = canResolve && task?.adoptable === true && task.id === latest?.id
     && !active && task?.status === "completed" && !task.stale && !task.resolved_by
     && ["Code Owner", "DevOps"].includes(diagnosis?.suggested_role ?? "")
-    && !["evidence_insufficient", "history_validation_failed"].includes(report?.outcome ?? "")
+    && !["evidence_insufficient", "history_validation_failed", "diagnosis_validation_failed", "analysis_incomplete"].includes(report?.outcome ?? "")
+    && !report?.citation_validation_errors?.length
     && logReview?.validation?.status !== "failed" && logReview?.decision !== "insufficient_evidence";
 
   function showLog(name: string) {
@@ -191,13 +220,13 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
     {(error || query.error) && <div role="alert" className="error-banner">{error || String(query.error)}</div>}
     {query.isLoading && <p className="muted">正在加载复议记录...</p>}
     {!query.isLoading && !query.data?.enabled && <p className="muted">复议服务未启用</p>}
-    {query.data?.enabled && query.data.worker_online === false && <p className="cicd-repro-warning">复议 Worker 未在线，任务将保留在队列中。</p>}
+    {query.data?.enabled && query.data.worker_online === false && <p className="cicd-repro-warning">复议 Worker 当前未在线；待执行任务将等待 Worker 启动，已完成的诊断结果不受影响。</p>}
     {query.data?.evidence_archive?.status === "complete" && <p className="muted small">Jenkins 复现证据已归档</p>}
     {["pending", "capturing", "retry"].includes(query.data?.evidence_archive?.status ?? "") && <p className="muted small">Jenkins 复现证据正在归档</p>}
     {query.data?.evidence_archive?.status === "failed" && <p className="cicd-repro-warning">证据归档失败，尚未具备脱离 Jenkins 日志的复现条件。</p>}
     {query.data?.evidence_archive?.status === "expired" && <p className="cicd-repro-warning">Jenkins 原始日志已按保留策略清理，历史报告仍保留；再次复现需管理员重新获取证据。</p>}
     {active ? <div className="cicd-repro-active" role="status">
-      <b>{active.cancel_requested ? "正在取消" : LABELS[active.status] || active.status}</b>
+      <b>{active.cancel_requested ? "正在取消" : statusLabel(active)}</b>
       <span>{active.status === "analyzing_history" ? "正在分析 Jenkins 原始日志" : active.node_name || "等待节点分配"}</span>
       {(user?.role === "RM" || user?.username === active.requested_by) && <button type="button" className="btn sm"
         disabled={busy || active.cancel_requested} onClick={() => void cancel()}>取消复议</button>}
@@ -213,7 +242,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
     </form></details>}
     {tasks.length > 0 && <label className="cicd-repro-history">复议记录
       <select value={task?.id} onChange={(e) => { setSelected(e.target.value); setLogName(""); setLogsOpen(false); }}>
-        {tasks.map((t) => <option key={t.id} value={t.id}>{t.created_at.replace("T", " ")} / {t.requested_by} / {t.resolved_by ? `已由 ${t.resolved_by} 处理` : t.stale ? "历史报告" : t.status === "completed" && !t.adoptable ? "需人工复核" : LABELS[t.status] || t.status}</option>)}
+        {tasks.map((t) => <option key={t.id} value={t.id}>{t.created_at.replace("T", " ")} / {t.requested_by} / {t.resolved_by ? `已由 ${t.resolved_by} 处理` : t.stale ? "历史报告" : t.status === "completed" && !t.adoptable ? "需人工复核" : statusLabel(t)}</option>)}
       </select>
     </label>}
     {task && <div className="cicd-repro-result">
@@ -221,15 +250,21 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
         <b className={`cicd-repro-outcome ${verified ? "passed" : ""}`}
           style={historyDisplay ? { color: "var(--ink-2)" } : undefined}>
           {historyDisplay ? <FileText size={18} /> : verified ? <ShieldCheck size={18} /> : <CircleAlert size={18} />}
-          {outcome ? OUTCOMES[outcome] || outcome : LABELS[task.status]}</b>
+          {!FINISHED.has(task.status) ? statusLabel(task) : outcome ? OUTCOMES[outcome] || outcome : statusLabel(task)}</b>
         {canUseReport &&
           <button type="button" className="btn sm cicd-agent-resolution-trigger" onClick={() => onUseReport(task)}>带入责任处理</button>}
       </div>
       <p className="muted small">发起人：{task.requested_by} · {task.reason}</p>
+      {engine && <p className="muted small">诊断引擎：{task?.agent ? `${task.agent.agent_name} · v${task.agent.revision}` : engine}{modelLabel && ` · ${modelLabel}`}</p>}
+      {reusedEvidence && <p className="muted small">本次为分阶段续测，复用了先前记录的分析或复现结果；具体来源保存在任务报告中。</p>}
       {task.error && <p className="error-banner">{task.error}</p>}
       {task.stale && !task.resolved_by && <p className="cicd-repro-warning">责任认定已变化，此报告不能覆盖新的认定。</p>}
       {task.resolved_by && <p className="muted">已由 {task.resolved_by} 处理</p>}
       {report?.environment_error && <p className="cicd-repro-warning">{report.environment_error}</p>}
+      {Boolean(report?.citation_validation_errors?.length) && <div className="cicd-repro-warning" role="alert">
+        <p>模型建议已保留，但日志引文尚未核验；不能据此应用补丁或更新责任。</p>
+        <ul>{report?.citation_validation_errors?.map((text, i) => <li key={i}>{text}</li>)}</ul>
+      </div>}
       {logReview?.validation?.status === "failed" && <div className="cicd-repro-warning" role="alert">
         <p>Agent 原始建议已保留，但证据校验未通过，需人工复核。这不代表归档缺失。</p>
         <ul>{logReview.validation.errors.map((error, i) => <li key={i}>{error}</li>)}</ul>
@@ -297,19 +332,19 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
             </li>)}</ol></>}
           </>}
           <h5>复现证据</h5><pre>{historicalOnly ? "未执行复现构建" : diagnosis?.reproduction_evidence || "暂无"}</pre>
-          {Boolean(diagnosis?.limitations.length) && <><h5>验证边界</h5><ul>{diagnosis?.limitations.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
+          {Boolean(diagnosis?.limitations?.length) && <><h5>验证边界</h5><ul>{diagnosis?.limitations?.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
           {!historicalOnly && Boolean(verification?.installed_packages.length) && <details><summary>构建日志中的已安装依赖</summary>
             <div className="cicd-repro-packages">{verification?.installed_packages.map((pkg) => <div key={pkg.name}><code>{pkg.name}</code><span>{pkg.version}</span></div>)}</div>
           </details>}
         </details>
       </>}
-      {!historicalOnly && report?.patches.map((patch, i) => <details key={i}><summary>修复补丁 · {patch.verified ? "验证通过" : "未验证通过"}</summary><pre>{patch.patch}</pre></details>)}
+      {!historicalOnly && report?.patches.map((patch, i) => <details key={i}><summary>修复补丁 · {patch.verified ? "验证通过" : task.status === "verifying" ? "验证中" : "未验证通过"}</summary><pre>{patch.patch}</pre></details>)}
       <details ref={logsRef} open={logsOpen} onToggle={(e) => setLogsOpen(e.currentTarget.open)}>
         <summary>过程日志</summary>
         {logsOpen && <ReproTaskLogs key={`${task.id}:${logName}`} taskId={task.id} initialName={logName} running={!FINISHED.has(task.status)} />}
       </details>
       <details><summary>执行记录</summary><ol>{task.history.map((item, i) => <li key={i}>
-        {item.at.replace("T", " ")} · {LABELS[item.status] || item.status}{item.detail && ` · ${item.detail}`}
+        {item.at.replace("T", " ")} · {statusLabel(task, item.status)}{item.detail && ` · ${item.detail}`}
       </li>)}</ol></details>
     </div>}
   </section>;

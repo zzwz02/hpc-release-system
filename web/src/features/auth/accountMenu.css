@@ -2,8 +2,8 @@
 .btn.sm.account-settings-trigger { width: 34px; height: 34px; padding: 0; }
 .account-settings-trigger svg { flex-shrink: 0; }
 .account-settings-menu { position: absolute; top: calc(100% + 8px); right: 0; width: 192px; max-width: calc(100vw - 24px); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-lg); }
-.account-settings-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 8px 10px; background: transparent; color: var(--text); border: 0; border-radius: 4px; font: inherit; text-align: left; cursor: pointer; }
-.account-settings-menu > button:hover, .account-settings-menu > button:focus-visible { background: var(--surface-2); outline: 2px solid var(--border); outline-offset: -2px; }
+.account-settings-menu > :is(button, a) { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 8px 10px; background: transparent; color: var(--text); border: 0; border-radius: 4px; font: inherit; text-align: left; cursor: pointer; text-decoration: none; }
+.account-settings-menu > :is(button, a):hover, .account-settings-menu > :is(button, a):focus-visible { background: var(--surface-2); outline: 2px solid var(--border); outline-offset: -2px; }
 .account-settings-menu > button:disabled { opacity: .6; cursor: wait; }
 .account-menu-separator { height: 1px; margin: 5px 4px; background: var(--border); }
 .account-settings-menu > p { margin: 8px; overflow-wrap: anywhere; }

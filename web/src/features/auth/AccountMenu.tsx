@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { KeyRound, LogOut, Settings, UserRound, X } from "lucide-react";
+import { KeyRound, LogOut, Settings, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import type { User } from "../../types";
 import { ApiTokenDialog } from "./ApiTokenSetting";
+import { canAccessTab } from "../../lib/accessControl";
+import { routeForView } from "../../routes/routeConfig";
 import "./accountMenu.css";
 
 export function AccountMenu({ user, logout }: { user: User; logout: () => Promise<void> }) {
@@ -16,7 +19,7 @@ export function AccountMenu({ user, logout }: { user: User; logout: () => Promis
 
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -49,14 +52,16 @@ export function AccountMenu({ user, logout }: { user: User; logout: () => Promis
         if (event.key === "Escape") { event.preventDefault(); setOpen(false); trigger.current?.focus(); return; }
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? []);
-        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? []);
+        const current = items.indexOf(document.activeElement as HTMLElement);
         const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
           : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
         items[next]?.focus();
       }}>
       <button type="button" role="menuitem" onClick={() => { setPane("profile"); setOpen(false); }}><UserRound size={16} />账号信息</button>
       <button type="button" role="menuitem" onClick={() => { setPane("tokens"); setOpen(false); }}><KeyRound size={16} />API Token</button>
+      {canAccessTab(user.role, "platform-config") && <Link role="menuitem" to={routeForView("platform-config").path}
+        onClick={() => setOpen(false)}><SlidersHorizontal size={16} />平台配置</Link>}
       <div role="separator" className="account-menu-separator" />
       <button type="button" role="menuitem" disabled={busy} onClick={() => void signOut()}><LogOut size={16} />{busy ? "退出中..." : "退出登录"}</button>
       {error && <p className="action-err small" role="alert">{error}</p>}

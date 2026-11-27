@@ -16,6 +16,7 @@
     "weekly-report": ["RM", "Owner"],
     "mcp": ["RM", "Owner", "QA", "SPD", "Guest"],
     "wiki": ["RM", "Owner"],
+    "platform-config": ["RM"],
     "admin": ["Admin"]
   },
   "capabilities": {

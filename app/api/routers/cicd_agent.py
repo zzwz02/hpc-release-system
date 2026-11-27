@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -42,6 +42,62 @@ require_assistant_access = require_tab_access(
 )
 require_failure_lifecycle = require_roles("RM", message="只有 RM 可以管理 Jenkins 失败回收站")
 require_known_fault_manager = require_roles("RM", message="只有 RM 可以管理已知故障规则")
+
+
+require_repro_manager = require_roles("RM", message="只有 RM 可以配置复议诊断 Agent")
+require_node_manager = require_roles("RM", message="只有 RM 可以配置复议节点")
+
+
+@router.get("/repro-nodes")
+def list_repro_nodes(user: dict = Depends(require_node_manager)):
+    return _request_agent("GET", "/api/v1/repro-nodes", actor=user)
+
+
+@router.put("/repro-nodes")
+def save_repro_nodes(payload: Any = Body(...), user: dict = Depends(require_node_manager)):
+    return _request_agent("PUT", "/api/v1/repro-nodes", body=payload, actor=user)
+
+
+@router.post("/repro-nodes/check")
+def check_repro_node(payload: Any = Body(...), user: dict = Depends(require_node_manager)):
+    return _request_agent("POST", "/api/v1/repro-nodes/check", body=payload, actor=user)
+
+
+@router.get("/repro-nodes/history")
+def repro_node_history(user: dict = Depends(require_node_manager)):
+    return _request_agent("GET", "/api/v1/repro-nodes/history", actor=user)
+
+
+@router.get("/repro-agents")
+def list_repro_agents(user: dict = Depends(require_repro_manager)):
+    return _request_agent("GET", "/api/v1/repro-agents", actor=user)
+
+
+@router.post("/repro-agents")
+def create_repro_agent(payload: dict, user: dict = Depends(require_repro_manager)):
+    return _request_agent("POST", "/api/v1/repro-agents", body=payload, actor=user)
+
+
+@router.post("/repro-agents/discover-models")
+def discover_repro_agent_models(payload: Any = Body(...), user: dict = Depends(require_repro_manager)):
+    return _request_agent("POST", "/api/v1/repro-agents/discover-models", body=payload, actor=user)
+
+
+@router.put("/repro-agents/{agent_id}")
+def update_repro_agent(agent_id: str, payload: dict, user: dict = Depends(require_repro_manager)):
+    return _request_agent("PUT", f"/api/v1/repro-agents/{urllib.parse.quote(agent_id, safe='')}", body=payload, actor=user)
+
+
+@router.post("/repro-agents/{agent_id}/{action}")
+def repro_agent_action(agent_id: str, action: str, payload: dict, user: dict = Depends(require_repro_manager)):
+    if action not in {"check", "select"}:
+        raise HTTPException(404, "未知操作")
+    return _request_agent("POST", f"/api/v1/repro-agents/{urllib.parse.quote(agent_id, safe='')}/{action}", body=payload, actor=user)
+
+
+@router.get("/repro-agents/{agent_id}/history")
+def repro_agent_history(agent_id: str, user: dict = Depends(require_repro_manager)):
+    return _request_agent("GET", f"/api/v1/repro-agents/{urllib.parse.quote(agent_id, safe='')}/history", actor=user)
 
 
 @router.get("/known-fault-rules")

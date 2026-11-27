@@ -27,6 +27,7 @@ describe("shared access control", () => {
     expect(rolesForCapability("mcp.logs.view.all")).toEqual(["RM"]);
     expect(canAccessTab("Admin", "admin")).toBe(true);
     expect(canAccessTab("Admin", "dashboard")).toBe(false);
+    expect(rolesForTab("platform-config")).toEqual(["RM"]);
   });
 
   it("exposes operation-level capabilities separately from tabs", () => {

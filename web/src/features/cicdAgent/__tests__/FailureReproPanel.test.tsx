@@ -49,6 +49,81 @@ describe("FailureReproPanel", () => {
     vi.mocked(apiGet).mockResolvedValue({ tasks: [], enabled: true });
   });
 
+  it.each([
+    ["opencode", "OpenCode"], ["codex", "Codex"], [undefined, "模型"],
+  ])("uses the task's recorded engine for %s, not the current default", async (engine, label) => {
+    const running: ReproTask = { ...task, status: "diagnosing",
+      report: { ...task.report!, diagnoser: engine ? { engine, model: "test-model" } : undefined },
+      history: [{ status: "diagnosing", at: "2026-11-26T01:09:00", detail: "" }] };
+    vi.mocked(apiGet).mockResolvedValue({ tasks: [running], enabled: true });
+    panel();
+    const phase = engine ? `${label} 诊断中` : "模型诊断中";
+    expect(await screen.findByRole("status")).toHaveTextContent(phase);
+    await userEvent.click(screen.getByText("执行记录", { selector: "summary" }));
+    expect(screen.getByText(`2026-11-26 01:09:00 · ${phase}`)).toBeVisible();
+    if (engine) expect(screen.getByText(`诊断引擎：${label} · test-model`)).toBeVisible();
+    else expect(screen.queryByText(/诊断引擎：/)).not.toBeInTheDocument();
+  });
+
+  it("shows the frozen profile while building without presenting an interim report as final", async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[{...task,status:"reproducing",agent:{engine:"opencode",agent_name:"GLM agent",revision:4,model:"litellm/GLM-5.3"},
+      report:{...task.report!,outcome:"log_only",diagnosis:null}}],enabled:true,worker_online:true});
+    panel();
+    expect(await screen.findByRole("status")).toHaveTextContent("复现构建中");
+    expect(screen.getByText("诊断引擎：GLM agent · v4 · litellm/GLM-5.3")).toBeVisible();
+    expect(screen.queryByText("仅日志分析")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"带入责任处理"})).not.toBeInTheDocument();
+  });
+
+  it.each(["diagnosing", "failed"])("keeps actual build evidence visible with absent analysis in %s", async (status) => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[{...task,status,agent:{engine:"opencode",agent_name:"GLM",revision:1,model:"litellm/GLM-5.3"},
+      report:{...task.report!,outcome:"analysis_incomplete",environment_error:"",diagnosis:{},
+        builds:[{attempt:0,results:[{target:"dbg",exit_code:1,log:"build-0-1.log"}]}]}}],enabled:true,worker_online:true});
+    panel();
+    expect(await screen.findByText("诊断引擎：GLM · v1 · litellm/GLM-5.3")).toBeVisible();
+    if(status==="diagnosing") expect(screen.getByRole("status")).toHaveTextContent("OpenCode 诊断中");
+    else expect(screen.getByText("构建已执行，模型分析未完成")).toBeVisible();
+    expect(screen.queryByText("Agent 建议")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"带入责任处理"})).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("验证过程与认定证据",{selector:"summary"}));
+    expect(screen.getByText("dbg · 退出码 1")).toBeVisible();
+  });
+
+  it.each([["verifying", "验证中"], ["completed", "未验证通过"]])("distinguishes a pending patch from a finished unverified patch in %s", async (status, label) => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[{...task,status,
+      report:{...task.report!,outcome:"reproduced",environment_error:"",patches:[{patch:"candidate diff",verified:false}]}}],enabled:true,worker_online:true});
+    panel();
+    expect(await screen.findByText("修复补丁 · " + label, {selector:"summary"})).toBeVisible();
+    expect(screen.queryByText("修复补丁 · 验证通过", {selector:"summary"})).not.toBeInTheDocument();
+    if(status === "verifying") expect(screen.queryByText("修复补丁 · 未验证通过", {selector:"summary"})).not.toBeInTheDocument();
+  });
+
+  it("distinguishes citation validation from a genuinely different build failure", async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[{...task,report:{...task.report!,outcome:"diagnosis_validation_failed",
+      citation_validation_errors:["original_evidence 未逐字匹配对应日志"]}}],enabled:true});
+    panel();
+    expect(await screen.findByText("模型建议已保留，日志引文待核验")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("original_evidence 未逐字匹配对应日志");
+    expect(screen.queryByText("出现不同错误，尚未复现")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"带入责任处理"})).not.toBeInTheDocument();
+  });
+
+  it("keeps completed OpenCode evidence visible when its one-shot worker has exited", async () => {
+    const completed: ReproTask = { ...task, report: { ...task.report!,
+      outcome: "fix_verified", verified: true, environment_error: "",
+      diagnoser: { engine: "opencode", model: { providerID: "litellm", modelID: "GLM-5.3" },
+        baseline_reused_from_task: "previous-real-task" },
+    } };
+    vi.mocked(apiGet).mockResolvedValue({ tasks: [completed], enabled: true, worker_online: false });
+    panel();
+    expect(await screen.findByText("补丁构建验证通过")).toBeVisible();
+    expect(screen.getByText("诊断引擎：OpenCode · GLM-5.3")).toBeVisible();
+    expect(screen.getByText(/已完成的诊断结果不受影响/)).toBeVisible();
+    expect(screen.getByText(/本次为分阶段续测/)).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it("submits only a reason, without client controlled identity", async () => {
     vi.mocked(apiPost).mockResolvedValue({ ...task, status: "queued" });
     panel();

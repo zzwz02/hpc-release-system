@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -297,3 +298,45 @@ def test_cicd_assistant_api_role_gate(
                 "user_id": role.lower(),
             }
         }
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_repro_agent_admin_requires_rm_and_uses_session_actor(monkeypatch, role):
+    calls = []
+    def responder(*args, **kwargs):
+        calls.append(kwargs.get("actor"))
+        return JSONResponse({"ok": True})
+    with _client_for_role(monkeypatch, role, responder) as client:
+        expected = 200 if role == "RM" else 403
+        for method, path in [("GET", ""), ("POST", ""), ("PUT", "/example"),
+                             ("POST", "/example/check"), ("POST", "/example/select"), ("GET", "/example/history"),
+                             ("POST", "/discover-models")]:
+            kwargs = {} if method == "GET" else {"json": {"actor_user":"spoofed", "actor_role":"RM"}}
+            response = client.request(method, "/api/cicd-agent/repro-agents" + path,
+                                      headers={"X-Actor":"spoofed", "X-Actor-Role":"RM"}, **kwargs)
+            assert response.status_code == expected
+        if role == "RM":
+            assert len(calls) == 7
+            assert all(c["username"] == "rm" and c["role"] == "RM" for c in calls)
+        else:
+            assert calls == []
+
+
+@pytest.mark.parametrize('role', ALL_ROLES)
+def test_repro_nodes_are_rm_only_and_use_session_actor(monkeypatch, role):
+    captured = []
+    def responder(*args, **kwargs):
+        captured.append((args, kwargs))
+        return JSONResponse({'ok': True})
+    with _client_for_role(monkeypatch, role, responder) as client:
+        for method, suffix in [('GET', ''), ('PUT', ''), ('POST', '/check'), ('GET', '/history')]:
+            response = client.request(method, '/api/cicd-agent/repro-nodes' + suffix,
+                                      json={} if method in {'POST', 'PUT'} else None,
+                                      headers={'X-Actor': 'fake', 'X-Actor-Role': 'RM'})
+            assert response.status_code == (200 if role == 'RM' else 403)
+    if role == 'RM':
+        assert len(captured) == 4
+        assert all(kwargs['actor']['username'] == 'rm' for _, kwargs in captured)
+        assert captured[2][0] == ('POST', '/api/v1/repro-nodes/check')
+    else:
+        assert captured == []

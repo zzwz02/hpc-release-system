@@ -54,6 +54,7 @@ export const ROUTES: RouteConfig[] = [
   { path: "/weekly-report", view: "weekly-report", label: "周报", roles: rolesForTab("weekly-report"), group: "ai-assistant" },
   { path: "/mcp-console", view: "mcp", label: "MCP", roles: rolesForTab("mcp"), group: "ai-assistant" },
   { path: "/wiki",      view: "wiki",      label: "开发 WIKI",  roles: rolesForTab("wiki") },
+  { path: "/platform-config", view: "platform-config", label: "平台配置", roles: rolesForTab("platform-config"), showInNav: false },
   { path: "/admin",     view: "admin",     label: "系统管理",   roles: rolesForTab("admin") },
 ];
 

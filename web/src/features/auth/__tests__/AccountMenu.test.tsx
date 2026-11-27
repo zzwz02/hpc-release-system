@@ -2,10 +2,23 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "../AccountMenu";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 const user = { username: "hajiang", display_name: "Haiyang Jiang", role: "Owner" };
 
 describe("Account settings menu", () => {
+  it("lets RM navigate from settings to the separate platform configuration page", async () => {
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<AccountMenu user={{...user,role:"RM"}} logout={vi.fn()} />} />
+      <Route path="/platform-config" element={<h1>平台配置页面</h1>} />
+    </Routes></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", {name:"账号设置"}));
+    const link = screen.getByRole("menuitem", {name:"平台配置"});
+    expect(link).toHaveAttribute("href", "/platform-config");
+    await userEvent.click(link);
+    expect(screen.getByRole("heading", {name:"平台配置页面"})).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
   it("groups account actions and shows the existing role without inventing a department", async () => {
     render(<AccountMenu user={user} logout={vi.fn()} />);
     const actor = userEvent.setup();
@@ -13,6 +26,7 @@ describe("Account settings menu", () => {
     expect(screen.queryByRole("button", { name: "退出登录" })).not.toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: "账号设置" }));
     expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+    expect(screen.queryByRole("menuitem", {name:"平台配置"})).not.toBeInTheDocument();
     await actor.click(screen.getByRole("menuitem", { name: "账号信息" }));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "账号信息" })).toBeInTheDocument();
