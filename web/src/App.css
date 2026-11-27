@@ -2795,6 +2795,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .cicd-repro-process-table th:last-child { width: 64px; }
 .cicd-repro-process-table th { background: #f4f6f8; }
 .cicd-repro-process-table td div { margin-top: 4px; color: #526571; }
+.cicd-repro-model-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+.cicd-repro-model-table th, .cicd-repro-model-table td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #e4e8ee; vertical-align: top; overflow-wrap: anywhere; }
+.cicd-repro-model-table th { background: #f4f6f8; }
 .cicd-repro-log-toolbar { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 .cicd-repro-log-toolbar select { flex: 1; min-width: 0; height: 34px; }
 .cicd-repro-log-pagination { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }

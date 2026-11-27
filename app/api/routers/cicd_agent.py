@@ -88,6 +88,11 @@ def update_repro_agent(agent_id: str, payload: dict, user: dict = Depends(requir
     return _request_agent("PUT", f"/api/v1/repro-agents/{urllib.parse.quote(agent_id, safe='')}", body=payload, actor=user)
 
 
+@router.delete("/repro-agents/{agent_id}")
+def delete_repro_agent(agent_id: str, payload: Any = Body(...), user: dict = Depends(require_repro_manager)):
+    return _request_agent("DELETE", f"/api/v1/repro-agents/{urllib.parse.quote(agent_id, safe='')}", body=payload, actor=user)
+
+
 @router.post("/repro-agents/{agent_id}/{action}")
 def repro_agent_action(agent_id: str, action: str, payload: dict, user: dict = Depends(require_repro_manager)):
     if action not in {"check", "select"}:

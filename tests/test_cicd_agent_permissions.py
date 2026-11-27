@@ -310,13 +310,13 @@ def test_repro_agent_admin_requires_rm_and_uses_session_actor(monkeypatch, role)
         expected = 200 if role == "RM" else 403
         for method, path in [("GET", ""), ("POST", ""), ("PUT", "/example"),
                              ("POST", "/example/check"), ("POST", "/example/select"), ("GET", "/example/history"),
-                             ("POST", "/discover-models")]:
+                             ("POST", "/discover-models"), ("DELETE", "/example")]:
             kwargs = {} if method == "GET" else {"json": {"actor_user":"spoofed", "actor_role":"RM"}}
             response = client.request(method, "/api/cicd-agent/repro-agents" + path,
                                       headers={"X-Actor":"spoofed", "X-Actor-Role":"RM"}, **kwargs)
             assert response.status_code == expected
         if role == "RM":
-            assert len(calls) == 7
+            assert len(calls) == 8
             assert all(c["username"] == "rm" and c["role"] == "RM" for c in calls)
         else:
             assert calls == []

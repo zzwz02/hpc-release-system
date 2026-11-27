@@ -10,7 +10,7 @@ const registry = {default_agent_id:"c", selection_revision:2, active:{agent_name
   {id:"o",name:"GLM",engine:"opencode",revision:3,enabled:true,model:"litellm/GLM-5.3",variant:"cicd-low",timeout_seconds:600,base_url:"https://agent.example",has_api_key:true,checked_revision:3,check:{ok:true,message:"实例健康"}}
 ]};
 const catalog = {version:"1.18.30",models:[
-  {id:"litellm/GLM-5.3",name:"GLM-5.3",provider_id:"litellm",variants:["cicd-low"]},
+  {id:"litellm/GLM-5.3",name:"GLM-5.3",provider_id:"litellm",variants:["cicd-low"],output_limit:16384},
   {id:"litellm/deepseek-v4-flash",name:"DeepSeek",provider_id:"litellm",variants:[]}
 ]};
 beforeEach(() => {vi.resetAllMocks();vi.mocked(apiGet).mockResolvedValue(registry);vi.mocked(apiPost).mockResolvedValue(catalog);});
@@ -27,6 +27,7 @@ it("separates save, check and default activation without exposing stored secrets
     agent_id:"o",expected_revision:3,base_url:"https://agent.example",api_key:"",workdir:"/home/opencode/workspace"
   });
   expect(screen.getByLabelText("模型 Variant（可选）")).toHaveValue("cicd-low");
+  expect(screen.getByText(/实例生成上限：16,384 token/)).toBeVisible();
   await userEvent.clear(screen.getByLabelText("名称")); await userEvent.type(screen.getByLabelText("名称"),"GLM updated");
   await userEvent.click(screen.getByRole("button",{name:"保存配置"}));
   await screen.findByRole("status"); expect(apiPost).toHaveBeenCalledTimes(1);
@@ -150,4 +151,33 @@ it("does not allow saving an empty model catalog",async()=>{
   await userEvent.click(screen.getByRole("button",{name:"读取模型"}));
   expect(await screen.findByRole("alert")).toHaveTextContent("未返回可选模型");
   expect(screen.getByRole("button",{name:"保存配置"})).toBeDisabled();
+});
+
+it("deletes a non-default profile only after confirmation and preserves the default", async()=>{
+  mount();const row=await screen.findByRole("region",{name:"GLM"});
+  expect(within(screen.getByRole("region",{name:"Codex"})).getByRole("button",{name:"删除"})).toBeDisabled();
+  await userEvent.click(within(row).getByRole("button",{name:"删除"}));
+  expect(apiFetch).not.toHaveBeenCalled();
+  expect(screen.getByRole("region",{name:"删除 Agent 确认"})).toHaveTextContent("历史任务继续保留");
+  await userEvent.click(screen.getByRole("button",{name:"取消删除"}));
+  expect(screen.queryByRole("region",{name:"删除 Agent 确认"})).not.toBeInTheDocument();
+  expect(apiFetch).not.toHaveBeenCalled();
+  await userEvent.click(within(row).getByRole("button",{name:"删除"}));
+  vi.mocked(apiGet).mockResolvedValue({...registry,agents:[registry.agents[0]]});
+  await userEvent.click(screen.getByRole("button",{name:"确认删除"}));
+  await waitFor(()=>expect(apiFetch).toHaveBeenCalledWith("/api/cicd-agent/repro-agents/o",{
+    method:"DELETE",body:JSON.stringify({expected_revision:3})}));
+  await waitFor(()=>expect(screen.queryByRole("region",{name:"GLM"})).not.toBeInTheDocument());
+  expect(screen.getByRole("status")).toHaveTextContent("历史复议及远端实例保留");
+  expect(apiPost).not.toHaveBeenCalled();
+});
+
+it("keeps the profile and explains a delete version conflict",async()=>{
+  vi.mocked(apiFetch).mockRejectedValue(new Error("配置已被更新，请刷新后再删除"));
+  mount();const row=await screen.findByRole("region",{name:"GLM"});
+  await userEvent.click(within(row).getByRole("button",{name:"删除"}));
+  await userEvent.click(screen.getByRole("button",{name:"确认删除"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("刷新后再删除");
+  expect(row).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"取消删除"})).toBeEnabled();
 });

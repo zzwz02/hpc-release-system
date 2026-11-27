@@ -39,6 +39,10 @@ export interface ReproTask {
       history_reused_from_task?: string;
       baseline_reused_from_task?: string;
       analysis_reused_from_artifact?: string;
+      model_runtime?: { output_limit?: number; variant?: string; reasoning_effort?: string };
+      requests?: { session_id: string; phase: string; attempt: number; retry: number; state: string;
+        elapsed_seconds: number; finish?: string; error_code?: string;
+        usage?: { input?: number; output?: number; reasoning?: number; cache_read?: number } }[];
     };
     outcome: string;
     source_commit: string;
@@ -93,6 +97,7 @@ const OUTCOMES: Record<string, string> = {
   reproduced: "已复现原错误", different_failure: "出现不同错误，尚未复现", fix_verified: "补丁构建验证通过",
   historical_log_confirmed: "历史日志诊断完成 · 未执行构建", evidence_insufficient: "历史证据不足，待人工复核",
   history_validation_failed: "历史日志已读取，诊断证据待复核",
+  history_analysis_incomplete: "历史日志分析未完成 · 未执行构建",
   analysis_incomplete: "构建已执行，模型分析未完成",
   diagnosis_validation_failed: "模型建议已保留，日志引文待核验",
 };
@@ -156,7 +161,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const verification = report?.verification;
   const logReview = report?.log_review;
   const historicalOnly = verification?.execution_mode === "historical_logs"
-    || ["historical_log_confirmed", "evidence_insufficient", "history_validation_failed"].includes(report?.outcome ?? "");
+    || ["historical_log_confirmed", "evidence_insufficient", "history_validation_failed", "history_analysis_incomplete"].includes(report?.outcome ?? "");
   const logOnly = historicalOnly || report?.outcome === "log_only";
   const verified = report?.verified && !logOnly && task?.status === "completed";
   const historyDisplay = logOnly || task?.status === "analyzing_history";
@@ -178,7 +183,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const canUseReport = canResolve && task?.adoptable === true && task.id === latest?.id
     && !active && task?.status === "completed" && !task.stale && !task.resolved_by
     && ["Code Owner", "DevOps"].includes(diagnosis?.suggested_role ?? "")
-    && !["evidence_insufficient", "history_validation_failed", "diagnosis_validation_failed", "analysis_incomplete"].includes(report?.outcome ?? "")
+    && !["evidence_insufficient", "history_validation_failed", "history_analysis_incomplete", "diagnosis_validation_failed", "analysis_incomplete"].includes(report?.outcome ?? "")
     && !report?.citation_validation_errors?.length
     && logReview?.validation?.status !== "failed" && logReview?.decision !== "insufficient_evidence";
 
@@ -256,6 +261,22 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
       </div>
       <p className="muted small">发起人：{task.requested_by} · {task.reason}</p>
       {engine && <p className="muted small">诊断引擎：{task?.agent ? `${task.agent.agent_name} · v${task.agent.revision}` : engine}{modelLabel && ` · ${modelLabel}`}</p>}
+      {Boolean(report?.diagnoser?.requests?.length) && <details>
+        <summary>模型调用记录</summary>
+        {report?.diagnoser?.model_runtime && <p className="muted small">
+          生成上限：{report.diagnoser.model_runtime.output_limit?.toLocaleString() ?? "未知"} token（推理与正文合计）
+          · Variant：{report.diagnoser.model_runtime.variant || "默认"}
+          {report.diagnoser.model_runtime.reasoning_effort && ` · 推理强度：${report.diagnoser.model_runtime.reasoning_effort}（实例配置）`}
+        </p>}
+        <table className="cicd-repro-model-table"><thead><tr><th>阶段</th><th>耗时</th><th>推理 / 正文 token</th><th>结果</th></tr></thead>
+          <tbody>{report?.diagnoser?.requests?.map(call => <tr key={call.session_id}>
+            <td>{`${{history: "历史分析", analysis: "修复分析", diagnosis: "结果整理"}[call.phase] ?? call.phase} · 第 ${call.attempt} 轮${call.retry > 0 ? " · 重试" : ""}`}</td>
+            <td>{Math.round(call.elapsed_seconds)} 秒</td>
+            <td>{call.usage?.reasoning?.toLocaleString() ?? "—"} / {call.usage?.output?.toLocaleString() ?? "—"}</td>
+            <td>{call.state === "completed" ? "完成" : ({output_limit: "生成长度达到上限", timeout: "等待超时", cancelled: "已取消", request_failed: "调用或校验失败"}[call.error_code ?? ""] ?? "未完成")}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>}
       {reusedEvidence && <p className="muted small">本次为分阶段续测，复用了先前记录的分析或复现结果；具体来源保存在任务报告中。</p>}
       {task.error && <p className="error-banner">{task.error}</p>}
       {task.stale && !task.resolved_by && <p className="cicd-repro-warning">责任认定已变化，此报告不能覆盖新的认定。</p>}

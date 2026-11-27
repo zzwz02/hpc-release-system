@@ -49,6 +49,25 @@ describe("FailureReproPanel", () => {
     vi.mocked(apiGet).mockResolvedValue({ tasks: [], enabled: true });
   });
 
+  it("shows history model failure and retry usage without presenting a responsibility verdict", async () => {
+    vi.mocked(apiGet).mockResolvedValue({tasks:[{...task,status:"failed",adoptable:false,
+      error:"单次生成长度达到上限；历史分析重试预算已用完",report:{...task.report!,
+        outcome:"history_analysis_incomplete",diagnosis:null,environment_error:"",builds:[],patches:[],
+        diagnoser:{engine:"opencode",model:"litellm/GLM-5.3",model_runtime:{output_limit:16384,variant:""},requests:[
+          {session_id:"one",phase:"history",attempt:1,retry:0,state:"aborted",elapsed_seconds:300,error_code:"timeout",usage:{reasoning:6000,output:0}},
+          {session_id:"two",phase:"history",attempt:1,retry:1,state:"aborted",elapsed_seconds:290,error_code:"output_limit",usage:{reasoning:16384,output:0}},
+        ]}}}],enabled:true,worker_online:true});
+    panel();
+    expect(await screen.findByText("历史日志分析未完成 · 未执行构建")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"带入责任处理"})).not.toBeInTheDocument();
+    expect(screen.queryByText("Agent 建议")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("模型调用记录",{selector:"summary"}));
+    expect(screen.getByText("16,384 / 0")).toBeVisible();
+    expect(screen.getByText("历史分析 · 第 1 轮 · 重试")).toBeVisible();
+    expect(screen.getByText("等待超时")).toBeVisible();
+    expect(screen.getByText("生成长度达到上限")).toBeVisible();
+  });
+
   it.each([
     ["opencode", "OpenCode"], ["codex", "Codex"], [undefined, "模型"],
   ])("uses the task's recorded engine for %s, not the current default", async (engine, label) => {
