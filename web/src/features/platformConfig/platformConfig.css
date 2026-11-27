@@ -108,3 +108,15 @@
 .repro-model-notice { margin: 0; font-size: 13px; color: var(--ok-fg); }
 .repro-connection-options summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .repro-connection-options[open] label { margin-top: 12px; max-width: 600px; }
+
+.repro-node-heading, .repro-node-name { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.repro-node-heading { justify-content: space-between; }
+.repro-node-name svg { color: var(--accent); }
+.repro-node-row.is-disabled { background: var(--surface-2); }
+.repro-node-check { font-size: 13px; overflow-wrap: anywhere; }
+.repro-node-check.ok { color: var(--ok-fg); }
+.repro-node-check.failed { color: var(--bad-fg); }
+.repro-node-check small { display: block; color: var(--muted); margin-top: 4px; }
+.repro-node-history { margin-top: 20px; }
+.repro-node-history details { padding: 10px 0; }
+.repro-node-history summary { cursor: pointer; }

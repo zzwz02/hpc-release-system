@@ -45,6 +45,27 @@ require_known_fault_manager = require_roles("RM", message="只有 RM 可以管�
 
 
 require_repro_manager = require_roles("RM", message="只有 RM 可以配置复议诊断 Agent")
+require_node_manager = require_roles("RM", message="只有 RM 可以配置复议节点")
+
+
+@router.get("/repro-nodes")
+def list_repro_nodes(user: dict = Depends(require_node_manager)):
+    return _request_agent("GET", "/api/v1/repro-nodes", actor=user)
+
+
+@router.put("/repro-nodes")
+def save_repro_nodes(payload: Any = Body(...), user: dict = Depends(require_node_manager)):
+    return _request_agent("PUT", "/api/v1/repro-nodes", body=payload, actor=user)
+
+
+@router.post("/repro-nodes/check")
+def check_repro_node(payload: Any = Body(...), user: dict = Depends(require_node_manager)):
+    return _request_agent("POST", "/api/v1/repro-nodes/check", body=payload, actor=user)
+
+
+@router.get("/repro-nodes/history")
+def repro_node_history(user: dict = Depends(require_node_manager)):
+    return _request_agent("GET", "/api/v1/repro-nodes/history", actor=user)
 
 
 @router.get("/repro-agents")
