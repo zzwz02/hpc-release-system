@@ -11,13 +11,14 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from app.deps import require_tab_access
 from app.api.jira_execution_models import ExecutionSubmission, PreflightBody
 from app.services import jira_agent_preflight as preflight
 from app.services import jira_agent_runner, jira_agent_ssh_key, jira_agent_service as service
 from app.services import jira_agent_comments as comments, jira_agent_files as files
+from app.services import jira_agent_connections as connections
 
 router = APIRouter(prefix="/api/jira-agent")
 
@@ -63,6 +64,29 @@ class MachineBody(BaseModel):
     agent_group: str = ""
     ssh_target: str
     description: str = ""
+
+
+class ModelDefaultsBody(BaseModel):
+    executor_backend: Literal['codex', 'opencode']
+    connection_id: str = Field(default='', max_length=80)
+    model_provider: str = Field(default='', max_length=200)
+    model: str = Field(default='', max_length=200)
+    effort: str = Field(default='', max_length=100)
+    revision: int = Field(ge=0)
+
+
+class ConnectionBody(BaseModel):
+    name: str = Field(max_length=80)
+    url: str = Field(max_length=2048)
+    token: SecretStr = SecretStr('')
+    agent: str = Field(default='', max_length=200)
+    workspace_root: str = Field(default='', max_length=2048)
+    ssh_key_path: str = Field(default='', max_length=2048)
+    ca_pem: str | None = Field(default=None, max_length=131072)
+    revision: int = Field(default=0, ge=0)
+
+    def values(self):
+        return {**self.model_dump(exclude={'token'}), 'token': self.token.get_secret_value()}
 
 
 class KeySessionBody(BaseModel):
@@ -132,13 +156,52 @@ async def health(user: dict = Depends(require_jira_agent_access)) -> dict:
 
 @router.get("/models")
 async def models(group: str, executor_backend: str = '', conversation_id: str = '',
+                 connection_id: str | None = None,
                  user: dict = Depends(require_jira_agent_access)) -> dict:
-    return await service.list_models(user, group, executor_backend, conversation_id)
+    return await service.list_models(user, group, executor_backend, conversation_id, connection_id)
+
+
+@router.get('/connections/{group}')
+def connection_list(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
+    return connections.list_connections(user, group)
+
+
+@router.post('/connections/{group}/check')
+async def check_connection(group: str, body: ConnectionBody, connection_id: str = '',
+                           user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await connections.check(user, group, body.values(), connection_id)
+
+
+@router.post('/connections/{group}')
+async def add_connection(group: str, body: ConnectionBody, user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await connections.save(user, group, body.values())
+
+
+@router.put('/connections/{group}/{connection_id}')
+async def update_connection(group: str, connection_id: str, body: ConnectionBody,
+                            user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await connections.save(user, group, body.values(), connection_id)
 
 
 @router.get('/executors')
 def executors(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
     return service.list_executors(user, group)
+
+
+@router.get('/model-defaults')
+def model_defaults(user: dict = Depends(require_jira_agent_access)) -> dict:
+    return service.list_model_defaults(user)
+
+
+@router.get('/model-defaults/{group}')
+async def default_model(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await service.default_model(user, group)
+
+
+@router.put('/model-defaults/{group}')
+async def save_model_defaults(group: str, body: ModelDefaultsBody,
+                              user: dict = Depends(require_jira_agent_access)) -> dict:
+    return await service.save_model_defaults(user, group, body.model_dump())
 
 
 @router.get("/issues")

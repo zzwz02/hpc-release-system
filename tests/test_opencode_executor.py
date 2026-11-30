@@ -72,6 +72,14 @@ class NativeServer:
         async def config():
             return self.config
 
+        @app.get('/path')
+        async def paths(request: Request):
+            return {'directory': request.query_params.get('directory') or str(self.root)}
+
+        @app.get('/agent')
+        async def agents():
+            return [{'name': 'hpc-jira', 'mode': 'primary'}, {'name': 'helper', 'mode': 'subagent'}]
+
         @app.post('/session')
         async def create(request: Request):
             body = await request.json()

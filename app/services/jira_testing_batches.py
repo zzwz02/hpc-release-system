@@ -35,7 +35,7 @@ async def submit(user, body):
     if not group:
         raise ValueError('请选择有效的分析组')
     group = service.execution_group(user, group, body.get('executor_backend', ''))
-    selection = await service._model_choice(user, group.name, body)
+    selection = await service._model_choice(user, group.name, body, selected_group=group)
     sid = new_id('jts')
     with execution.open_db() as conn:
         conn.execute('BEGIN IMMEDIATE')

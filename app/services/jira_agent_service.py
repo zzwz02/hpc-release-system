@@ -633,9 +633,52 @@ async def _finish_close(conn, conversation, reason, running_turn_id):
 
 
 def execution_group(user: dict, group: domain.AgentGroup, backend: str = '') -> domain.AgentGroup:
-    if backend and backend != group.executor_backend and not _is_rm(user):
+    with open_db() as conn:
+        saved = repo.model_defaults(conn, group.name)
+    default = saved['executor_backend'] if saved else group.executor_backend
+    if backend and backend != default and not _is_rm(user):
         raise AuthzError('只有 RM 可以选择执行后端')
-    return jira_executor.select(group, backend)
+    return jira_executor.select(group, backend or default,
+                                saved['connection_id'] if saved and (backend or default) == default else None)
+
+
+def list_model_defaults(user: dict) -> dict:
+    if not _is_rm(user):
+        raise AuthzError('只有 RM 可以管理默认模型')
+    with open_db() as conn:
+        return {'groups': [
+            {'agent_group': group.name, 'display_name': group.display_name,
+             **(repo.model_defaults(conn, group.name) or {
+                 'executor_backend': group.executor_backend, 'connection_id': '', 'model_provider': '', 'model': '',
+                 'effort': '', 'revision': 0, 'updated_by': '', 'updated_at': ''})}
+            for group in runner_module.load_groups().values()]}
+
+
+async def default_model(user: dict, group_name: str) -> dict:
+    group = runner_module.load_groups().get(group_name)
+    if group is None:
+        raise ValueError('数字员工组不存在')
+    group = execution_group(user, group)
+    catalog = await _model_catalog(group_name, selected_group=group, strict_defaults=True)
+    model, effort = catalog.select(catalog.default_provider)
+    return {'executor_backend': group.executor_backend, 'model_provider': catalog.default_provider,
+            'model': model, 'effort': effort}
+
+
+async def save_model_defaults(user: dict, group_name: str, body: dict) -> dict:
+    if not _is_rm(user):
+        raise AuthzError('只有 RM 可以管理默认模型')
+    # Validate against the service catalog, so unavailable saved defaults can be replaced.
+    catalog = await _model_catalog(group_name, executor_backend=body['executor_backend'],
+                                   connection_id=body.get('connection_id', ''), use_defaults=False)
+    provider = body.get('model_provider') or catalog.default_provider
+    model, effort = catalog.select(provider, body.get('model', ''), body.get('effort', ''))
+    values = {'executor_backend': body['executor_backend'], 'connection_id': body.get('connection_id', ''), 'model_provider': provider,
+              'model': model, 'effort': effort}
+    with open_db() as conn, transaction(conn):
+        if not repo.save_model_defaults(conn, group_name, values, body['revision'], user['username']):
+            raise ApiError(409, '默认模型已被其他人修改，请重新读取后再保存')
+        return repo.model_defaults(conn, group_name)
 
 
 def list_executors(user: dict, group_name: str) -> dict:
@@ -644,10 +687,14 @@ def list_executors(user: dict, group_name: str) -> dict:
     group = runner_module.load_groups().get(group_name)
     if group is None:
         raise ValueError('数字员工组不存在')
-    return {'executors': jira_executor.choices(group), 'default_executor': group.executor_backend}
+    with open_db() as conn:
+        saved = repo.model_defaults(conn, group.name)
+    return {'executors': jira_executor.choices(group),
+            'default_executor': saved['executor_backend'] if saved else group.executor_backend}
 
 
-async def list_models(user: dict, group_name: str, executor_backend: str = '', conversation_id: str = '') -> dict:
+async def list_models(user: dict, group_name: str, executor_backend: str = '', conversation_id: str = '',
+                      connection_id: str | None = None) -> dict:
     if not _is_rm(user):
         raise AuthzError("只有 RM 可以选择模型和 effort")
     conversation = None
@@ -656,11 +703,13 @@ async def list_models(user: dict, group_name: str, executor_backend: str = '', c
             conversation = _get_visible(conn, user, conversation_id)
         if conversation['agent_group'] != group_name:
             raise ApiError(409, '对话所属组不一致')
-    return (await _model_catalog(group_name, conversation, executor_backend)).view()
+    return (await _model_catalog(group_name, conversation, executor_backend, connection_id=connection_id)).view()
 
 
 async def _model_catalog(group_name: str, conversation: dict | None = None,
-                         executor_backend: str = '') -> jira_agent_models.ModelCatalog:
+                         executor_backend: str = '', *, use_defaults: bool = True,
+                         strict_defaults: bool = False, connection_id: str | None = None,
+                         selected_group: domain.AgentGroup | None = None) -> jira_agent_models.ModelCatalog:
     group = runner_module.load_groups().get(group_name)
     if group is None:
         raise ValueError("数字员工组不存在")
@@ -668,17 +717,36 @@ async def _model_catalog(group_name: str, conversation: dict | None = None,
         group = jira_executor.for_conversation(group, conversation)
         if executor_backend and executor_backend != group.executor_backend:
             raise ApiError(409, '同一对话固定执行后端，切换请新建对话')
+        if connection_id is not None and connection_id != group.connection_id:
+            raise ApiError(409, '同一对话固定执行服务，切换请新建对话')
     else:
-        group = jira_executor.select(group, executor_backend)
+        group = selected_group or (jira_executor.select(group, executor_backend, connection_id)
+                                   if connection_id is not None else execution_group({'role': 'RM'}, group, executor_backend))
     try:
         async with jira_executor.create_client(group) as client:
-            return await jira_agent_models.read_catalog(client, group)
+            catalog = await jira_agent_models.read_catalog(client, group)
     except CodexAppServerError as exc:
         raise ApiError(502, str(exc)) from exc
+    if conversation is None and use_defaults:
+        with open_db() as conn:
+            saved = repo.model_defaults(conn, group_name)
+        if saved and saved['executor_backend'] == group.executor_backend and saved['connection_id'] == group.connection_id:
+            try:
+                catalog.select(saved['model_provider'], saved['model'], saved['effort'])
+            except ValueError as exc:
+                message = '网站默认模型不可用，请由 RM 在平台配置中重新设置：' + str(exc)
+                if strict_defaults:
+                    raise ApiError(409, message) from exc
+                catalog.errors.append({'provider': saved['model_provider'], 'message': message})
+            else:
+                catalog.default_provider = saved['model_provider']
+                catalog.provider(saved['model_provider']).update(default_model=saved['model'], default_effort=saved['effort'])
+    return catalog
 
 
 async def _model_choice(
     user: dict, group_name: str, body: dict, *, fixed_provider: str = "", conversation: dict | None = None,
+    selected_group: domain.AgentGroup | None = None,
 ) -> tuple[str, str, str]:
     model, effort = (body.get("model") or "").strip(), (body.get("effort") or "").strip()
     provider = (body.get("model_provider") or "").strip()
@@ -689,7 +757,7 @@ async def _model_choice(
     backend = (body.get('executor_backend') or '').strip()
     if backend and not _is_rm(user):
         execution_group(user, runner_module.load_groups()[group_name], backend)
-    catalog = await _model_catalog(group_name, conversation, backend)
+    catalog = await _model_catalog(group_name, conversation, backend, selected_group=selected_group, strict_defaults=True)
     provider = fixed_provider or provider or catalog.default_provider
     model, effort = catalog.select(provider, model, effort)
     return model, effort, provider
@@ -743,7 +811,7 @@ async def handover(user: dict, body: dict) -> dict:
     group = domain.group_for_issue(runner_module.load_groups(), issue["components"])
     group = execution_group(user, group, body.get('executor_backend', ''))
 
-    model, effort, provider = await _model_choice(user, group.name, body)
+    model, effort, provider = await _model_choice(user, group.name, body, selected_group=group)
     conn = open_db()
     try:
         prior = preflight.previous(conn, user, body)

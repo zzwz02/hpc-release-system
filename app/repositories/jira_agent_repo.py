@@ -48,6 +48,43 @@ def _all(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[dict]:
 # Conversations
 # ─────────────────────────────────────────────────────────────
 
+def model_defaults(conn, group: str) -> dict | None:
+    return _one(conn, 'SELECT * FROM jira_agent_model_defaults WHERE agent_group=?', (group,))
+
+
+def save_model_defaults(conn, group: str, values: dict, revision: int, actor: str) -> bool:
+    params = (values['executor_backend'], values['model_provider'], values['model'], values['effort'],
+              values.get('connection_id', ''), actor, beijing_timestamp())
+    if revision == 0:
+        cursor = conn.execute('''INSERT INTO jira_agent_model_defaults
+            (agent_group, executor_backend, model_provider, model, effort, connection_id, updated_by, updated_at, revision)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(agent_group) DO NOTHING''', (group, *params))
+    else:
+        cursor = conn.execute('''UPDATE jira_agent_model_defaults SET executor_backend=?, model_provider=?,
+            model=?, effort=?, connection_id=?, updated_by=?, updated_at=?, revision=revision+1
+            WHERE agent_group=? AND revision=?''', (*params, group, revision))
+    return cursor.rowcount == 1
+
+
+def connections(conn, group: str) -> list[dict]:
+    return [dict(row) for row in conn.execute(
+        'SELECT * FROM jira_agent_connections WHERE agent_group=? ORDER BY rowid', (group,))]
+
+
+def save_connection(conn, group: str, key: str, values: dict, revision: int, actor: str) -> bool:
+    params = (values['name'], values['endpoint'], dumps_json(values['config']), values['token_ciphertext'],
+              actor, beijing_timestamp())
+    if revision == 0:
+        cursor = conn.execute('''INSERT INTO jira_agent_connections
+            (name, endpoint, config_json, token_ciphertext, updated_by, updated_at, revision, agent_group, id)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING''', (*params, group, key))
+    else:
+        cursor = conn.execute('''UPDATE jira_agent_connections SET name=?, endpoint=?, config_json=?,
+            token_ciphertext=?, updated_by=?, updated_at=?, revision=revision+1
+            WHERE agent_group=? AND id=? AND revision=?''', (*params, group, key, revision))
+    return cursor.rowcount == 1
+
+
 def create_conversation(
     conn: sqlite3.Connection,
     *,

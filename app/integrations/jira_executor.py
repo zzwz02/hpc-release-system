@@ -11,21 +11,23 @@ from app.integrations.opencode import OpenCodeClient
 
 def choices(group):
     return [{'id': item.executor_backend, 'name': 'OpenCode' if item.executor_backend == 'opencode' else 'Codex'}
-            for item in (group.executors or (group,))]
+            for item in {item.executor_backend: item for item in (group.executors or (group,))}.values()]
 
 
-def select(group, backend=''):
+def select(group, backend='', connection_id=None):
     backend = backend or group.executor_backend
-    if backend == group.executor_backend:
+    if backend == group.executor_backend and connection_id in (None, group.connection_id):
         return group
-    candidate = next((item for item in group.executors if item.executor_backend == backend), None)
+    candidate = next((item for item in group.executors if item.executor_backend == backend
+                      and (connection_id is None or item.connection_id == connection_id)), None)
     if candidate is None:
         raise ValueError('所选执行后端尚未配置，请刷新后重试')
-    return candidate
+    return replace(candidate, executors=group.executors)
 
 
 def binding(group):
-    return {'backend': group.executor_backend, 'endpoint': group.endpoint,
+    return {**({'connection_id': group.connection_id} if group.connection_id else {}),
+            'backend': group.executor_backend, 'endpoint': group.endpoint,
             'workspace_root': group.workspace_root, 'ssh_key_path': group.ssh_key_path,
             'model_catalogs': list(group.model_catalogs), 'model': group.model, 'model_provider': group.model_provider,
             'opencode_agent': group.opencode_agent, 'opencode_provider': group.opencode_provider}
@@ -68,7 +70,7 @@ def for_conversation(group, conversation):
         return group
     backend = saved.get('backend')
     if group.executors:
-        group = select(group, backend)
+        group = select(group, backend, saved.get('connection_id', ''))
     endpoint = group.ws_url if backend == 'codex' else group.opencode_url if backend == 'opencode' else ''
     if not endpoint or endpoint != saved.get('endpoint'):
         raise CodexAppServerError('本对话绑定的执行服务已改变；不能将旧会话发送到另一实例')
@@ -88,4 +90,5 @@ def create_client(group, *, workspace="", **kwargs):
         agent=group.opencode_agent, provider=group.opencode_provider, model=group.model,
         auth_type=group.opencode_auth_type, token=group.opencode_token,
         username=group.opencode_username, password=group.opencode_password,
-        ca_file=group.opencode_ca_file, public_key_path=group.ssh_key_path + '.pub' if group.ssh_key_path else '', **kwargs)
+        ca_file=group.opencode_ca_file, ca_pem=group.opencode_ca_pem,
+        public_key_path=group.ssh_key_path + '.pub' if group.ssh_key_path else '', **kwargs)

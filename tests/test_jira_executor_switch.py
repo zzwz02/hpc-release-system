@@ -37,7 +37,7 @@ SSH_KEY_PATH = {native.root}/ssh/key
     # adapter, HTTP/PTY protocol, API authorization, SQLite and queue execution.
     cls = jira_executor.OpenCodeClient
     def client(endpoint, **kwargs):
-        assert endpoint == 'https://opencode.example.test'
+        assert endpoint in {'https://opencode.example.test', 'https://new-opencode.example.test'}
         return cls(native.url, **kwargs)
     monkeypatch.setattr(jira_executor, 'OpenCodeClient', client)
     (native.root / 'ssh').mkdir()

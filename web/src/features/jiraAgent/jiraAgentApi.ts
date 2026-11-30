@@ -514,11 +514,65 @@ export function listAgentExecutors(group: string) {
   );
 }
 
-export function listAgentModels(group: string, backend = "", conversationId = "") {
+export interface AgentModelDefaults {
+  agent_group: string;
+  display_name: string;
+  executor_backend: string;
+  connection_id: string;
+  model_provider: string;
+  model: string;
+  effort: string;
+  revision: number;
+  updated_by: string;
+  updated_at: string;
+}
+
+export function listAgentModelDefaults() {
+  return apiGet<{ groups: AgentModelDefaults[] }>("/api/jira-agent/model-defaults");
+}
+
+export function getAgentDefaultModel(group: string) {
+  return apiGet<Pick<AgentModelDefaults, "executor_backend" | "model_provider" | "model" | "effort">>(
+    `/api/jira-agent/model-defaults/${encodeURIComponent(group)}`,
+  );
+}
+
+export function saveAgentModelDefaults(group: string, value: {
+  executor_backend: string; connection_id?: string; model_provider?: string; model?: string; effort?: string; revision: number;
+}) {
+  return apiFetch<AgentModelDefaults>(`/api/jira-agent/model-defaults/${encodeURIComponent(group)}`, {
+    method: "PUT", body: JSON.stringify(value),
+  });
+}
+
+export function listAgentModels(group: string, backend = "", conversationId = "", connectionId?: string) {
   const params = new URLSearchParams({ group });
   if (backend) params.set("executor_backend", backend);
   if (conversationId) params.set("conversation_id", conversationId);
+  if (connectionId !== undefined) params.set("connection_id", connectionId);
   return apiGet<AgentModelCatalog>(`/api/jira-agent/models?${params}`);
+}
+
+export interface AgentConnection {
+  id: string; connection_id: string; executor_backend: string; name: string; url: string;
+  agent: string; workspace_root: string; ssh_key_path: string; has_token: boolean; has_custom_ca: boolean;
+  editable: boolean; revision: number; updated_by: string; updated_at: string;
+}
+export interface AgentConnectionInput {
+  name: string; url: string; token: string; agent: string; workspace_root: string; ssh_key_path: string;
+  ca_pem: string | null; revision: number;
+}
+export interface AgentConnectionCheck { agents: string[]; agent: string; workspace_root: string; catalog: AgentModelCatalog }
+export function listAgentConnections(group: string) {
+  return apiGet<{ connections: AgentConnection[] }>(`/api/jira-agent/connections/${encodeURIComponent(group)}`);
+}
+export function checkAgentConnection(group: string, body: AgentConnectionInput, id = "") {
+  return apiFetch<AgentConnectionCheck>(`/api/jira-agent/connections/${encodeURIComponent(group)}/check?connection_id=${encodeURIComponent(id)}`,
+    { method: "POST", body: JSON.stringify(body) });
+}
+export function saveAgentConnection(group: string, body: AgentConnectionInput, id = "") {
+  return apiFetch<AgentConnection>(`/api/jira-agent/connections/${encodeURIComponent(group)}${id ? `/${encodeURIComponent(id)}` : ""}`,
+    { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
 }
 
 

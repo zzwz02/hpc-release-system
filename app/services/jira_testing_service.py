@@ -189,7 +189,7 @@ async def run(user, case_id, body):
             return {'batch_id': prior['consumed_by'], **detail(case_id)}
         scope = preflight.test_scope(conn, 'test', {**body, 'case_id': case_id})
         preflight.resolve(conn, user, group, body, scope)
-    selection = await _model_choice(user, group.name, body)
+    selection = await _model_choice(user, group.name, body, selected_group=group)
     pack = await knowledge_service.capture(group, complete=True)
     pack.update(commit=pack.get('deployed_commit', ''), ref='')
     with execution.open_db() as conn, transaction(conn):

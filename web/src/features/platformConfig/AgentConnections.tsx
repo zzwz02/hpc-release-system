@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState } from "react";
+import { Plus, X } from "lucide-react";
+import { checkAgentConnection, saveAgentConnection, type AgentConnection, type AgentConnectionInput, type AgentConnectionCheck } from "../jiraAgent/jiraAgentApi";
+
+export function AgentConnections({ group, rows, defaultBackend, defaultConnection, onSaved }: {
+  group: string; rows: AgentConnection[]; defaultBackend: string; defaultConnection: string; onSaved: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<AgentConnection | null | undefined>();
+  const [notice, setNotice] = useState("");
+  return <section className="platform-card jira-connections" aria-label="服务连接">
+    <header className="platform-card-header"><h3>服务连接</h3><button className="btn" onClick={() => { setNotice(""); setEditing(null); }}>
+      <Plus size={16} />添加 OpenCode</button></header>
+    {notice && <p className="platform-saved jira-connection-notice" role="status">{notice}</p>}
+    <table><thead><tr><th>名称 / 地址</th><th>最近检查</th><th>操作</th></tr></thead><tbody>
+      {rows.map(row => <tr key={row.id}><td><span>{row.name}</span>
+        {row.executor_backend === defaultBackend && row.connection_id === defaultConnection && <span className="platform-badge neutral">默认</span>}
+        <small>{row.url}</small></td><td>{row.updated_at ? <><span>检查通过</span><small>{row.updated_at}</small></> : <span className="muted">未检查</span>}</td>
+        <td>{row.editable ? <button className="btn ghost sm" aria-label={`编辑 ${row.name}`} onClick={() => { setNotice(""); setEditing(row); }}>编辑</button>
+          : <span className="muted">配置文件</span>}</td></tr>)}
+    </tbody></table>
+    {editing !== undefined && <ConnectionEditor key={editing?.id || "new"} group={group} saved={editing}
+      onClose={() => setEditing(undefined)} onSaved={async () => {
+        await onSaved(); setNotice(editing ? "连接已更新，默认模型保持不变。" : "连接已保存，可在上方选择此服务并保存默认设置。"); setEditing(undefined);
+      }} />}
+  </section>;
+}
+
+function ConnectionEditor({ group, saved, onClose, onSaved }: {
+  group: string; saved: AgentConnection | null; onClose: () => void; onSaved: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [draft, setDraft] = useState<AgentConnectionInput>({ name: saved?.name || "", url: saved?.url || "", token: "",
+    agent: saved?.agent || "", workspace_root: saved?.workspace_root || "", ssh_key_path: saved?.ssh_key_path || "",
+    ca_pem: null, revision: saved?.revision || 0 });
+  const [info, setInfo] = useState<AgentConnectionCheck>();
+  const [verified, setVerified] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [customCa, setCustomCa] = useState(saved?.has_custom_ca || false);
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialog.current?.showModal();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", unload);
+    return () => window.removeEventListener("beforeunload", unload);
+  }, [dirty]);
+  function update(value: Partial<AgentConnectionInput>) { setDraft(previous => ({ ...previous, ...value })); setDirty(true); setVerified(false); setError(""); }
+  function close() { if (!busy && (!dirty || window.confirm("连接尚未保存，确定关闭？"))) onClose(); }
+  async function check() {
+    if (!form.current?.reportValidity()) return;
+    setBusy("check"); setError(""); setVerified(false);
+    try {
+      const response = await checkAgentConnection(group, draft, saved?.id);
+      setInfo(response); setDraft(value => ({ ...value, agent: response.agent, workspace_root: response.workspace_root }));
+      setVerified(true);
+    } catch (cause) { setError(String(cause)); }
+    finally { setBusy(""); }
+  }
+  async function save() {
+    if (!verified || !form.current?.reportValidity()) return;
+    setBusy("save"); setError("");
+    try { await saveAgentConnection(group, draft, saved?.id); setDirty(false); setDraft(value => ({ ...value, token: "" })); await onSaved(); }
+    catch (cause) { setError(String(cause)); }
+    finally { setBusy(""); }
+  }
+  return <dialog ref={dialog} className="jira-connection-dialog" aria-labelledby="jira-connection-title"
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header className="platform-card-header"><h3 id="jira-connection-title">{saved ? "编辑 OpenCode 连接" : "添加 OpenCode"}</h3>
+      <button className="btn ghost sm icon" aria-label="关闭连接设置" disabled={!!busy} onClick={close}><X size={18} /></button></header>
+    <form ref={form} onSubmit={event => { event.preventDefault(); void save(); }}>
+      <fieldset className="jira-connection-fields" disabled={!!busy}>
+        <label>名称<input className="input" required maxLength={80} value={draft.name} onChange={event => update({ name: event.target.value })} placeholder="例如：OpenCode 测试服务" /></label>
+        <label>服务 URL<input className="input" required type="url" maxLength={2048} readOnly={!!saved} value={draft.url}
+          onChange={event => update({ url: event.target.value })} placeholder="https://opencode.example.com" />
+          {saved && <small>更换服务地址请添加新连接。</small>}</label>
+        <label>Token<input required={!saved} type="password" autoComplete="new-password" value={draft.token}
+          onChange={event => update({ token: event.target.value })} placeholder={saved ? "已设置；留空保留原 Token" : "填写服务访问 Token"} /></label>
+        <div className="platform-footer-actions"><button type="button" className="btn" onClick={() => void check()}>
+          {busy === "check" ? "检查中…" : info ? "重新检查" : "检查连接"}</button>
+          {verified && <span className="platform-saved" role="status">检查通过，已读取模型列表</span>}</div>
+        {error && <div className="platform-error" role="alert">{error}</div>}
+        {(info || saved) && <>
+          <label>Agent<select aria-label="Agent" required value={draft.agent} onChange={event => update({ agent: event.target.value })}>
+            <option value="">请选择</option>{(info?.agents || [saved?.agent || ""]).filter(Boolean).map(agent => <option key={agent}>{agent}</option>)}
+          </select></label>
+          <label>任务目录<input className="input" required value={draft.workspace_root} onChange={event => update({ workspace_root: event.target.value })} /></label>
+          <p className="platform-help">使用该服务已有的知识包和执行机器授权。</p>
+        </>}
+        <details><summary>高级设置</summary>
+          <label>SSH 密钥路径<input className="input" value={draft.ssh_key_path} onChange={event => update({ ssh_key_path: event.target.value })} placeholder="留空不启用自填机器公钥上传" /></label>
+          <label>证书信任<select value={customCa ? "custom" : "system"} onChange={event => {
+            setCustomCa(event.target.value === "custom"); update({ ca_pem: event.target.value === "custom" ? null : "" });
+          }}><option value="system">使用网站已有证书信任</option><option value="custom">补充 CA 证书</option></select></label>
+          {customCa && <label>CA 证书<input type="file" accept=".pem,.crt" required={!saved?.has_custom_ca && !draft.ca_pem}
+            onChange={event => {
+              const file = event.target.files?.[0];
+              setVerified(false);
+              if (!file) { update({ ca_pem: null }); return; }
+              if (file.size > 128 * 1024) { setError("CA 证书不能超过 128 KiB"); event.target.value = ""; return; }
+              void file.text().then(text => update({ ca_pem: text })).catch(() => setError("无法读取证书文件"));
+            }} />{saved?.has_custom_ca && <small>已保存证书；不选择文件则保留原证书。</small>}</label>}
+        </details>
+      </fieldset>
+      <footer className="platform-card-footer"><span className="platform-help">保存连接不会切换默认服务。</span><div className="platform-footer-actions">
+        <button type="button" className="btn" disabled={!!busy} onClick={close}>取消</button>
+        <button type="submit" className="btn primary" disabled={!!busy || !verified || !draft.agent || !draft.workspace_root}>
+          {busy === "save" ? "正在保存…" : "保存连接"}</button></div></footer>
+    </form>
+  </dialog>;
+}

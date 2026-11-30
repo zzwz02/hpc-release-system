@@ -213,6 +213,12 @@ WantedBy=multi-user.target
 
 ### 对话服务商、模型与 effort
 
+RM 可在「平台配置 → Jira agent → 默认模型」设置本站各分析组的执行后端、服务商、模型和思考深度。设置保存在 Jira agent 数据库，保存后用于新对话和新测试，无需修改配置文件或重启；尚未设置时沿用部署配置。普通用户只查看默认模型，RM 的单次选型不会修改网站默认值。已有对话续办、已排队和执行中的任务继续使用原配置。
+
+同页「服务连接」支持添加 OpenCode：填写名称、HTTPS 地址和 Token，检查连接后确认 Agent、任务目录，需要时补充 SSH 密钥路径和 PEM 格式 CA 证书。检查只读取服务配置和模型，不运行分析任务；新服务仍需备好知识包及执行机权限。保存连接后，在上方选择该服务和默认模型即可，无需更改 `release_system.conf`。Token 留空保留原值；更换地址应添加新连接，历史任务继续使用原服务、Agent 和任务目录。Codex 和使用 basic 认证的既有 OpenCode 连接仍在配置文件中维护。
+
+连接 Token 使用 `cryptography` 加密后保存在 Jira agent 数据库，接口不回显。加密密钥首次保存时自动生成于 `JIRA_AGENT_DATA_DIR/credentials/opencode.key`（权限 `0600`）；备份或迁移时需保留该密钥和数据库，不能只复制数据库。CA 证书不接受私钥，不提供关闭 TLS 校验的选项。
+
 RM 在新建对话交单时可选择服务商、模型及该模型支持的 effort。Codex 未配置 `MODEL_PROVIDER` 时沿用 B 的默认服务商；填写后仅覆盖本站该组新对话的默认选择。**同一对话固定 provider，切换服务商必须新建对话**，对应新的 Codex thread。续办可调整同一 provider 下的模型和 effort；排队或运行中不能调整。普通用户没有选择入口，后端也校验 RM 权限及 provider、模型、effort 的组合。
 
 模型来源：

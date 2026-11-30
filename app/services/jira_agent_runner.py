@@ -60,7 +60,8 @@ def open_db():
 
 
 def load_groups() -> dict[str, domain.AgentGroup]:
-    return domain.groups_from_sections(*runtime_config.agent_execution_sections())
+    from app.services.jira_agent_connections import attach
+    return attach(domain.groups_from_sections(*runtime_config.agent_execution_sections()))
 
 
 def conversation_url(conversation_id: str) -> str:
@@ -1627,6 +1628,7 @@ runner = JiraAgentRunner()
 
 async def check_health() -> list[dict]:
     """Connect + initialize against every configured group's app-server."""
+    from app.services.jira_agent_service import execution_group
     report = []
     for group in load_groups().values():
         entry = {
@@ -1640,11 +1642,13 @@ async def check_health() -> list[dict]:
             "error": "",
         }
         try:
+            group = execution_group({'role': 'RM'}, group)
+            entry.update(ws_url=group.endpoint, executor_backend=group.executor_backend)
             async with jira_executor.create_client(
                 group, open_timeout=5, request_timeout=10
             ):
                 entry["ok"] = True
-        except CodexAppServerError as exc:
+        except (CodexAppServerError, ValueError) as exc:
             entry["error"] = str(exc)
         report.append(entry)
     return report

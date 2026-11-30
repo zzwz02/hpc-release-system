@@ -12,3 +12,4 @@ pytest
 pandas
 pypdf>=5,<7
 Pillow>=10
+cryptography>=43

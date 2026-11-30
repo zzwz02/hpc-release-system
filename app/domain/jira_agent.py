@@ -181,6 +181,8 @@ class AgentGroup:
     opencode_ca_file: str = ""
     executors: tuple[AgentGroup, ...] = field(default=(), repr=False, compare=False)
     model_provider: str = ""
+    connection_id: str = ""
+    opencode_ca_pem: str = field(default="", repr=False)
 
     @property
     def endpoint(self) -> str:

@@ -64,12 +64,37 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
     """Create JIRA agent tables. Safe to run repeatedly."""
     conn.executescript(
         """
+        CREATE TABLE IF NOT EXISTS jira_agent_model_defaults (
+            agent_group TEXT PRIMARY KEY,
+            executor_backend TEXT NOT NULL,
+            model_provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            effort TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS jira_agent_issue_locks (
             issue_key TEXT PRIMARY KEY COLLATE NOCASE,
             reason TEXT NOT NULL,
             conversation_id TEXT NOT NULL,
             turn_id TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS jira_agent_connections (
+            id TEXT NOT NULL,
+            agent_group TEXT NOT NULL,
+            name TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            config_json TEXT NOT NULL,
+            token_ciphertext TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (agent_group, id),
+            UNIQUE (agent_group, endpoint)
         );
 
         -- One conversation = one Codex thread + one workspace on server B,
@@ -315,6 +340,7 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
                 REFERENCES jira_agent_preflights(id)
         );
     """)
+    _ensure_column(conn, "jira_agent_model_defaults", "connection_id", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_agent_conversations", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS jira_agent_comment_drafts (

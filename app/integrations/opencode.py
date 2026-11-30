@@ -103,7 +103,7 @@ class OpenCodeClient:
     def __init__(self, url: str, *, directory: str, agent: str, provider: str,
                  model: str, auth_type: str, token: str = '', username: str = '', public_key_path: str = '',
                  password: str = '', ca_file: str = '', file_root: str = '', request_timeout: float = 60,
-                 open_timeout: float = 15, client_name: str = '', **kwargs):
+                 open_timeout: float = 15, client_name: str = '', ca_pem: str = '', **kwargs):
         self.url, self.directory = url.rstrip('/'), directory
         self._snapshot_cache = posixpath.join(directory, '.jira-test-pack-cache-v1')
         self.file_root = file_root or directory
@@ -119,6 +119,8 @@ class OpenCodeClient:
             raise CodexAppServerError('OpenCode 需要已获平台支持的后台认证配置')
         try:
             self._tls = ssl.create_default_context(cafile=ca_file or None)
+            if ca_pem:
+                self._tls.load_verify_locations(cadata=ca_pem)
         except (OSError, ssl.SSLError) as exc:
             raise CodexAppServerError('OpenCode CA 文件不可用') from exc
         self._http = httpx.AsyncClient(verify=self._tls, headers=self._headers,
@@ -384,6 +386,24 @@ class OpenCodeClient:
                 await self._api('DELETE', f'/pty/{pid}')
             if not future.done():
                 future.set_result(1)
+
+    async def connection_info(self):
+        paths, agents, config, providers = await asyncio.gather(*[
+            self._api('GET', path) for path in ('/path', '/agent', '/config', '/provider')])
+        available = {p['id']: p for p in providers.get('all', [])
+                     if p.get('id') in providers.get('connected', []) and p.get('models')}
+        provider, _, model = (config.get('model') or '').partition('/')
+        if not available:
+            raise CodexAppServerError('OpenCode 尚未配置可用模型，请先在该服务配置模型授权')
+        provider = provider if provider in available else next(iter(available))
+        models = available[provider]['models']
+        model = model if model in models else providers.get('default', {}).get(provider)
+        model = model if model in models else next(iter(models))
+        names = [a['name'] for a in agents if isinstance(a, dict) and a.get('name')
+                 and not a.get('hidden') and a.get('mode') != 'subagent']
+        if not names:
+            raise CodexAppServerError('OpenCode 未返回可用于任务的 Agent')
+        return {'directory': paths.get('directory') or '', 'agents': names, 'provider': provider, 'model': model}
 
     async def model_settings(self, cwd):
         response = await self._api('GET', '/provider', directory=cwd)
