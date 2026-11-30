@@ -717,6 +717,37 @@ def get_issue_activity(issue_key: str, since: datetime) -> dict:
         f"{path}?fields={_ACTIVITY_FIELDS}&expand=changelog",
     )
     fields = raw.get("fields") or {}
+    embedded_comments = fields.get("comment") or {}
+    raw_comments = embedded_comments.get("comments") or []
+    if int(embedded_comments.get("total") or 0) > len(raw_comments):
+        raw_comments = []
+        seen_comment_ids: set[str] = set()
+        for _ in range(100):
+            offset = len(raw_comments)
+            page = _request(
+                cfg["JIRA_BASE_URL"], cfg["JIRA_TOKEN"], "GET",
+                f"{path}/comment?startAt={offset}&maxResults=100",
+            )
+            rows = page.get("comments") or []
+            total = page.get("total")
+            ids = {str(comment.get("id") or "") for comment in rows}
+            if (
+                page.get("startAt") != offset
+                or not isinstance(total, int)
+                or total < offset + len(rows)
+                or "" in ids
+                or len(ids) != len(rows)
+                or seen_comment_ids.intersection(ids)
+            ):
+                raise ValueError(f"JIRA {issue_key} 评论分页数据异常")
+            raw_comments.extend(rows)
+            seen_comment_ids.update(ids)
+            if len(raw_comments) == total:
+                break
+            if not rows:
+                raise ValueError(f"JIRA {issue_key} 评论分页不完整")
+        else:
+            raise ValueError(f"JIRA {issue_key} 评论分页超出上限")
     embedded = fields.get("worklog") or {}
     raw_worklogs = embedded.get("worklogs") or []
     # The issue embeds only the first page of worklogs.
@@ -746,13 +777,15 @@ def get_issue_activity(issue_key: str, since: datetime) -> dict:
                 ],
             })
     comments: list[dict] = []
-    for comment in (fields.get("comment") or {}).get("comments") or []:
-        touch(comment.get("author"), comment.get("created"))
+    for comment in raw_comments:
+        created = touch(comment.get("author"), comment.get("created"))
         if comment.get("updated") != comment.get("created"):
             touch(comment.get("updateAuthor"), comment.get("updated"))
         moment = _activity_time(comment.get("updated") or comment.get("created"))
         if moment and moment >= since:
             comments.append({
+                "id": str(comment.get("id") or ""),
+                "created": created,
                 "author": _username(comment.get("author")),
                 "update_author": _username(comment.get("updateAuthor")),
                 "time": moment,

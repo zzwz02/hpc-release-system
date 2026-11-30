@@ -18,7 +18,7 @@ from app.domain import weekly_report as wr
 from app.domain.permissions import ALL_ROLES, roles_for_capability, roles_for_tab
 from app.integrations import jira
 from app.main import create_app
-from app.repositories import users_repo, weekly_report_repo
+from app.repositories import mcp_repo, users_repo, weekly_report_repo
 from app.services import weekly_report_jobs, weekly_report_service
 
 TZ = dt.timezone(dt.timedelta(hours=8))
@@ -431,6 +431,82 @@ def test_run_check_reports_each_person_in_name_order(conn) -> None:
     # The consistency prompt carries the title, the summary and the person's JIRA text.
     assert "周报工作项：调优\n周报内容：完成调优" in llm.consistency_calls[0]
     assert "10-10 comment：调优完成" in llm.consistency_calls[0]
+
+
+@pytest.mark.parametrize("changed_status", [False, True])
+def test_run_check_uses_mcp_comment_publisher(
+    conn, monkeypatch: pytest.MonkeyPatch, changed_status: bool,
+) -> None:
+    set_members(conn, [{"sheet": "Alice", "jira_username": "alice"}])
+    text = "PHS-1 调优完成"
+    reports = [wr.SheetReport("Alice", REPORT_DATE, REPORT_DATE, text)]
+    llm = FakeLlm({text: [{"title": "调优", "summary": "调优完成", "jira_ids": ["PHS-1"]}]})
+    stamp = NOW.strftime("%Y-%m-%dT%H:%M:%S%z")
+    old = (SINCE - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S%z")
+
+    def bot_comment(comment_id: str, body: str, created: str = stamp) -> dict:
+        bot = {"name": "jira-bot"}
+        return {
+            "id": comment_id, "author": bot, "updateAuthor": bot,
+            "created": created, "updated": stamp, "body": body,
+        }
+
+    comments = [
+        bot_comment("101", "发布日志属于另一张工单"),
+        bot_comment("102", "未成功发布的日志\n_由 Alice (alice) 通过发布系统 MCP 发布_"),
+        bot_comment("103", "窗口开始前发布，窗口内由机器人编辑", old),
+        bot_comment("104", "MCP 发布的调优结果"),
+    ]
+    histories = []
+    if changed_status:
+        histories.append({
+            "author": {"name": "alice"}, "created": stamp,
+            "items": [{"field": "status", "fromString": "Open", "toString": "In Progress"}],
+        })
+    raw = {
+        "key": "PHS-1",
+        "fields": {
+            "assignee": {"name": "alice"}, "status": {"name": "In Progress"},
+            "comment": {"comments": comments[:2], "total": len(comments)},
+        },
+        "changelog": {"histories": histories},
+    }
+    requests = []
+
+    def request(_base: str, _token: str, method: str, path: str) -> dict:
+        assert method == "GET"
+        requests.append(path)
+        if "/comment?" in path:
+            offset = 2 if "startAt=2" in path else 0
+            return {"comments": comments[offset:offset + 2], "startAt": offset, "total": len(comments)}
+        return raw
+
+    for key, comment_id, status in (
+        ("PHS-2", "101", "ok"), ("PHS-1", "102", "error"),
+        ("PHS-1", "103", "ok"), ("PHS-1", "104", "ok"),
+    ):
+        mcp_repo.insert_log(conn, {
+            "created_at": NOW.strftime("%Y-%m-%d %H:%M:%S"),
+            "username": "alice", "kind": "tool", "category": "jira",
+            "tool": "jira_add_comment", "target_type": "jira_issue", "target": key,
+            "extra_json": json.dumps({"comment_id": comment_id}), "status": status,
+        })
+    conn.commit()
+    monkeypatch.setattr(jira, "load_config", lambda: {"JIRA_BASE_URL": "http://jira", "JIRA_TOKEN": "t"})
+    monkeypatch.setattr(jira, "_request", request)
+
+    result = weekly_report_service.run_check(conn, reports, now=NOW, llm_call=llm)
+
+    assert requests[1:] == [
+        "/rest/api/2/issue/PHS-1/comment?startAt=0&maxResults=100",
+        "/rest/api/2/issue/PHS-1/comment?startAt=2&maxResults=100",
+    ]
+    assert result["findings"] == []
+    prompt, = llm.consistency_calls
+    assert ("修改 status" in prompt) == changed_status
+    assert "10-10 comment：MCP 发布的调优结果" in prompt
+    for comment in comments[:3]:
+        assert comment["body"] not in prompt
 
 
 def test_run_check_removes_closed_issue_update_findings_on_reanalysis(conn) -> None:

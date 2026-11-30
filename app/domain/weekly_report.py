@@ -211,9 +211,16 @@ def item_keys(item: dict[str, Any]) -> list[str]:
     return [str(key).strip().upper() for key in item.get("jira_ids") or []]
 
 
+def _mcp_comment_published_by(comment: dict[str, Any], username: str, since: dt.datetime) -> bool:
+    created = comment.get("created")
+    return comment.get("mcp_publisher") == username and created is not None and created >= since
+
+
 def updated_by(activity: dict[str, Any], username: str, since: dt.datetime) -> bool:
     """True when the person changed a field, commented, logged work or created the issue since *since*."""
-    return any(event["time"] >= since and event["user"] == username for event in activity["events"])
+    return any(event["time"] >= since and event["user"] == username for event in activity["events"]) or any(
+        _mcp_comment_published_by(comment, username, since) for comment in activity["comments"]
+    )
 
 
 def jira_update_text(
@@ -231,7 +238,12 @@ def jira_update_text(
                 lines.append(f"{stamp} 修改 {entry['field']}：{entry['from'][:200]} → {entry['to'][:500]}")
     for comment in activity["comments"]:
         if username in (comment["author"], comment["update_author"]) and comment["time"] >= since:
-            lines.append(f"{comment['time'].strftime('%m-%d')} comment：{comment['body'].strip()[:1500]}")
+            moment = comment["time"]
+        elif _mcp_comment_published_by(comment, username, since):
+            moment = comment["created"]
+        else:
+            continue
+        lines.append(f"{moment.strftime('%m-%d')} comment：{comment['body'].strip()[:1500]}")
     for worklog in activity["worklogs"]:
         if worklog["author"] == username and worklog["time"] >= since:
             lines.append(

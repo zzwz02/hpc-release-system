@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from json import JSONDecodeError
 from typing import Any
 
 from app.repositories.base import dumps_json, loads_json, row_to_dict
@@ -181,6 +182,29 @@ def insert_log(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
         f"INSERT INTO mcp_call_logs({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
         tuple(entry.get(column, "") if column != "token_id" else entry.get(column) for column in columns),
     )
+
+
+def jira_comment_publishers_since(conn: sqlite3.Connection, since: str) -> dict[str, dict[str, str]]:
+    """Successful Jira comment publications, indexed by issue key and comment ID."""
+    rows = conn.execute(
+        """
+        SELECT target, username, extra_json
+        FROM mcp_call_logs
+        WHERE category = 'jira' AND tool = 'jira_add_comment' AND kind = 'tool'
+          AND target_type = 'jira_issue' AND status = 'ok' AND created_at >= ?
+        """,
+        (since,),
+    )
+    publishers: dict[str, dict[str, str]] = {}
+    for issue_key, username, extra_json in rows:
+        try:
+            extra = loads_json(extra_json, {})
+        except JSONDecodeError:
+            continue
+        comment_id = extra.get("comment_id") if isinstance(extra, dict) else None
+        if type(comment_id) in (str, int) and comment_id:
+            publishers.setdefault(issue_key, {})[str(comment_id)] = username
+    return publishers
 
 
 def _where(filters: dict[str, str]) -> tuple[str, list[Any]]:

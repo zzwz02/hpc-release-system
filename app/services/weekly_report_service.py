@@ -28,7 +28,7 @@ from app.db.connection import transaction
 from app.domain import weekly_report as wr
 from app.domain import weekly_report_prompts as prompts
 from app.integrations import jira, llm
-from app.repositories import users_repo, weekly_report_repo
+from app.repositories import mcp_repo, users_repo, weekly_report_repo
 from app.repositories.audit_repo import log_audit
 from app.repositories.base import dumps_json
 from app.timeutil import BEIJING_TZ, beijing_timestamp
@@ -301,7 +301,11 @@ def check_person(
 # One check
 # ---------------------------------------------------------------------------
 
-def _issue_fetcher(fetch_activity: FetchActivity, since: dt.datetime) -> Callable[[str], dict[str, Any] | str]:
+def _issue_fetcher(
+    fetch_activity: FetchActivity,
+    since: dt.datetime,
+    mcp_publishers: dict[str, dict[str, str]],
+) -> Callable[[str], dict[str, Any] | str]:
     """Fetch each issue once per check; 404 / 403 become their problem type.
 
     Any other failure ends the check: reporting it per issue would only bury
@@ -325,6 +329,16 @@ def _issue_fetcher(fetch_activity: FetchActivity, since: dt.datetime) -> Callabl
                 raise RuntimeError(f"查询 JIRA {key} 失败：HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError(f"无法访问 JIRA（查询 {key} 时）：{exc}") from exc
+        if isinstance(value, dict):
+            publishers = mcp_publishers.get(value["key"])
+            if publishers:
+                value = {
+                    **value,
+                    "comments": [
+                        {**comment, "mcp_publisher": publishers.get(comment.get("id", ""))}
+                        for comment in value["comments"]
+                    ],
+                }
         with lock:
             cache[key] = value
         return value
@@ -390,8 +404,11 @@ def run_check(
 
     now = now or dt.datetime.now(BEIJING_TZ)
     since = now - dt.timedelta(hours=hours)
+    mcp_publishers = mcp_repo.jira_comment_publishers_since(
+        conn, since.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+    )
     llm_call = stoppable(llm_call)
-    fetch_issue = stoppable(_issue_fetcher(fetch_activity, since))
+    fetch_issue = stoppable(_issue_fetcher(fetch_activity, since, mcp_publishers))
     total = len(people)
     if progress:
         progress(0, total, f"开始分析 {total} 人")
