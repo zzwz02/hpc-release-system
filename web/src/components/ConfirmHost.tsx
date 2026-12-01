@@ -38,7 +38,8 @@ export function ConfirmHost() {
   if (!req) return null;
 
   const isPrompt = req.kind === "prompt";
-  const confirmDisabled = isPrompt && (req.required ?? true) && !text.trim();
+  const confirmDisabled = isPrompt && (((req.required ?? true) && !text.trim()) ||
+    (req.matchText !== undefined && text !== req.matchText));
 
   function cancel() {
     if (req) settleConfirm(req.id, isPrompt ? null : false);

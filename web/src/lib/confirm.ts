@@ -31,6 +31,8 @@ export interface PromptOptions {
   placeholder?: string;
   /** Disable confirm until the input is non-blank (default true) */
   required?: boolean;
+  /** When supplied, require this exact text before confirmation. */
+  matchText?: string;
   confirmText?: string;
   cancelText?: string;
   danger?: boolean;
@@ -41,6 +43,7 @@ export interface ConfirmRequest extends ConfirmOptions {
   kind: "confirm" | "prompt";
   placeholder?: string;
   required?: boolean;
+  matchText?: string;
   resolve: (value: boolean | string | null) => void;
 }
 
