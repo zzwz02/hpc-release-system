@@ -1,5 +1,64 @@
 import { expect, test } from "@playwright/test";
 
+for (const width of [1440, 390]) {
+  test(`owner build JIRA signature report at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 960 });
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const keyError = "mk-build-deps: Unable to install all build-dep packages";
+    const record = { id: 3113, job_name: "Hpc_Slurm_Release", build_number: 247, official_name: "Slurm",
+      code_owner: "hajiang", owner_role: "Code Owner", owner_account: "hajiang", normalized_stage: "build image",
+      record_source: "pipeline_diagnosis", record_state: "active", key_error_snippet: keyError };
+    const writes: {path: string; body: any}[] = []; let rules: any[] = [];
+    await page.route("**/api/**", async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
+      const body = req.method() === "GET" ? null : req.postDataJSON();
+      if (body) writes.push({path, body});
+      let data: any = {};
+      if (path === "/api/me") data = {user: {username: "hajiang", role: "Owner"}};
+      else if (path === "/api/state") data = {apps: [], releases: [], user_display_names: {}};
+      else if (path.endsWith("/filter-options")) data = {owners: [], owner_accounts: []};
+      else if (path.endsWith("/summary")) data = {total_records: 1, groups: []};
+      else if (path.endsWith("/failures")) data = {records: [record], total: 1, page: 1, page_size: 20, total_pages: 1};
+      else if (path.endsWith("/known-fault-rules")) {
+        if (body) {
+          expect(body.config.mode).toBe("signature"); expect(body.config.owner_role).toBe("Code Owner");
+          expect(body.source_record_ids).toEqual([3113]);
+          data = {id: 5, revision: 1, state: "active", config: {...body.config, scope_owner: "hajiang"}, updated_by: "hajiang"};
+          rules = [data];
+        } else data = {items: rules};
+      } else if (path.endsWith("/preview")) data = {preview_id: "c".repeat(32), rule_id: 5, revision: 1, rule_active: true,
+        expires_at: "2026-12-01T17:00:00", items: [{id: 3113, app: "Slurm", job: record.job_name, build: 247,
+          before: {role: "Code Owner", account: "hajiang"}, after: {role: "Code Owner", account: "hajiang", summary: "跟进 SDK 问题"},
+          eligible: true, manual: false, evidence: {source: "saved_key_error", quotes: [keyError]}}]};
+      else if (path.endsWith("/apply")) data = {count: 1, applied_ids: [3113]};
+      await route.fulfill({json: data});
+    });
+    await page.goto("/jenkins-failures");
+    await expect(page.getByLabel("选择记录 #3113", {exact: true})).toBeEnabled();
+    await page.getByLabel("选择记录 #3113", {exact: true}).check();
+    await page.getByRole("button", {name: "上报 JIRA 故障 / 我的规则", exact: true}).click();
+    const modal = page.getByRole("dialog", {name: "已知故障规则", exact: true});
+    await expect(modal.getByRole("combobox", {name: "规则类型", exact: true})).toHaveValue("signature");
+    await expect(modal.getByRole("textbox", {name: "关键错误（全部匹配）", exact: true})).toHaveValue(keyError);
+    await expect(modal.getByLabel("失败阶段", {exact: true})).toBeDisabled();
+    await expect(modal.getByLabel("Job", {exact: true})).toBeDisabled();
+    await modal.getByLabel("关联 JIRA", {exact: true}).fill("DEMO-3113");
+    await modal.getByLabel("原因摘要", {exact: true}).fill("演示构建 JIRA 上报，仅验证流程");
+    await modal.getByLabel("启用规则", {exact: true}).check();
+    await page.screenshot({path: info.outputPath(`owner-build-${width}.png`), fullPage: true});
+    await modal.getByRole("button", {name: "保存规则", exact: true}).click();
+    await expect(modal.getByRole("button", {name: "确认应用 1 条", exact: true})).toBeEnabled();
+    await modal.getByText("匹配证据 · 已保存关键错误", {exact: true}).click();
+    await expect(modal.getByText(keyError, {exact: true})).toBeVisible();
+    await modal.getByRole("button", {name: "确认应用 1 条", exact: true}).click();
+    await page.locator(".confirm-card").getByRole("button", {name: "确认应用", exact: true}).click();
+    await expect(modal.getByRole("status")).toContainText("已应用到 1 条记录");
+    expect(writes.filter(w => w.path.endsWith("/apply"))).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}
+
 test.use({ baseURL: process.env.KNOWN_FAULT_UI_URL || "http://127.0.0.1:8033",
   launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : undefined });

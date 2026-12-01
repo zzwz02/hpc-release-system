@@ -167,6 +167,51 @@ it("renders only validated JIRA links", () => {
   rerender(<JiraPill id="javascript:alert(1)" />);
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
+
+it("lets an owner report a build signature with locked scope and real error prefill", async () => {
+  const record = { ...incidentRecord, id: 3113, record_source: "pipeline_diagnosis" as const,
+    job_name: "Hpc_Slurm_Release", official_name: "Slurm", normalized_stage: "build image",
+    key_error_snippet: "undefined reference to sdkCreateContextV2" };
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <KnownFaultRules selectedRecords={[record]} manager={false} viewer="dyu" />
+  </QueryClientProvider>);
+  const user = userEvent.setup();
+  expect(screen.getByLabelText("规则类型")).toHaveValue("signature");
+  expect(screen.getByLabelText("规则类型")).toBeDisabled();
+  expect(screen.getByLabelText("失败阶段")).toHaveValue("build image");
+  expect(screen.getByLabelText("失败阶段")).toBeDisabled();
+  expect(screen.getByLabelText("Job")).toHaveValue("Hpc_Slurm_Release");
+  expect(screen.getByLabelText("Job")).toBeDisabled();
+  expect(screen.getByLabelText("关键错误（全部匹配）")).toHaveValue(record.key_error_snippet);
+  expect(screen.getByLabelText("临时挂靠")).toBeChecked();
+  expect(screen.getByLabelText("临时挂靠")).toBeDisabled();
+  expect(apiPost).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("关联 JIRA", { exact: true }), "MC3-18227");
+  await user.type(screen.getByLabelText("原因摘要"), "SDK 接口异常，暂挂 Code Owner 跟进");
+  await user.click(screen.getByLabelText(/保存后预览已选/));
+  await user.click(screen.getByRole("button", { name: "保存规则" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalled());
+  const body = JSON.parse(vi.mocked(apiFetch).mock.calls[0][1]?.body as string);
+  expect(body.config.mode).toBe("signature");
+  expect(body.config.error_patterns).toEqual([record.key_error_snippet]);
+  expect(body.config.owner_role).toBe("Code Owner");
+  expect(body.source_record_ids).toEqual([3113]);
+});
+
+it("rejects mixed build and test selection before saving an owner rule", async () => {
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <KnownFaultRules manager={false} selectedRecords={[
+      { ...incidentRecord, record_source: "pipeline_diagnosis", key_error_snippet: "undefined reference to sdkCreateContextV2" },
+      { ...incidentRecord, id: 3446 },
+    ]} />
+  </QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("关联 JIRA", { exact: true }), "MC3-18227");
+  await user.type(screen.getByLabelText("原因摘要"), "SDK 异常");
+  await user.click(screen.getByRole("button", { name: "保存规则" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("构建失败和测试异常使用不同的匹配方式");
+  expect(apiFetch).not.toHaveBeenCalled();
+});
 it("shows partial matched and uncovered cases without claiming a whole-record reassignment", async () => {
   vi.mocked(apiPost).mockResolvedValue({ ...preview, items: [{ ...preview.items[0], effect: "仅关联命中 Case，不改变整条记录责任与原因摘要",
     evidence: { source: "structured_test_result", quotes: ["ECC ON / MultispeciesTBL: Failed"], coverage: "partial", matched_count: 1, total_abnormal: 2, unmatched_quotes: ["ECC OFF / Coleman: Failed"] } }] });

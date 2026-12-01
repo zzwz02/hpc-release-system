@@ -23,6 +23,7 @@ import {
   resolveFailureResponsibility,
   submitFailureResponsibilityFeedback,
   todayString,
+  jiraReportRestriction,
   type FailureLifecycleAction,
   type FailureBatchLifecycleResponse,
   type FailureRecordDetail,
@@ -440,7 +441,7 @@ export function JenkinsFailuresPage() {
   const filterOptions = optionsQuery.data;
   const displayNames = stateQuery.data?.user_display_names ?? {};
   const records = recordsQuery.data?.records ?? [];
-  const selectable = (record: FailureRecordListItem) => isRm || (record.record_source === "test_case_result" && record.code_owner?.toLowerCase() === currentUsername.toLowerCase());
+  const selectable = (record: FailureRecordListItem) => isRm || !jiraReportRestriction(record, currentUsername);
   const selectableRecords = records.filter(selectable);
   const checkedRecords = records.filter(record => checkedIds.includes(record.id));
   useEffect(() => {
@@ -837,7 +838,7 @@ export function JenkinsFailuresPage() {
                   className={selectedId === record.id || checkedIds.includes(record.id) ? "selected" : ""}
                   onClick={() => openDetail(record.id)}
                 >
-                  <td className="cicd-agent-selection-cell" onClick={event => event.stopPropagation()}>
+                  <td className="cicd-agent-selection-cell" title={isRm ? undefined : jiraReportRestriction(record, currentUsername) || "选择记录，上报 JIRA 故障"} onClick={event => event.stopPropagation()}>
                     <input type="checkbox" aria-label={`选择记录 #${record.id}`} disabled={!selectable(record)} checked={checkedIds.includes(record.id)}
                       onChange={event => setCheckedIds(ids => event.target.checked ? [...ids, record.id] : ids.filter(id => id !== record.id))} />
                   </td>
@@ -1245,7 +1246,7 @@ function FailureDetail({
             <Trash2 size={18} strokeWidth={2.2} aria-hidden="true" />
             移入回收站
           </button>}
-          {!readOnly && onRule && record.record_source !== "release_gate" && (user?.role === "RM" || (record.record_source === "test_case_result" && record.code_owner?.toLowerCase() === user?.username.toLowerCase())) && <button className="btn sm" onClick={() => onRule(record)}>
+          {!readOnly && onRule && record.record_source !== "release_gate" && (user?.role === "RM" || !jiraReportRestriction(record, user?.username || "")) && <button className="btn sm" onClick={() => onRule(record)}>
             <FileSearch size={16} />{user?.role === "RM" ? "据此创建故障规则" : "上报 JIRA 故障"}
           </button>}
           <button className="btn sm cicd-agent-detail-close" type="button" onClick={onClose}>

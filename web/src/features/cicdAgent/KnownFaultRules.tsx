@@ -33,7 +33,7 @@ function initialConfig(records: FailureRecordListItem[]): Config {
   const dispatch = first?.record_source === "test_case_result";
   return { name: "", mode: dispatch ? "test_incident" : "signature", enabled: false,
     starts_at: localTime(new Date()), ends_at: localTime(new Date(Date.now() + 3 * 86400000)),
-    stages: first?.normalized_stage ? [first.normalized_stage] : [],
+    stages: [...new Set(records.map(r => r.normalized_stage || r.failed_stage).filter((v): v is string => !!v))],
     apps: [...new Set(records.map(r => r.official_name).filter((v): v is string => !!v))], jobs: [...new Set(records.map(r => r.job_name))],
     chips: dispatch ? [...new Set(records.flatMap(r => split(r.chip || "")))] : [], maca_versions: [],
     error_patterns: dispatch ? [] : (first?.key_error_snippet || "").split("\n").filter(Boolean).slice(0, 3).map(s => s.slice(0, 300)),
@@ -89,7 +89,7 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
   const scopeRule = editor?.rule?.id;
   const scopeMode = editor?.config.mode;
   useEffect(() => {
-    if (scopeMode !== "test_incident") return;
+    if (scopeMode !== "test_incident") { setScopeLoading(false); setScope(null); return; }
     let cancelled = false;
     setScopeLoading(true); setScope(null);
     apiPost<ScopeOptions>(`${endpoint}/scope-options`, scopeRule ? { rule_id: scopeRule } : { record_ids: scopeIds ? scopeIds.split(",").map(Number) : [] })
@@ -121,10 +121,13 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
     if (!manager && !editor.rule && (new Set(selectedRecords.map(r => r.job_name)).size !== 1 || new Set(selectedRecords.map(r => r.official_name)).size !== 1)) {
       setError("一次只能为同一 Job、同一 APP 上报 JIRA 故障，请调整勾选记录。"); return;
     }
+    if (!manager && !editor.rule && new Set(selectedRecords.map(r => r.record_source || "pipeline_diagnosis")).size !== 1) {
+      setError("构建失败和测试异常使用不同的匹配方式，请分开上报。"); return;
+    }
     await run(async () => {
       const rule = await apiFetch<Rule>(editor.rule ? `${endpoint}/${editor.rule.id}` : endpoint, {
         method: editor.rule ? "PUT" : "POST", body: JSON.stringify({ config: { ...editor.config,
-          ...(!manager ? { name: `${editor.config.jira_id} · ${editor.config.apps[0] || "测试异常"}`.slice(0, 120),
+          ...(!manager ? { name: `${editor.config.jira_id} · ${editor.config.apps[0] || "故障"}`.slice(0, 120),
           action: editor.config.action || "请 Code Owner 跟进关联 JIRA；问题解决后停用此规则。" } : {}),
           error_patterns: editor.config.error_patterns.map(p => p.trim()).filter(Boolean) }, expected_revision: editor.rule?.revision, source_record_ids: selectedRecords.map(r => r.id) }),
       });
@@ -177,7 +180,7 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
     </div></div>
     {(error || query.error) && <div className="error-banner" role="alert">{error || errorText(query.error)}</div>}
     {message && <div className="known-fault-notice" role="status"><Check size={16} />{message}</div>}
-    {!manager && <p className="muted small">仅管理本人上报的规则。请从自己的测试失败记录进入上报；Job、APP 与 Code Owner 由系统锁定。</p>}
+    {!manager && <p className="muted small">仅管理本人上报的规则。可从自己的构建或测试失败记录进入上报；Job、APP、失败阶段与 Code Owner 由系统锁定。</p>}
     {editor && c && <form key={`${editor.rule?.id || 'new'}:${editor.rule?.revision || 0}:${c.mode}`} className="known-fault-editor" onSubmit={e => { e.preventDefault(); void save(); }}>
       <div className="known-fault-form-grid">
         {manager && <label>规则名称<input className="input" required maxLength={120} value={c.name} onChange={e => update("name", e.target.value)} /></label>}
@@ -201,10 +204,11 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
       </>}
       {c.mode === "signature" && <><label>关键错误（全部匹配）<textarea className="input" required rows={4} value={c.error_patterns.join("\n")}
         title="每行一条；支持 * 和 ? 通配符，匹配实际失败步骤；历史记录无步骤日志时使用已保存的关键错误" onChange={e => update("error_patterns", e.target.value.split("\n"))} /></label>
+        <p className="muted small">已带入记录中保存的关键错误，可修改为稳定的 SDK 报错片段，去掉步骤编号、耗时等易变内容。每行一个条件，全部命中才关联；填写 JIRA 或原因说明本身不会触发匹配。保存后先预览确认范围。</p>
         <label className="known-fault-check"><input type="checkbox" checked={c.ignore_versions} onChange={e => update("ignore_versions", e.target.checked)} />忽略错误中的数字版本</label></>}
       <div className="known-fault-form-grid"><label>原因摘要<textarea className="input" required rows={3} maxLength={2000} value={c.summary} onChange={e => update("summary", e.target.value)} /></label>
         {manager && <label>处理建议<textarea className="input" required rows={3} maxLength={2000} value={c.action} onChange={e => update("action", e.target.value)} /></label>}</div>
-      <div className="known-fault-actions"><label className="known-fault-check"><input type="checkbox" checked={c.provisional} disabled={c.mode !== "signature"} onChange={e => update("provisional", e.target.checked)} />临时挂靠</label>
+      <div className="known-fault-actions"><label className="known-fault-check"><input type="checkbox" checked={c.provisional} disabled={!manager || c.mode !== "signature"} onChange={e => update("provisional", e.target.checked)} />临时挂靠</label>
         <label className="known-fault-check"><input type="checkbox" checked={c.enabled} onChange={e => update("enabled", e.target.checked)} />启用规则</label>
         {selectedRecords.length > 0 && <label className="known-fault-check"><input type="checkbox" checked={previewSelectedOnSave} onChange={e => setPreviewSelectedOnSave(e.target.checked)} />保存后预览已选 {selectedRecords.length} 条</label>}
         <button className="btn primary" disabled={busy || scopeLoading || (c.mode === "test_incident" && !c.test_statuses?.length)} type="submit"><Save size={16} />保存{editor.rule ? ` v${editor.rule.revision + 1}` : "规则"}</button>
