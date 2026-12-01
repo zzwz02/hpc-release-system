@@ -32,3 +32,11 @@ body:has(.known-fault-backdrop) .dialog-backdrop:has(> .confirm-card) { z-index:
 .known-fault-close svg { flex-shrink: 0; width: 20px; height: 20px; }
 .known-fault-record { margin: 12px 0; padding: 12px; border-left: 3px solid #bf8529; background: #fff9ec; font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .known-fault-form-grid { grid-template-columns: minmax(0, 1fr); } .known-fault-dialog-header { padding: 12px 16px; } .known-fault-dialog-body { padding: 16px; } .known-fault-rules .panel-head { align-items: flex-start; } }
+.known-fault-jira { display: inline-flex; align-items: center; border: 1px solid #b9c8ef; border-radius: 999px; padding: 3px 9px; background: #eef3ff; color: #254fa1; font-size: 12px; text-decoration: none; white-space: nowrap; }
+.known-fault-jira:hover { background: #dce7ff; text-decoration: underline; }
+.known-fault-scope { min-width: 0; border: 1px solid #dbe4e8; border-radius: 6px; padding: 10px 12px; }
+.known-fault-scope legend { font-size: 13px; font-weight: 600; }
+.known-fault-scope-values { display: flex; flex-wrap: wrap; gap: 8px 16px; max-height: 160px; overflow: auto; margin-top: 8px; }
+.known-fault-scope .known-fault-check { overflow-wrap: anywhere; white-space: normal; }
+.known-fault-rules .known-fault-delete { color: #b42318; }
+.known-fault-state.deleted { color: #64748b; background: #f1f5f9; }

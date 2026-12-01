@@ -41,7 +41,7 @@ require_assistant_access = require_tab_access(
     message="无权访问 CICD 助手",
 )
 require_failure_lifecycle = require_roles("RM", message="只有 RM 可以管理 Jenkins 失败回收站")
-require_known_fault_manager = require_roles("RM", message="只有 RM 可以管理已知故障规则")
+require_known_fault_manager = require_jenkins_access
 
 
 require_repro_manager = require_roles("RM", message="只有 RM 可以配置复议诊断 Agent")
@@ -106,13 +106,18 @@ def repro_agent_history(agent_id: str, user: dict = Depends(require_repro_manage
 
 
 @router.get("/known-fault-rules")
-def known_fault_rules(user: dict = Depends(require_known_fault_manager)):
-    return _request_agent("GET", "/api/v1/known-fault-rules", actor=user)
+def known_fault_rules(include_deleted: bool = False, user: dict = Depends(require_known_fault_manager)):
+    return _request_agent("GET", "/api/v1/known-fault-rules", query="include_deleted=true" if include_deleted else "", actor=user)
 
 
 @router.post("/known-fault-rules")
 def create_known_fault_rule(payload: dict, user: dict = Depends(require_known_fault_manager)):
     return _request_agent("POST", "/api/v1/known-fault-rules", body=payload, actor=user)
+
+
+@router.post("/known-fault-rules/scope-options")
+def known_fault_scope_options(payload: dict, user: dict = Depends(require_known_fault_manager)):
+    return _request_agent("POST", "/api/v1/known-fault-rules/scope-options", body=payload, actor=user)
 
 
 @router.put("/known-fault-rules/{rule_id}")
@@ -123,6 +128,11 @@ def update_known_fault_rule(rule_id: int, payload: dict, user: dict = Depends(re
 @router.get("/known-fault-rules/{rule_id}/history")
 def known_fault_rule_history(rule_id: int, user: dict = Depends(require_known_fault_manager)):
     return _request_agent("GET", f"/api/v1/known-fault-rules/{rule_id}/history", actor=user)
+
+
+@router.delete("/known-fault-rules/{rule_id}")
+def delete_known_fault_rule(rule_id: int, payload: dict, user: dict = Depends(require_known_fault_manager)):
+    return _request_agent("DELETE", f"/api/v1/known-fault-rules/{rule_id}", body=payload, actor=user)
 
 
 @router.post("/known-fault-rules/{rule_id}/{action}")
