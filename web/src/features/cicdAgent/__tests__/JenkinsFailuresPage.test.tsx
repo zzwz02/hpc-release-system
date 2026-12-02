@@ -89,6 +89,30 @@ describe("JenkinsFailuresPage", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("lets the build Code Owner select a record and report JIRA from details", async () => {
+    currentRecord = { ...failureRecord, record_source: "pipeline_diagnosis" };
+    renderPage("/jenkins-failures", "Owner");
+    const checkbox = await screen.findByRole("checkbox", { name: "选择记录 #101" });
+    expect(checkbox).toBeEnabled();
+    await userEvent.click(checkbox);
+    expect(screen.getByRole("button", { name: "上报 JIRA 故障 / 我的规则" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "查看详情" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "上报 JIRA 故障" })).toBeEnabled();
+  });
+
+  it.each([
+    [{ code_owner: "someone_else" }, "仅当前记录的 Code Owner 可上报 JIRA 故障"],
+    [{ record_source: "release_gate" as const }, "Release 准入记录不支持上报 JIRA 故障"],
+  ])("explains why owner JIRA selection is disabled: %o", async (changes, reason) => {
+    currentRecord = { ...failureRecord, record_source: "pipeline_diagnosis", ...changes };
+    renderPage("/jenkins-failures", "Owner");
+    const checkbox = await screen.findByRole("checkbox", { name: "选择记录 #101" });
+    expect(checkbox).toBeDisabled();
+    expect(checkbox.closest("td")).toHaveAttribute("title", reason);
+    await userEvent.click(screen.getByRole("button", { name: "查看详情" }));
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "上报 JIRA 故障" })).not.toBeInTheDocument();
+  });
+
   it("release gate records use rule labels and cannot start a repro", async () => {
     currentRecord = { ...failureRecord, record_source: "release_gate", normalized_stage: "release admission" };
     renderPage();

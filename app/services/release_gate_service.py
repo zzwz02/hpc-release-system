@@ -20,10 +20,11 @@ def save_version(conn, body, user):
         release = releases_repo.get_release_row(conn, body.release_id)
         if not release or release["name"] != version.rsplit(".", 1)[0]:
             raise ValueError("完整版本必须对应同一发布版本，例如 3.10.2.11 对应 3.10.2")
-        old = release_gate_repo.get_version(conn, version)
-        if (old and old["revision"] != body.expected_revision) or (not old and body.expected_revision != -1):
+        old = release_gate_repo.get_version(conn, version, include_deleted=True)
+        active = old if old and not old["deleted_at"] else None
+        if (active and active["revision"] != body.expected_revision) or (not active and body.expected_revision != -1):
             raise ApiError(409, "准入配置已变化，请刷新后重试")
-        if old and old["release_id"] != body.release_id:
+        if active and active["release_id"] != body.release_id:
             raise ValueError("已登记版本不能改绑其他发布周期")
         if body.enabled and release["released_locked"]:
             raise ValueError("发布版本已封存，不能启用构建准入")
@@ -33,6 +34,24 @@ def save_version(conn, body, user):
         log_audit(conn, f"Release 构建准入：{version} {'启用' if body.enabled else '停用'}", ts=ts,
                   user=user["username"], role=user["role"], release_id=body.release_id,
                   event="release_build_admission", detail={"before": old, "after": release_gate_repo.get_version(conn, version)})
+    return {"versions": release_gate_repo.list_versions(conn)}
+
+
+def delete_version(conn, version, body, user):
+    if body.confirm_version != version:
+        raise ValueError("确认版本不一致，请输入要删除的完整 MACA_VERSION")
+    with transaction(conn, immediate=True):
+        old = release_gate_repo.get_version(conn, version)
+        if not old:
+            raise ApiError(404, "准入版本不存在或已删除，请刷新列表")
+        if old["revision"] != body.expected_revision:
+            raise ApiError(409, "准入配置已变化，请刷新后重新确认删除")
+        ts = beijing_timestamp()
+        release_gate_repo.delete_version(conn, version, user["username"], ts)
+        log_audit(conn, f"Release 构建准入：删除 {version}", ts=ts,
+                  user=user["username"], role=user["role"], release_id=old["release_id"],
+                  event="release_build_admission", detail={"action": "deleted", "before": old,
+                      "after": release_gate_repo.get_version(conn, version, include_deleted=True)})
     return {"versions": release_gate_repo.list_versions(conn)}
 
 

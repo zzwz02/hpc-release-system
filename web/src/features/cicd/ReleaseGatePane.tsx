@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Pencil, Plus, RefreshCw, Save, X } from "lucide-react";
-import { apiGet, apiPost } from "../../api/http";
-import { confirmDialog } from "../../lib/confirm";
+import { Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { apiFetch, apiGet, apiPost } from "../../api/http";
+import { confirmDialog, promptDialog } from "../../lib/confirm";
 import { formatServerTime } from "../../lib/time";
 
 interface Version {
@@ -23,9 +23,10 @@ export function ReleaseGatePane({ canManage }: { canManage: boolean }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   function reset() { setEditing(null); setVersion(""); setRelease(""); setNote(""); }
   async function save(row?: Version) {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setMessage("");
     try {
       await apiPost(endpoint, { maca_version: row?.maca_version ?? version, release_id: row?.release_id ?? release,
         enabled: row ? !row.enabled : editing ? Boolean(editing.enabled) : true,
@@ -38,6 +39,24 @@ export function ReleaseGatePane({ canManage }: { canManage: boolean }) {
   async function toggle(row: Version) {
     if (await confirmDialog({ body: `${row.enabled ? "停用" : "启用"} ${row.maca_version} 的 Release 构建准入？`,
       danger: Boolean(row.enabled), confirmText: row.enabled ? "停用" : "启用" })) await save(row);
+  }
+  async function remove(row: Version) {
+    if (busy || !canManage) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const confirmation = await promptDialog({ title: "删除 Release 构建准入",
+        body: `请输入完整版本号 ${row.maca_version} 确认删除。删除后该版本不再允许新的 Release 构建，也会从准入列表移除；发布报名、已有构建记录和操作审计保留。`,
+        placeholder: `请输入 ${row.maca_version}`, matchText: row.maca_version,
+        danger: true, confirmText: "确认删除" });
+      if (confirmation === null) return;
+      if (confirmation !== row.maca_version) { setError("确认版本不一致，请重新输入完整 MACA_VERSION"); return; }
+      await apiFetch(`${endpoint}/${encodeURIComponent(row.maca_version)}`, { method: "DELETE",
+        body: JSON.stringify({ confirm_version: confirmation, expected_revision: row.revision }) });
+      if (editing?.maca_version === row.maca_version) reset();
+      setMessage(`已删除 ${row.maca_version} 的构建准入`);
+      await query.refetch();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
   }
   return <div className="cicd-pane active release-gate-pane">
     <div className="panel-head"><h2>Release 构建准入</h2>
@@ -54,6 +73,7 @@ export function ReleaseGatePane({ canManage }: { canManage: boolean }) {
       {editing && <button className="btn" type="button" title="取消编辑" aria-label="取消编辑" disabled={busy} onClick={reset}><X size={16} /></button>}
     </form>}
     {(error || query.error) && <div className="lerr" role="alert">{error || String(query.error)}</div>}
+    {message && <p role="status">{message}</p>}
     {query.isLoading ? <p>加载中...</p> : <div className="cicd-table-wrap"><table className="table">
       <thead><tr><th>MACA_VERSION</th><th>发布版本</th><th>准入状态</th><th>备注</th><th>更新人 / 时间</th>{canManage && <th>操作</th>}</tr></thead>
       <tbody>{query.data?.versions.map(row => <tr key={row.maca_version}>
@@ -61,7 +81,8 @@ export function ReleaseGatePane({ canManage }: { canManage: boolean }) {
         <td><label><input type="checkbox" aria-label={`${row.maca_version} 启用准入`} checked={Boolean(row.enabled)} disabled={!canManage || busy || (!row.enabled && !!row.released_locked)} onChange={() => void toggle(row)} /> {row.released_locked ? "版本已封存" : row.enabled ? "已启用" : "已停用"}</label></td>
         <td style={{ maxWidth: 320, overflowWrap: "anywhere", whiteSpace: "normal" }}>{row.note || "-"}</td>
         <td>{row.updated_by}<br /><span className="muted small">{formatServerTime(row.updated_at)}</span></td>
-        {canManage && <td><button className="btn" title={`编辑 ${row.maca_version}`} aria-label={`编辑 ${row.maca_version}`} disabled={busy} onClick={() => { setEditing(row); setVersion(row.maca_version); setRelease(row.release_id); setNote(row.note); }}><Pencil size={16} /></button></td>}
+        {canManage && <td><div className="release-gate-actions"><button className="btn" title={`编辑 ${row.maca_version}`} aria-label={`编辑 ${row.maca_version}`} disabled={busy} onClick={() => { setEditing(row); setVersion(row.maca_version); setRelease(row.release_id); setNote(row.note); }}><Pencil size={16} /></button>
+          <button className="btn danger" title={`删除 ${row.maca_version}`} aria-label={`删除 ${row.maca_version}`} disabled={busy} onClick={() => void remove(row)}><Trash2 size={16} />删除</button></div></td>}
       </tr>)}{!query.data?.versions.length && <tr><td colSpan={canManage ? 6 : 5}>暂无准入版本</td></tr>}</tbody>
     </table></div>}
   </div>;

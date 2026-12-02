@@ -1495,7 +1495,7 @@ export function CicdPage() {
     : canDelivery
     ? ["info", "recent", "pending", "delivery", "delivered", "release-gate"]
     : ["info", "recent", "pending", "release-gate"];
-  if (role === "RM") availablePanes.push("known-faults");
+  if (["RM", "Owner", "SPD"].includes(role)) availablePanes.push("known-faults");
 
   const defaultPane = isSPD ? "delivery" : availablePanes[0];
   const [selectedPane, setActivePane] = useState<SubPane>(defaultPane);
@@ -1684,7 +1684,7 @@ export function CicdPage() {
 
       {/* Pane content */}
       {activePane === "release-gate" && <ReleaseGatePane canManage={can(role, "release.manage")} />}
-      {activePane === "known-faults" && role === "RM" && <KnownFaultRules />}
+      {activePane === "known-faults" && <KnownFaultRules viewer={username} manager={role === "RM"} />}
       {activePane === "info" && (
         <TaskInfoSection
           tasks={tasks}

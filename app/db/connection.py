@@ -189,6 +189,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             enabled INTEGER NOT NULL DEFAULT 1,
             note TEXT NOT NULL DEFAULT '',
             revision INTEGER NOT NULL DEFAULT 0,
+            deleted_at TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL,
             updated_by TEXT NOT NULL
         );
@@ -775,6 +776,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             pass  # column already exists
 
     for _tbl, _col, _col_def in [
+        ("release_build_versions", "deleted_at", "TEXT NOT NULL DEFAULT ''"),
         ("entries", "build_locked", "INTEGER NOT NULL DEFAULT 0 CHECK (build_locked IN (0, 1))"),
         ("entries", "build_lock_revision", "INTEGER NOT NULL DEFAULT 0"),
         ("entries", "build_lock_updated_at", "TEXT NOT NULL DEFAULT ''"),

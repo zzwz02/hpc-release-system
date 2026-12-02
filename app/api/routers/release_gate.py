@@ -34,6 +34,12 @@ class GateCheck(BaseModel):
     source_project: str = Field(default="", max_length=512)
 
 
+class VersionDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm_version: str = Field(min_length=1, max_length=100)
+    expected_revision: int = Field(ge=0)
+
+
 def require_ci(authorization: str = Header(default=""), conn=Depends(get_db)):
     return api_token_service.authenticate(conn, authorization, "release_check")
 
@@ -53,3 +59,9 @@ def save_version(body: VersionWrite, user=Depends(require_capability("release.ma
 @router.post("/check", dependencies=[Depends(require_ci)])
 def check(body: GateCheck, conn=Depends(get_db)):
     return release_gate_service.check(conn, body)
+
+
+@router.delete("/versions/{version}")
+def delete_version(version: str, body: VersionDelete,
+                   user=Depends(require_capability("release.manage")), conn=Depends(get_db)):
+    return release_gate_service.delete_version(conn, version, body, user)

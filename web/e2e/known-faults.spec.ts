@@ -1,5 +1,64 @@
 import { expect, test } from "@playwright/test";
 
+for (const width of [1440, 390]) {
+  test(`owner build JIRA signature report at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 960 });
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const keyError = "mk-build-deps: Unable to install all build-dep packages";
+    const record = { id: 3113, job_name: "Hpc_Slurm_Release", build_number: 247, official_name: "Slurm",
+      code_owner: "hajiang", owner_role: "Code Owner", owner_account: "hajiang", normalized_stage: "build image",
+      record_source: "pipeline_diagnosis", record_state: "active", key_error_snippet: keyError };
+    const writes: {path: string; body: any}[] = []; let rules: any[] = [];
+    await page.route("**/api/**", async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
+      const body = req.method() === "GET" ? null : req.postDataJSON();
+      if (body) writes.push({path, body});
+      let data: any = {};
+      if (path === "/api/me") data = {user: {username: "hajiang", role: "Owner"}};
+      else if (path === "/api/state") data = {apps: [], releases: [], user_display_names: {}};
+      else if (path.endsWith("/filter-options")) data = {owners: [], owner_accounts: []};
+      else if (path.endsWith("/summary")) data = {total_records: 1, groups: []};
+      else if (path.endsWith("/failures")) data = {records: [record], total: 1, page: 1, page_size: 20, total_pages: 1};
+      else if (path.endsWith("/known-fault-rules")) {
+        if (body) {
+          expect(body.config.mode).toBe("signature"); expect(body.config.owner_role).toBe("Code Owner");
+          expect(body.source_record_ids).toEqual([3113]);
+          data = {id: 5, revision: 1, state: "active", config: {...body.config, scope_owner: "hajiang"}, updated_by: "hajiang"};
+          rules = [data];
+        } else data = {items: rules};
+      } else if (path.endsWith("/preview")) data = {preview_id: "c".repeat(32), rule_id: 5, revision: 1, rule_active: true,
+        expires_at: "2026-12-01T17:00:00", items: [{id: 3113, app: "Slurm", job: record.job_name, build: 247,
+          before: {role: "Code Owner", account: "hajiang"}, after: {role: "Code Owner", account: "hajiang", summary: "跟进 SDK 问题"},
+          eligible: true, manual: false, evidence: {source: "saved_key_error", quotes: [keyError]}}]};
+      else if (path.endsWith("/apply")) data = {count: 1, applied_ids: [3113]};
+      await route.fulfill({json: data});
+    });
+    await page.goto("/jenkins-failures");
+    await expect(page.getByLabel("选择记录 #3113", {exact: true})).toBeEnabled();
+    await page.getByLabel("选择记录 #3113", {exact: true}).check();
+    await page.getByRole("button", {name: "上报 JIRA 故障 / 我的规则", exact: true}).click();
+    const modal = page.getByRole("dialog", {name: "已知故障规则", exact: true});
+    await expect(modal.getByRole("combobox", {name: "规则类型", exact: true})).toHaveValue("signature");
+    await expect(modal.getByRole("textbox", {name: "关键错误（全部匹配）", exact: true})).toHaveValue(keyError);
+    await expect(modal.getByLabel("失败阶段", {exact: true})).toBeDisabled();
+    await expect(modal.getByLabel("Job", {exact: true})).toBeDisabled();
+    await modal.getByLabel("关联 JIRA", {exact: true}).fill("DEMO-3113");
+    await modal.getByLabel("原因摘要", {exact: true}).fill("演示构建 JIRA 上报，仅验证流程");
+    await modal.getByLabel("启用规则", {exact: true}).check();
+    await page.screenshot({path: info.outputPath(`owner-build-${width}.png`), fullPage: true});
+    await modal.getByRole("button", {name: "保存规则", exact: true}).click();
+    await expect(modal.getByRole("button", {name: "确认应用 1 条", exact: true})).toBeEnabled();
+    await modal.getByText("匹配证据 · 已保存关键错误", {exact: true}).click();
+    await expect(modal.getByText(keyError, {exact: true})).toBeVisible();
+    await modal.getByRole("button", {name: "确认应用 1 条", exact: true}).click();
+    await page.locator(".confirm-card").getByRole("button", {name: "确认应用", exact: true}).click();
+    await expect(modal.getByRole("status")).toContainText("已应用到 1 条记录");
+    expect(writes.filter(w => w.path.endsWith("/apply"))).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}
+
 test.use({ baseURL: process.env.KNOWN_FAULT_UI_URL || "http://127.0.0.1:8033",
   launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : undefined });
@@ -20,6 +79,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/**", async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
       const body = request.method() === "GET" ? null : request.postDataJSON();
       if (body) writes.push({ path, body });
       let data: any = {};
@@ -98,6 +158,87 @@ for (const width of [1440, 390]) {
     expect(writes.filter(w => w.path.endsWith("/preview")).at(-1)?.body.record_ids).toEqual([10]);
     await page.keyboard.press("Escape");
     await expect(modal).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`owner JIRA incident multi-select and partial preview at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 960 });
+    const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+    const record = { id: 3445, job_name: 'Hpc_HTR-Solver_Test', build_number: 1107, official_name: 'HTR-solver',
+      code_owner: 'dyu', owner_role: 'Code Owner', owner_account: 'dyu', normalized_stage: 'test case results',
+      record_source: 'test_case_result', record_state: 'active', responsibility_status: 'ai_suggested', chip: 'c500' };
+    const defaults = { chips: ['c500'], platforms: ['ub22_x86'], ecc_states: ['ON'], case_names: ['MultispeciesTBL'], test_statuses: ['Failed'] };
+    let rules: any[] = []; const writes: any[] = [];
+    await page.route('**/api/**', async route => {
+      const req=route.request(), path=new URL(req.url()).pathname;
+      if (!path.startsWith('/api/')) return route.continue();
+      const body=req.method()==='GET' ? null : req.postDataJSON();
+      if(body) writes.push({path,body});
+      let data: any = {};
+      if(path==='/api/me') data={user:{username:'dyu',role:'Owner'}};
+      else if(path==='/api/state') data={apps:[],releases:[],user_display_names:{}};
+      else if(path.endsWith('/filter-options')) data={owners:[],owner_accounts:[]};
+      else if(path.endsWith('/summary')) data={total_records:1,groups:[]};
+      else if(path.endsWith('/failures')) data={records:[record],total:1,page:1,page_size:20,total_pages:1};
+      else if(path.endsWith('/scope-options')) data={defaults,options:{...defaults,chips:['c500','c600'],platforms:['ub22_x86','ub24_x86'],ecc_states:['ON','OFF'],case_names:['MultispeciesTBL','Coleman'],test_statuses:['Failed','Timeout','Exception']}};
+      else if(path.endsWith('/known-fault-rules')) {
+        if(body) {data={id:4,revision:1,state:'active',updated_by:'dyu',updated_at:'2026-12-01T13:00:00',config:{...body.config,scope_owner:'dyu'}};rules=[data];}
+        else data={items:rules.filter(r => new URL(req.url()).searchParams.get('include_deleted') === 'true' || r.state !== 'deleted')};
+      } else if(path.endsWith('/known-fault-rules/4') && req.method()==='DELETE') {
+        expect(body.expected_revision).toBe(1);
+        rules=[{...rules[0],revision:2,state:'deleted',config:{...rules[0].config,enabled:false},deleted_by:'dyu',deleted_at:'2026-12-01T14:00:00'}];
+        data=rules[0];
+      } else if(path.endsWith('/known-fault-rules/4/history')) {
+        data={rule:rules[0],hit_count:1,hits:[{failure_id:3445,revision:1,actor:'dyu',created_at:'2026-12-01T13:00:00'}],
+          versions:[{revision:2,config:rules[0].config,actor:'dyu',created_at:rules[0].deleted_at,action:'deleted'}]};
+      } else if(path.endsWith('/preview')) data={preview_id:'b'.repeat(32),rule_id:4,revision:1,rule_active:true,expires_at:'2026-12-01T13:15:00',items:[{
+        id:3445,app:'HTR-solver',job:record.job_name,build:1107,before:{role:'Code Owner',account:'dyu',summary:'原统计'},after:{role:'Code Owner',account:'dyu',summary:'原统计'},
+        effect:'仅关联命中 Case，不改变整条记录责任与原因摘要',eligible:true,manual:false,evidence:{source:'structured_test_result',coverage:'partial',matched_count:1,total_abnormal:2,
+          quotes:['c500 / ub22_x86 / ECC ON / MultispeciesTBL: Failed'],unmatched_quotes:['c500 / ub22_x86 / ECC OFF / Coleman: Failed']}}]};
+      else if(path.endsWith('/apply')) data={count:1,applied_ids:[3445]};
+      await route.fulfill({json:data});
+    });
+    await page.goto('/jenkins-failures');
+    await page.getByLabel('选择记录 #3445',{exact:true}).check();
+    await page.getByRole('button',{name:'上报 JIRA 故障 / 我的规则',exact:true}).click();
+    const modal=page.getByRole('dialog',{name:'已知故障规则',exact:true});
+    await expect(modal.getByLabel('ON',{exact:true})).toBeChecked();
+    await expect(modal.getByLabel('Job',{exact:true})).toBeDisabled();
+    await modal.getByLabel('ub24_x86',{exact:true}).check();
+    await modal.getByRole('group',{name:'ECC',exact:true}).getByLabel('全部（不限定）',{exact:true}).check();
+    await modal.getByLabel('关联 JIRA',{exact:true}).fill('MC3-18227');
+    await modal.getByLabel('根因关联团队（可选）',{exact:true}).fill('SW Driver');
+    await modal.getByLabel('原因摘要',{exact:true}).fill('通信库调整引起测试失败，跟进 MC3-18227。');
+    await modal.getByLabel('启用规则',{exact:true}).check();
+    expect(await modal.locator('.known-fault-editor').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+    await page.screenshot({path:info.outputPath(`jira-owner-${width}.png`),fullPage:true});
+    await modal.getByRole('button',{name:'保存规则',exact:true}).click();
+    await expect(modal.getByText('部分命中 1/2 个异常',{exact:true})).toBeVisible();
+    await expect(modal.getByRole('link',{name:/JIRA · MC3-18227/})).toHaveAttribute('href','https://jira.metax-tech.com/browse/MC3-18227');
+    await modal.getByText('匹配证据 · 测试结果',{exact:true}).click();
+    await expect(modal.getByText('未覆盖的异常',{exact:true})).toBeVisible();
+    await page.screenshot({path:info.outputPath(`jira-preview-${width}.png`),fullPage:true});
+    const saved=writes.find(w=>w.path.endsWith('/known-fault-rules')).body;
+    expect(saved.config.platforms).toEqual(['ub22_x86','ub24_x86']);expect(saved.config.ecc_states).toEqual([]);
+    expect(saved.source_record_ids).toEqual([3445]);
+    await modal.getByRole('button',{name:'确认应用 1 条',exact:true}).click();
+    await page.locator('.confirm-card').getByRole('button',{name:'确认应用',exact:true}).click();
+    await expect(modal.getByRole('status')).toContainText('已应用到 1 条记录');
+    await modal.getByRole('button',{name:'删除 MC3-18227 · HTR-solver',exact:true}).click();
+    await expect(page.locator('.confirm-card')).toContainText('已处理记录的责任和历史依据保留');
+    await page.locator('.confirm-card').getByRole('button',{name:'删除规则',exact:true}).click();
+    await expect(modal.getByRole('status')).toContainText('已删除');
+    await expect(modal.getByRole('button',{name:'历史匹配',exact:true})).toHaveCount(0);
+    await modal.getByRole('combobox',{name:'状态',exact:true}).selectOption('deleted');
+    await expect(modal.getByRole('button',{name:'历史 MC3-18227 · HTR-solver',exact:true})).toBeVisible();
+    await expect(modal.getByRole('button',{name:/^删除 /})).toHaveCount(0);
+    await expect(modal.getByRole('button',{name:/^编辑 /})).toHaveCount(0);
+    await modal.getByRole('button',{name:'历史 MC3-18227 · HTR-solver',exact:true}).click();
+    await expect(modal.getByText(/已由 dyu 于/)).toBeVisible();
+    await expect(modal.getByText(/^v2 · 删除规则 · dyu ·/)).toBeVisible();
+    await page.screenshot({path:info.outputPath(`jira-deleted-${width}.png`),fullPage:true});
     expect(errors).toEqual([]);
   });
 }

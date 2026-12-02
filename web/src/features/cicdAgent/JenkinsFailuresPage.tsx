@@ -9,7 +9,7 @@ import { FailureReproPanel, type ReproTask } from "./FailureReproPanel";
 import { FailureNotificationToggle } from "./FailureNotificationToggle";
 import { DingTalkNotificationSetting } from "./DingTalkNotificationSetting";
 import { FailureLifecycleDialog } from "./FailureLifecycleDialog";
-import { KnownFaultDialog } from "./KnownFaultRules";
+import { KnownFaultDialog, JiraPill } from "./KnownFaultRules";
 import {
   CICD_AGENT_FAILURES_KEY,
   CICD_AGENT_FILTER_OPTIONS_KEY,
@@ -23,6 +23,7 @@ import {
   resolveFailureResponsibility,
   submitFailureResponsibilityFeedback,
   todayString,
+  jiraReportRestriction,
   type FailureLifecycleAction,
   type FailureBatchLifecycleResponse,
   type FailureRecordDetail,
@@ -440,6 +441,8 @@ export function JenkinsFailuresPage() {
   const filterOptions = optionsQuery.data;
   const displayNames = stateQuery.data?.user_display_names ?? {};
   const records = recordsQuery.data?.records ?? [];
+  const selectable = (record: FailureRecordListItem) => isRm || !jiraReportRestriction(record, currentUsername);
+  const selectableRecords = records.filter(selectable);
   const checkedRecords = records.filter(record => checkedIds.includes(record.id));
   useEffect(() => {
     if (!recordsQuery.data) return;
@@ -774,11 +777,11 @@ export function JenkinsFailuresPage() {
             </button>
           </div>
         </div>
-        {isRm && <div className="cicd-agent-batch-toolbar">
+        <div className="cicd-agent-batch-toolbar">
           <span className="muted small">已选 {checkedRecords.length} 条</span>
           {!isTrashed && <button type="button" className="btn sm" disabled={!checkedRecords.length}
-            onClick={() => setRuleRecords(checkedRecords)}><FileSearch size={14} />故障规则 / 批量应用</button>}
-          {isTrashed ? <>
+            onClick={() => setRuleRecords(checkedRecords)}><FileSearch size={14} />{isRm ? "故障规则 / 批量应用" : "上报 JIRA 故障 / 我的规则"}</button>}
+          {isRm && (isTrashed ? <>
             <button type="button" className="btn sm" disabled={!checkedRecords.length}
               onClick={() => openLifecycle("restore", checkedRecords, true)}>
               <RotateCcw size={14} aria-hidden="true" />批量恢复
@@ -790,10 +793,10 @@ export function JenkinsFailuresPage() {
           </> : <button type="button" className="btn sm" disabled={!checkedRecords.length}
             onClick={() => openLifecycle("trash", checkedRecords, true)}>
             <Trash2 size={14} aria-hidden="true" />批量删除
-          </button>}
+          </button>)}
           {checkedRecords.length > 0 && <button type="button" className="btn sm" title="取消选择"
             aria-label="取消选择" onClick={() => setCheckedIds([])}><X size={14} aria-hidden="true" /></button>}
-        </div>}
+        </div>
         {isRm && batchResult && <div className="cicd-agent-batch-result" role="status">
           <div className="section-head-row">
             <span>批量{({ trash: "移入回收站", restore: "恢复", purge: "彻底删除" })[batchResult.action]}：
@@ -808,11 +811,11 @@ export function JenkinsFailuresPage() {
           <table className="data-table cicd-agent-table">
             <thead>
               <tr>
-                {isRm && <th className="cicd-agent-selection-cell"><input type="checkbox" aria-label="选择当前页全部记录"
-                  title="选择当前页全部记录" disabled={!records.length}
-                  checked={records.length > 0 && checkedRecords.length === records.length}
-                  ref={element => { if (element) element.indeterminate = checkedRecords.length > 0 && checkedRecords.length < records.length; }}
-                  onChange={event => setCheckedIds(event.target.checked ? records.map(record => record.id) : [])} /></th>}
+                <th className="cicd-agent-selection-cell"><input type="checkbox" aria-label="选择当前页全部记录"
+                  title="选择当前页可操作记录" disabled={!selectableRecords.length}
+                  checked={selectableRecords.length > 0 && checkedRecords.length === selectableRecords.length}
+                  ref={element => { if (element) element.indeterminate = checkedRecords.length > 0 && checkedRecords.length < selectableRecords.length; }}
+                  onChange={event => setCheckedIds(event.target.checked ? selectableRecords.map(record => record.id) : [])} /></th>
                 <th>ID</th>
                 <th>官方名称</th>
                 <th>版本</th>
@@ -835,12 +838,12 @@ export function JenkinsFailuresPage() {
                   className={selectedId === record.id || checkedIds.includes(record.id) ? "selected" : ""}
                   onClick={() => openDetail(record.id)}
                 >
-                  {isRm && <td className="cicd-agent-selection-cell" onClick={event => event.stopPropagation()}>
-                    <input type="checkbox" aria-label={`选择记录 #${record.id}`} checked={checkedIds.includes(record.id)}
+                  <td className="cicd-agent-selection-cell" title={isRm ? undefined : jiraReportRestriction(record, currentUsername) || "选择记录，上报 JIRA 故障"} onClick={event => event.stopPropagation()}>
+                    <input type="checkbox" aria-label={`选择记录 #${record.id}`} disabled={!selectable(record)} checked={checkedIds.includes(record.id)}
                       onChange={event => setCheckedIds(ids => event.target.checked ? [...ids, record.id] : ids.filter(id => id !== record.id))} />
-                  </td>}
+                  </td>
                   <td>#{record.id}</td>
-                  <td><b>{fmt(record.official_name)}</b></td>
+                  <td><b>{fmt(record.official_name)}</b><JiraPill id={record.known_fault?.config?.jira_id} />{record.known_fault?.state === "partial" && <small>部分异常关联 JIRA</small>}</td>
                   <td>{fmt(record.app_version)}</td>
                   <td><b>{fmt(record.git_url)}</b><small>{fmt(record.git_branch)}</small></td>
                   <td><b>{fmt(record.maca_project)}</b><small>{fmt(record.chip)}</small></td>
@@ -904,7 +907,7 @@ export function JenkinsFailuresPage() {
               ))}
               {!records.length && (
                 <tr>
-                  <td colSpan={isRm ? 14 : 13} className="muted center">
+                  <td colSpan={14} className="muted center">
                     {recordsQuery.isLoading ? "正在加载..." : "没有匹配记录"}
                   </td>
                 </tr>
@@ -927,7 +930,7 @@ export function JenkinsFailuresPage() {
         key={`${lifecycle.action}:${lifecycle.records.map(record => record.id).join(",")}`} records={lifecycle.records}
         batch={lifecycle.batch} action={lifecycle.action}
         onSubmit={submitLifecycle} onRefresh={refreshLifecycle} onClose={() => setLifecycle(null)} />}
-      {isRm && ruleRecords && <KnownFaultDialog records={ruleRecords} onClose={() => setRuleRecords(null)}
+      {ruleRecords && <KnownFaultDialog viewer={currentUsername} manager={isRm} records={ruleRecords} onClose={() => setRuleRecords(null)}
         onApplied={() => { void queryClient.invalidateQueries({ queryKey: ["cicd-agent"] }); }} />}
 
       {selectedId != null ? (
@@ -953,7 +956,7 @@ export function JenkinsFailuresPage() {
             onFeedback={submitResponsibilityFeedback}
             onResolve={resolveResponsibility}
             onTrash={isRm && !isTrashed ? record => openLifecycle("trash", [record]) : undefined}
-            onRule={isRm && !isTrashed ? record => setRuleRecords([record]) : undefined}
+            onRule={!isTrashed ? record => setRuleRecords([record]) : undefined}
             onClose={closeDetail}
           />
         </div>
@@ -1243,8 +1246,8 @@ function FailureDetail({
             <Trash2 size={18} strokeWidth={2.2} aria-hidden="true" />
             移入回收站
           </button>}
-          {!readOnly && onRule && record.record_source !== "release_gate" && <button className="btn sm" onClick={() => onRule(record)}>
-            <FileSearch size={16} />据此创建故障规则
+          {!readOnly && onRule && record.record_source !== "release_gate" && (user?.role === "RM" || !jiraReportRestriction(record, user?.username || "")) && <button className="btn sm" onClick={() => onRule(record)}>
+            <FileSearch size={16} />{user?.role === "RM" ? "据此创建故障规则" : "上报 JIRA 故障"}
           </button>}
           <button className="btn sm cicd-agent-detail-close" type="button" onClick={onClose}>
             <span aria-hidden="true">×</span>
@@ -1264,10 +1267,11 @@ function FailureDetail({
         canResolve={canAdopt} canRequest={canAdopt} onUseReport={useReproReport} />}
       {record.known_fault && <div className="known-fault-record">
         {record.known_fault.state === "conflict" ? <>已知故障规则冲突：{record.known_fault.rules?.map(r => `#${r.id} ${r.name}`).join("、")}；未自动改派。</>
-          : <><strong>{record.known_fault.name}</strong> · #{record.known_fault.rule_id} v{record.known_fault.revision}
-            <span> · {record.known_fault.state === "scope_changed" ? "后续批次超出匹配范围，已撤回自动挂靠" : ["known_fault_temporary", "known_fault_assigned"].includes(record.responsibility_status || "") ? "当前生效" : "后续已有人工处理"}</span>
+          : <><strong>{record.known_fault.name}</strong> <JiraPill id={record.known_fault.config?.jira_id} /> · #{record.known_fault.rule_id} v{record.known_fault.revision}
+            <span> · {record.known_fault.state === "partial" ? `部分命中 ${record.known_fault.evidence?.matched_count}/${record.known_fault.evidence?.total_abnormal} 个异常；整条记录责任保持原状` : record.known_fault.state === "scope_changed" ? "后续批次超出匹配范围，已撤回自动挂靠" : ["known_fault_temporary", "known_fault_assigned"].includes(record.responsibility_status || "") ? "当前生效" : "后续已有人工处理"}</span>
+            {record.known_fault.config?.summary && <div>故障说明：{record.known_fault.config.summary}</div>}
             {record.known_fault.config?.root_team && <div>关联团队：{record.known_fault.config.root_team}</div>}
-            <details><summary>命中证据</summary><pre>{record.known_fault.evidence?.quotes.join("\n")}</pre></details></>}
+            <details><summary>命中证据</summary><pre>{record.known_fault.evidence?.quotes.join("\n")}</pre>{!!record.known_fault.evidence?.unmatched_quotes?.length && <><b>未覆盖的异常</b><pre>{record.known_fault.evidence.unmatched_quotes.join("\n")}</pre></>}</details></>}
       </div>}
       {responsibilityExpanded && (
         <section className="cicd-agent-responsibility-panel">
