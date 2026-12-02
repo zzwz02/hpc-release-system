@@ -122,6 +122,17 @@ class NotificationPoller:
         with conn:
             conn.execute("INSERT INTO notification_receipts VALUES (?, ?)", (key, beijing_timestamp()))
 
+    async def _send_once_main(self, channel: dict, key: str, message: str):
+        from app.db.connection import connect
+
+        with closing(connect(settings.db_path)) as main:
+            if main.execute("SELECT 1 FROM notification_receipts WHERE event_key=?", (key,)).fetchone():
+                return
+        await dingtalk.send_text(channel, message)
+        with closing(connect(settings.db_path)) as main:
+            with main:
+                main.execute("INSERT OR IGNORE INTO notification_receipts VALUES (?, ?)", (key, beijing_timestamp()))
+
     async def _jira(self, conn, channel):
         # Persist activation time: no historical flood, but downtime is replayed.
         with conn:
@@ -147,7 +158,7 @@ class NotificationPoller:
             name = (names.get(turn["created_by"]) or "").strip()
             await self._send_once(conn, channel, "jira:" + turn["id"], jira_message(turn, name))
 
-    async def _jenkins(self, conn, channel):
+    async def _jenkins(self, _conn, channel):
         if not runtime_config.section("cicd_agent"):
             return
         # Reuse the exact gateway, auth and query contract used by the website.
@@ -160,11 +171,11 @@ class NotificationPoller:
             raise RuntimeError(f"Jenkins 查询失败（HTTP {status}）")
         counts = jenkins_counts(payload)
         if any(counts[role] > limit for role, limit in THRESHOLDS.items()):
-            await self._send_once(conn, channel, f"jenkins:{today}",
-                                  f"{today} Jenkins 当天错误：Code Owner {counts['Code Owner']} 个（阈值 20），"
-                                  f"SPD / DevOps {counts['SPD']} 个（阈值 30）；已触发超限提醒")
+            await self._send_once_main(channel, f"jenkins:{today}",
+                                       f"{today} Jenkins 当天错误：Code Owner {counts['Code Owner']} 个（阈值 20），"
+                                       f"SPD / DevOps {counts['SPD']} 个（阈值 30）；已触发超限提醒")
 
-    async def _release_deadlines(self, conn, channel):
+    async def _release_deadlines(self, _conn, channel):
         from app.db.connection import connect
 
         now = datetime.fromisoformat(beijing_timestamp())
@@ -189,7 +200,7 @@ class NotificationPoller:
                 key = f"release_deadlines:{release['id']}:{field}:{target_date}:{days}"
                 message = f"【版本截止日期提醒】{release['name']} 版本距离 {label}还有 {days} 天（{target_date}）"
                 try:
-                    await self._send_once(conn, channel, key, message)
+                    await self._send_once_main(channel, key, message)
                 except dingtalk.DingTalkError as exc:
                     # Other milestones may still succeed. Failed sends have no receipt.
                     failure = exc
@@ -314,11 +325,7 @@ class NotificationPoller:
                 self.errors.clear()
                 self._next_jenkins = None
                 return
-            needs_jira_db = any(
-                channels[kind]
-                for kind in ("jira_agent_turn", "jenkins_failures", "release_deadlines")
-            )
-            if needs_jira_db:
+            if channels["jira_agent_turn"]:
                 conn = connect_jira_agent(settings.jira_agent_database_url)
                 with conn:
                     conn.execute("CREATE TABLE IF NOT EXISTS notification_receipts "
