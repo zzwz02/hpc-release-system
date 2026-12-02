@@ -9,7 +9,7 @@ from app.config import settings
 
 
 def knowledge_metadata(snapshot: dict) -> dict:
-    return {**snapshot, **{kind: {k: v for k, v in snapshot.get(kind, {}).items() if k != 'files'}
+    return {**snapshot, **{kind: {k: v for k, v in snapshot.get(kind, {}).items() if k not in ('files', 'binary')}
                           for kind in ('repository', 'analysis')}}
 
 

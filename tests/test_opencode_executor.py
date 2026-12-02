@@ -117,7 +117,9 @@ class NativeServer:
             self.prompts.append(body)
             self.messages[sid].append({'info': {'id': body['messageID'], 'role': 'user', 'time': {'created': time.time() * 1000}}, 'parts': body['parts']})
             self.busy[sid] = {'type': 'busy'}
-            if not self.hold:
+            if getattr(self, 'review_handler', None):
+                asyncio.create_task(self.review_handler(sid, body))
+            elif not self.hold:
                 self.complete(sid)
             return Response(status_code=204)
 

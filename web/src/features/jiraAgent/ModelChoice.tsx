@@ -2,14 +2,14 @@ import { useEffect, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { isRM } from "../../lib/roles";
-import { getAgentDefaultModel, listAgentExecutors, listAgentModels } from "./jiraAgentApi";
+import { getAgentDefaultModel, listAgentExecutors, listAgentModels, listReviewModels } from "./jiraAgentApi";
 
 export interface ModelSelection { executor_backend?: string; model_provider?: string; model?: string; effort?: string }
 
-export function ModelChoice({ group, value, onChange, disabled = false, lockProvider = false, conversationId = "", hint, resolveDefaults = false, connectionId, executorControl }: {
+export function ModelChoice({ group, value, onChange, disabled = false, lockProvider = false, conversationId = "", hint, resolveDefaults = false, connectionId, executorControl, review = false }: {
   group: string; value: ModelSelection; onChange: (value: ModelSelection) => void;
   disabled?: boolean; lockProvider?: boolean; conversationId?: string; hint?: string; resolveDefaults?: boolean;
-  connectionId?: string; executorControl?: ReactNode;
+  connectionId?: string; executorControl?: ReactNode; review?: boolean;
 }) {
   const { user } = useAuth();
   const rm = isRM(user);
@@ -25,8 +25,8 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
       onChange({ ...value, executor_backend: executors.data.default_executor });
   }, [executorControl, lockProvider, disabled, value, executors.data, onChange]);
   const query = useQuery({
-    queryKey: ["jira-agent-models", group, backend, conversationId, user?.username, user?.role, connectionId],
-    queryFn: () => listAgentModels(group, backend, conversationId, connectionId),
+    queryKey: ["jira-agent-models", group, backend, conversationId, user?.username, user?.role, connectionId, review],
+    queryFn: () => review ? listReviewModels(group, connectionId || "") : listAgentModels(group, backend, conversationId, connectionId),
     enabled: rm && Boolean(group) && !disabled,
     staleTime: 0, refetchOnMount: "always",
   });

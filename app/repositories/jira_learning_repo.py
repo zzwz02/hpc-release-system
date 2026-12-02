@@ -8,7 +8,7 @@ from app.repositories.base import dumps_json, loads_json, new_id, row_to_dict
 from app.timeutil import beijing_timestamp
 
 _JOB_FIELDS = {
-    "status", "source_path", "source_sha256", "acquisition_status",
+    "status", "source_path", "source_sha256", "acquisition_status", "executor_binding_json",
     "thread_id", "error", "started_at", "finished_at",
     "repository_only", "cancel_requested", "cancelled_at", "phase",
 }
@@ -36,6 +36,7 @@ def create_job(
     title: str = "",
     request_id: str = "",
     request_hash: str = "",
+    repository_source: dict | None = None,
 ) -> dict:
     job_id = new_id("jlk")
     now = beijing_timestamp()
@@ -48,6 +49,11 @@ def create_job(
         ),
     )
     update_job(conn, job_id, repository_only=int(repository_only))
+    if parent_job_id and repository_source is None:
+        parent = get_job(conn, parent_job_id)
+        repository_source = json.loads(parent.get('repository_json', '{}')) if parent else repository_source
+    conn.execute('UPDATE jira_learning_jobs SET repository_json=? WHERE id=?',
+                 (dumps_json(repository_source or {}), job_id))
     keys = list(dict.fromkeys(issue_keys or [issue_key]))
     conn.executemany('INSERT INTO jira_learning_members VALUES (?,?,?)',
                      [(job_id, key, position) for position, key in enumerate(keys)])
@@ -68,6 +74,32 @@ def create_job(
 def get_job(conn: sqlite3.Connection, job_id: str) -> dict | None:
     job = _one(conn, "SELECT * FROM jira_learning_jobs WHERE id = ?", (job_id,))
     return _members(conn, job) if job else None
+
+
+def skill_candidate(conn, candidate_id):
+    return _one(conn, 'SELECT * FROM jira_skill_candidates WHERE id=?', (candidate_id,))
+
+
+def add_skill_candidate(conn, candidate_id, job, proposals, pack, username):
+    conn.execute('INSERT OR IGNORE INTO jira_skill_candidates VALUES(?,?,?,?,?,?,?)',
+                 (candidate_id, job['id'], job['agent_group'], dumps_json(proposals), dumps_json(pack),
+                  username, beijing_timestamp()))
+
+
+def skill_updates(conn, job_id='', group=''):
+    return [dict(row) for row in conn.execute('''SELECT u.*, c.proposals_json, c.pack_json,
+        latest.status AS latest_status, latest.after_id AS latest_pack
+        FROM jira_skill_updates u JOIN jira_skill_candidates c ON c.id=u.candidate_id
+        LEFT JOIN jira_skill_updates latest ON latest.rowid=(
+            SELECT rowid FROM jira_skill_updates WHERE target=u.target AND status!='failed' ORDER BY rowid DESC LIMIT 1)
+        WHERE (?='' OR c.job_id=?) AND (?='' OR c.agent_group=?)
+        ORDER BY u.rowid DESC''', (job_id, job_id, group, group))]
+
+
+def add_validation(conn, job_id, suite_id, proposal_ids, purpose, note, username):
+    conn.execute('INSERT INTO jira_learning_validations VALUES(?,?,?,?,?,?,?,?)',
+                 (new_id('jlv'), job_id, suite_id, dumps_json(proposal_ids), purpose, note,
+                  username, beijing_timestamp()))
 
 
 def _members(conn: sqlite3.Connection, job: dict) -> dict:
@@ -283,18 +315,19 @@ def has_queued_turn(conn: sqlite3.Connection, job_id: str) -> bool:
 
 
 def list_jobs(conn: sqlite3.Connection, group: str = "", limit: int = 100,
-              offset: int = 0, issue_key: str = "") -> list[dict]:
+              offset: int = 0, issue_key: str = "", *, updated=()) -> list[dict]:
     return [_members(conn, row_to_dict(row)) for row in conn.execute(
         """SELECT j.*,
             (SELECT COUNT(*) FROM jira_learning_proposals p WHERE p.job_id=j.id
              AND p.status='pending' AND p.superseded_by='' AND p.kind IN ('skill_update', 'new_skill')) AS pending_count,
             (SELECT COUNT(*) FROM jira_learning_proposals p WHERE p.job_id=j.id
-             AND p.status='approved' AND p.superseded_by='' AND p.kind IN ('skill_update', 'new_skill')) AS update_count
+             AND p.status='approved' AND p.superseded_by='' AND p.kind IN ('skill_update', 'new_skill')
+             AND p.id NOT IN (SELECT value FROM json_each(?))) AS update_count
            FROM jira_learning_jobs j
            WHERE (?='' OR agent_group=?) AND (?='' OR EXISTS (
              SELECT 1 FROM jira_learning_members m WHERE m.job_id=j.id AND m.issue_key=?))
            ORDER BY j.rowid DESC LIMIT ? OFFSET ?""",
-        (group, group, issue_key, issue_key, limit, offset)).fetchall()]
+        (dumps_json(list(updated)), group, group, issue_key, issue_key, limit, offset)).fetchall()]
 
 
 def update_job(conn: sqlite3.Connection, job_id: str, **fields: str) -> None:
@@ -334,14 +367,14 @@ def add_proposals(conn: sqlite3.Connection, job_id: str, proposals: list[dict], 
             """INSERT INTO jira_learning_proposals
                (id, job_id, turn_id, kind, title, summary, target_path, proposed_text, patch_text,
                 applicability, evidence_json, limitations, validation, created_at, updated_at,
-                files_json, dependencies_json, base_commit, repository_ref, previous_id, version, material_gaps_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                files_json, dependencies_json, base_commit, repository_ref, previous_id, version, material_gaps_json, evidence_notes_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (proposal_id, job_id, turn_id, item['kind'], item['title'], item['summary'], item['target_path'],
              item['proposed_text'], item.get('patch_text') or '', item['applicability'],
              dumps_json(item['evidence_ids']), item['limitations'], item['validation'], now, now,
              dumps_json(files), dumps_json(item.get('dependencies') or {}), repository.get('commit') or '',
              repository.get('ref') or '', previous['id'] if previous else '',
-             previous['version'] + 1 if previous else 1, dumps_json(item.get('material_gaps', []))))
+             previous['version'] + 1 if previous else 1, dumps_json(item.get('material_gaps', [])), dumps_json(item.get('evidence_notes', []))))
         if previous:
             conn.execute('UPDATE jira_learning_proposals SET superseded_by=? WHERE id=?', (proposal_id, previous['id']))
 
@@ -350,7 +383,7 @@ def _proposal(row: sqlite3.Row) -> dict:
     item = row_to_dict(row)
     item["evidence_ids"] = loads_json(item.pop("evidence_json"), [])
     item.pop("warnings_json", None)
-    for key, default in (("files", []), ("dependencies", {}), ("material_gaps", [])):
+    for key, default in (("files", []), ("dependencies", {}), ("material_gaps", []), ("evidence_notes", [])):
         item[key] = loads_json(item.pop(key + "_json"), default)
     return item
 
@@ -537,7 +570,7 @@ def add_deployment(conn: sqlite3.Connection, group: str, target: str, commit: st
                  (new_id('jld'), group, target, commit, result, note, username, beijing_timestamp()))
 
 
-def issue_overview(conn: sqlite3.Connection, group: str) -> list[dict]:
+def issue_overview(conn: sqlite3.Connection, group: str, *, updated=()) -> list[dict]:
     rows = conn.execute("""
         SELECT m.issue_key, j.id, COUNT(*) OVER (PARTITION BY m.issue_key) AS participation_count,
           ROW_NUMBER() OVER (PARTITION BY m.issue_key ORDER BY j.rowid DESC) AS rank,
@@ -545,10 +578,11 @@ def issue_overview(conn: sqlite3.Connection, group: str) -> list[dict]:
                AND p.status='pending' AND p.superseded_by='' AND p.kind IN ('skill_update','new_skill')))
                OVER (PARTITION BY m.issue_key) AS pending_count,
           SUM((SELECT COUNT(*) FROM jira_learning_proposals p WHERE p.job_id=j.id
-               AND p.status='approved' AND p.superseded_by='' AND p.kind IN ('skill_update','new_skill')))
+               AND p.status='approved' AND p.superseded_by='' AND p.kind IN ('skill_update','new_skill')
+               AND p.id NOT IN (SELECT value FROM json_each(?))))
                OVER (PARTITION BY m.issue_key) AS update_count
         FROM jira_learning_members m JOIN jira_learning_jobs j ON j.id=m.job_id WHERE j.agent_group=?
-    """, (group,)).fetchall()
+    """, (dumps_json(list(updated)), group)).fetchall()
     return [get_job(conn, row['id']) | dict(row) for row in rows if row['rank'] == 1]
 
 

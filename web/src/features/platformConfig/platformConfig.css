@@ -25,8 +25,17 @@
 .jira-connections table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .jira-connections th, .jira-connections td { text-align: left; padding: 14px 20px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .jira-connections th { color: var(--muted); font-size: 12px; font-weight: 500; background: var(--surface-2); }
-.jira-connections th:first-child { width: 54%; }
-.jira-connections th:last-child { width: 100px; }
+.jira-connections th:first-child { width: auto; }
+.jira-connections th:nth-child(2) { width: 148px; }
+.jira-connections .jira-connection-edit-column { width: 100px; }
+.jira-connections .jira-connection-skill-column { width: 244px; }
+.jira-connection-skill-actions { display: flex; align-items: center; gap: 20px; }
+.jira-connection-skill-actions button { white-space: nowrap; flex-shrink: 0; }
+.jira-purpose-tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+.jira-purpose-tabs button { border: 0; background: transparent; padding: 12px 18px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+.jira-purpose-tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.jira-connection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.jira-connection-actions button { white-space: nowrap; }
 .jira-connections tr:last-child td { border-bottom: 0; }
 .jira-connections small { display: block; font-size: 12px; color: var(--muted); margin-top: 5px; }
 .jira-connections .platform-badge { margin-left: 8px; }
@@ -43,8 +52,18 @@
 .jira-connection-fields details { border-top: 1px solid var(--border); padding-top: 12px; }
 .jira-connection-fields summary { color: var(--muted); cursor: pointer; }
 .jira-connection-fields details label { margin-top: 14px; }
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .jira-connections th, .jira-connections td { padding: 12px; }
+  .jira-connections .jira-connection-skill-column { width: 130px; }
+  .jira-connection-skill-actions { flex-direction: column; align-items: flex-start; gap: 12px; }
+}
+@media (max-width: 640px) {
+  .jira-connections table, .jira-connections tbody { display: block; }
+  .jira-connections thead { display: none; }
+  .jira-connections tr { display: grid; grid-template-columns: 1fr auto; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .jira-connections td { display: block; border: 0; padding: 8px 0; }
+  .jira-connections td:first-child { grid-column: 1 / -1; }
+  .jira-connection-skill-actions { flex-direction: row; gap: 16px; }
   .jira-connections th:nth-child(2), .jira-connections td:nth-child(2) { display: none; }
   .jira-connection-fields { padding: 18px 16px; }
   .jira-connection-dialog .platform-card-footer { flex-wrap: wrap; }
@@ -155,3 +174,8 @@
 .repro-node-history { margin-top: 20px; }
 .repro-node-history details { padding: 10px 0; }
 .repro-node-history summary { cursor: pointer; }
+
+.jira-review-advanced { margin-top: 20px; color: var(--muted); }
+.jira-review-advanced summary { cursor: pointer; }
+.jira-review-advanced label { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.jira-review-advanced input { max-width: 130px; }

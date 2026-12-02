@@ -9,7 +9,6 @@ import time
 from app.db.connection import transaction
 from app.domain import jira_test_evaluation as grading, jira_testing as domain
 from app.integrations import knowledge_service
-from app.integrations.codex_app_server import CodexAppServerClient
 from app.repositories import jira_test_evaluation_repo as repo, jira_agent_repo as agent
 from app.repositories.base import dumps_json
 from app.services import jira_agent_runner as execution, jira_testing_service as service, jira_test_evaluation as evidence
@@ -31,11 +30,15 @@ def write(eid, **values):
         repo.update(conn, eid, **values)
 
 
-async def readonly_thread(client, cwd, model, instructions, *, tools=None):
+async def readonly_thread(client, cwd, model, instructions, *, tools=None, backend="codex", provider=""):
+    if backend == "opencode":
+        return (await client.start_thread(cwd=cwd, model=model, model_provider=provider,
+            developer_instructions=instructions, tools=tools, read_only=True))["id"]
     # Enforce read-only and no approvals on this thread in addition to server policy.
     result = await client.request('thread/start', {
         'cwd': cwd, 'model': model, 'ephemeral': False, 'sandbox': 'read-only', 'approvalPolicy': 'never',
         'serviceName': 'release-system-jira-evaluation', 'developerInstructions': instructions,
+        **({'modelProvider': provider} if provider else {}),
         **({'dynamicTools': tools} if tools else {}),
     })
     return result['thread']['id']
@@ -85,7 +88,15 @@ class TestingRunner:
             if not group or group.endpoint != config['endpoint']:
                 raise ValueError('分析服务配置已改变，请重新创建批次')
             async with asyncio.timeout(180):
-                pack = await knowledge_service.capture(group, complete=True)
+                if config.get('candidate_id'):
+                    from app.services import jira_skill_candidates
+                    candidate = await asyncio.to_thread(jira_skill_candidates.get, config['candidate_id'], include_pack=True)
+                    pack = candidate['pack']
+                    if group.executor_backend == 'opencode':
+                        from app.integrations import knowledge_runtime
+                        pack['adapter_files'] = knowledge_runtime.opencode_files(group.opencode_agent)
+                else:
+                    pack = await knowledge_service.capture(group, complete=True)
             pack.update(commit=pack.get('deployed_commit', ''), ref='')
             with execution.open_db() as conn:
                 conn.execute('BEGIN IMMEDIATE')
@@ -143,8 +154,9 @@ class TestingRunner:
         try:
             with execution.open_db() as conn:
                 conversation = agent.get_conversation(conn, row['conversation_id'])
-            current = grading.config(conversation['agent_group'])
-            config = json.loads(row['config_json']) or {key: value for key, value in current.items() if key != 'token'}
+            saved = json.loads(row['config_json'])
+            current = grading.config(conversation['agent_group'], saved or None)
+            config = saved or {key: value for key, value in current.items() if key != 'token'}
             if config['endpoint'] != current['endpoint'] or config['root'] != current['root']:
                 raise ValueError('初评服务配置已改变，请核对后重试初评')
             with execution.open_db() as conn:
@@ -174,8 +186,11 @@ class TestingRunner:
             snapshot = json.loads(row['snapshot_json'])
             correction = material.get('reference_correction')
             async with asyncio.timeout(max(1, config['timeout'] - elapsed(row['started_at']))):
-                client = CodexAppServerClient(config['endpoint'], current['token'], client_name='jira_test_evaluation',
-                                              dynamic_tools=bool(material.get('material_access')))
+                from app.services import jira_review_settings
+                from app.integrations import jira_executor
+                profile, _ = jira_review_settings.resolve(conversation['agent_group'], 'evaluation', config)
+                client = jira_executor.create_client(profile, workspace=config['root'].rstrip('/') + '/' + eid,
+                    client_name='jira_test_evaluation', dynamic_tools=bool(material.get('material_access')))
                 await client.connect()
                 cwd = config['root'].rstrip('/') + '/' + eid
                 remote = None
@@ -185,7 +200,8 @@ class TestingRunner:
                     await client.write_file(cwd + '/SKILL.md', config['rule'].encode())
                     await client.write_file(cwd + '/material.json', dumps_json({'standards': snapshot, **material}).encode())
                     row['thread_id'] = await readonly_thread(client, cwd, config['model'], config['rule'],
-                                                             tools=[evidence.TOOL] if material.get('material_access') else None)
+                                                             tools=[evidence.TOOL] if material.get('material_access') else None,
+                        backend=config.get('backend', 'codex'), provider=config.get('model_provider', ''))
                     write(eid, thread_id=row['thread_id'])
                 else:
                     await client.resume_thread(row['thread_id'], model=config['model'])

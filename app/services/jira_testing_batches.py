@@ -35,6 +35,8 @@ async def submit(user, body):
     if not group:
         raise ValueError('请选择有效的分析组')
     group = service.execution_group(user, group, body.get('executor_backend', ''))
+    from app.services import jira_skill_candidates
+    candidate = jira_skill_candidates.get(body['candidate_id']) if body.get('candidate_id') else None
     selection = await service._model_choice(user, group.name, body, selected_group=group)
     sid = new_id('jts')
     with execution.open_db() as conn:
@@ -59,6 +61,9 @@ async def submit(user, body):
                 scope = preflight.test_scope(conn, 'suite', body)
                 receipt = preflight.resolve(conn, user, group, body, scope)
                 config = service.run_config(group, receipt, selection)
+                if candidate:
+                    jira_skill_candidates.check(conn, candidate, group.name)
+                    config['candidate_id'] = candidate['id']
                 conn.execute('INSERT INTO jira_test_suites VALUES(?,?,?,?,?,?,?,?)',
                              (sid, body['request_id'], digest, 'preparing', dumps_json(config),
                               dumps_json({'username': user['username']}), '', beijing_timestamp()))
@@ -66,6 +71,10 @@ async def submit(user, body):
                 for ordinal, case_id in enumerate(selected):
                     conn.execute('INSERT INTO jira_test_suite_items VALUES(?,?,?,?,?)',
                                  (sid, case_id, versions[case_id]['version_id'], '', ordinal))
+                if candidate:
+                    from app.repositories import jira_learning_repo
+                    jira_learning_repo.add_validation(conn, candidate['job_id'], sid,
+                        [p['id'] for p in candidate['proposals']], 'other', '候选 skill 验证', user['username'])
     return detail(sid)
 
 
@@ -80,7 +89,9 @@ def detail(sid):
                      'config_json': legacy['config_json']}
         if not suite:
             raise ApiError(404, '测试批次不存在')
-        suite['executor_backend'] = json.loads(suite.pop('config_json')).get('executor_backend', '')
+        config = json.loads(suite.pop('config_json'))
+        suite['executor_backend'] = config.get('executor_backend', '')
+        suite['candidate_id'] = config.get('candidate_id', '')
         entries = [dict(row) for row in conn.execute('''SELECT i.*,v.title FROM jira_test_suite_items i
             JOIN jira_test_versions v ON v.id=i.version_id WHERE i.suite_id=? ORDER BY i.ordinal''', (sid,))] if not legacy else [
                 {'case_id': legacy['case_id'], 'version_id': legacy['version_id'], 'title': legacy['title'], 'batch_id': legacy['id']}]

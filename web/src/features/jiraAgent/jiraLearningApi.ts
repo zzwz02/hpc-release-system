@@ -1,5 +1,15 @@
 import { apiGet, apiPost, apiGetBlob } from "../../api/http";
 
+export interface SkillSource {
+  kind?: string; pack_id?: string; name: string; url: string; branch: string; directory: string; scope: string; commit?: string;
+}
+export interface SkillCandidate {
+  id: string; job_id: string; agent_group: string; base_commit: string; skill_sha256: string;
+  proposals: { id: string; title: string; version: number }[]; repository: SkillSource | null;
+}
+export const createSkillCandidate = (job: string, ids: string[]) => apiPost<SkillCandidate>(`/api/jira-agent/learning/jobs/${job}/candidates`, { proposal_ids: ids });
+export const getSkillCandidate = (id: string) => apiGet<SkillCandidate>(`/api/jira-agent/learning/candidates/${encodeURIComponent(id)}`);
+
 export interface LearningJob {
   id: string;
   issue_key: string;
@@ -13,6 +23,7 @@ export interface LearningJob {
   readonly?: boolean;
   phase?: string;
   repository_only?: boolean;
+  baseline_kind?: string;
   pending_count?: number;
   update_count?: number;
   source_available: boolean;
@@ -70,6 +81,11 @@ export interface LearningEvent {
   created_at: string;
 }
 
+export interface SkillServiceUpdate {
+  id: string; status: "updating" | "succeeded" | "failed" | "uncertain";
+  target_name: string; created_by: string; created_at: string; error: string; current: boolean;
+}
+
 export interface LearningProposal {
   id: string;
   job_id: string;
@@ -81,6 +97,7 @@ export interface LearningProposal {
   patch_text: string;
   applicability: string;
   evidence_ids: string[];
+  evidence_notes?: { source_id: string; reason: string }[];
   case_keys?: string[];
   limitations: string;
   material_gaps?: { source_id: string; name: string; reason: string; impact: string }[];
@@ -96,6 +113,7 @@ export interface LearningProposal {
   version?: number;
   review_blocker?: string;
   warnings?: { job_id?: string; proposal_id: string; title: string; status?: string; reason: string; paths: string[] }[];
+  service_updates?: SkillServiceUpdate[];
   deployments?: { id: string; target: string; commit_sha: string; result: string; note: string; recorded_by: string; created_at: string; verification: string }[];
   reviews: {
     id: string;
@@ -135,14 +153,14 @@ export function listLearningJobs(issueKey = "", offset = 0) {
   return apiGet<{ jobs: LearningJob[]; has_more?: boolean }>(BASE + `/jobs?group=HPC&issue_key=${encodeURIComponent(issueKey)}&offset=${offset}`);
 }
 
-export function createLearningJobs(issueKeys: string[], instructions = "", repositoryOnly = false, title = "", requestId = "") {
+export function createLearningJobs(issueKeys: string[], instructions = "", repositoryOnly = false, title = "", requestId = "", baseline?: { upload_id: string; comparison_id: string; baseline_choice: string; parent_job_id?: string }) {
   return apiPost<{
     job: LearningJob;
     reused: boolean;
   }>(BASE + "/jobs", {
     issue_keys: issueKeys,
     title,
-    request_id: requestId,
+    request_id: requestId, ...baseline,
     instructions,
     repository_only: repositoryOnly,
     agent_group: "HPC",
@@ -182,7 +200,7 @@ export interface LearningKnowledge {
   captured_at?: string;
   repository_only?: boolean;
   differences?: string[];
-  repository?: { commit?: string; ref?: string; hashes?: Record<string, string> };
+  repository?: { commit?: string; ref?: string; hashes?: Record<string, string>; source?: SkillSource };
   analysis?: { server?: string; captured_at?: string; deployed_commit?: string; hashes?: Record<string, string> };
 }
 
@@ -208,7 +226,7 @@ export function addLearningIssues(keys: string[]) {
   return apiPost<{ issues: LearningIssue[]; missing: string[] }>(BASE + "/issues", { issue_keys: keys, agent_group: "HPC" });
 }
 
-export function operateLearningJob(id: string, action: "cancel" | "retry" | "refresh", repositoryOnly = false) {
+export function operateLearningJob(id: string, action: "cancel" | "retry", repositoryOnly = false) {
   return apiPost<{ job: LearningJob }>(`${BASE}/jobs/${encodeURIComponent(id)}/${action}`, { repository_only: repositoryOnly });
 }
 

@@ -1,7 +1,17 @@
 /** Uses the isolated website and learning protocol peer, no Jira/model/GPU writes. */
-import { test, expect } from "@playwright/test";
+import { test, expect, type APIRequestContext } from "@playwright/test";
 const base = process.env.JIRA_LEARNING_E2E_URL ?? "";
 test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires isolated joint-learning fixture");
+
+async function baseline(request: APIRequestContext) {
+  const pack = await request.get(`${base}/api/jira-agent/connections/HPC/skill.zip?executor_backend=codex`);
+  expect(pack.ok()).toBeTruthy();
+  const uploaded = await request.post(`${base}/api/jira-agent/skills/uploads`, { data: { filename: "skill.zip", content_base64: (await pack.body()).toString("base64") } });
+  expect(uploaded.ok()).toBeTruthy();
+  const upload_id = (await uploaded.json()).id;
+  const comparison = await request.post(`${base}/api/jira-agent/skills/uploads/${upload_id}/compare`, { data: { executor_backend: "codex" } });
+  return { upload_id, comparison_id: (await comparison.json()).comparison_id, baseline_choice: "matched" };
+}
 
 test("joint learning stays in one task through review, bundle export and revision", async ({ page }) => {
   test.setTimeout(60000);
@@ -12,9 +22,14 @@ test("joint learning stays in one task through review, bundle export and revisio
   await page.getByRole("checkbox", { name: "选择 Jira MC3-1", exact: true }).check();
   await page.getByRole("checkbox", { name: "选择 Jira MC3-2", exact: true }).check();
   await page.getByRole("button", { name: "联合学习（2 张）" }).click();
-  await page.getByLabel("学习任务名称").fill("版本定位方法联合学习");
+  await expect(page.getByLabel("学习任务名称")).toHaveCount(0);
+  const pack = await page.request.get(`${base}/api/jira-agent/connections/HPC/skill.zip?executor_backend=codex`);
+  await page.getByLabel("上传学习 Skill ZIP").setInputFiles({ name: "skill.zip", mimeType: "application/zip", buffer: await pack.body() });
+  await expect(page.getByLabel("Skill 分析服务")).toHaveCount(0);
+  await page.getByRole("button", { name: "上传并比对" }).click();
+  await expect(page.getByRole("button", { name: "开始学习", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "开始学习", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "版本定位方法联合学习" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "联合学习 · 2 张 Jira" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "学习任务", exact: true })).toHaveAttribute("aria-selected", "true");
   const proposal = page.locator(".jira-learning-proposal-toggle").filter({ hasText: "明确可比条件与结论边界" });
   await expect(proposal).toBeVisible({ timeout: 20000 });
@@ -35,20 +50,34 @@ test("joint learning stays in one task through review, bundle export and revisio
   await material.locator("summary").click();
   await page.screenshot({ path: "/tmp/jira-joint-learning-overview.png", fullPage: true });
   await proposal.click();
-  await page.locator("summary").filter({ hasText: "修改对比" }).click();
+  await expect(page.getByRole("region", { name: "修改内容" })).toBeVisible();
+  await page.getByRole("button", { name: "修改后全文", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Rule", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "差异", exact: true }).click();
   await expect(page.getByText("对照条件需能支持结论，未验证的场景应说明限制。", { exact: false }).first()).toBeVisible();
-  const evidence = page.locator("details").filter({ has: page.locator(":scope > summary").filter({ hasText: "来源证据" }) }).first();
+  const evidence = page.locator("details").filter({ has: page.locator(":scope > summary").filter({ hasText: "来源依据" }) }).first();
   await expect(evidence).not.toHaveAttribute("open", "");
-  await page.locator("summary").filter({ hasText: "来源证据" }).click();
-  await expect(page.locator("summary").filter({ hasText: "MC3-1" }).first()).toBeVisible();
-  await expect(page.locator("summary").filter({ hasText: "MC3-2" }).first()).toBeVisible();
+  await page.locator("summary").filter({ hasText: "来源依据" }).click();
+  await expect(page.locator(".learning-evidence-group").getByRole("heading", { name: "MC3-1", exact: true })).toBeVisible();
+  await expect(page.locator(".learning-evidence-group").getByRole("heading", { name: "MC3-2", exact: true })).toBeVisible();
+  expect(detail.proposals[0].evidence_notes.length).toBeGreaterThan(0);
+  await expect(page.locator(".learning-citation-reason").first()).toContainText("案例中的版本差异");
+  const citation = page.locator(".learning-evidence-group details").first();
+  await citation.locator("summary").click();
+  await expect(citation.locator(".learning-material-content")).toContainText("运行时版本差异");
+  await citation.locator("summary").click();
   await page.screenshot({ path: "/tmp/jira-joint-learning-review.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await page.screenshot({ path: "/tmp/jira-joint-learning-review-mobile.png", fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "审核通过", exact: true }).click();
-  await page.locator("summary").filter({ hasText: "人工更新与验证" }).click();
+  await page.locator("summary").filter({ hasText: "更新与验证" }).click();
   await page.getByRole("checkbox", { name: /明确可比条件与结论边界/ }).check();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "下载补丁包" }).click();
   expect((await download).suggestedFilename()).toBe("skill-proposals.zip");
+  await page.getByText("登记外部操作", { exact: true }).click();
   await page.getByRole("tab", { name: "关联验证", exact: true }).click();
   await expect(page.getByLabel("关联测试记录")).toBeVisible();
   await page.getByLabel("补充学习要求").fill("请保留对未覆盖场景的说明。");
@@ -57,7 +86,7 @@ test("joint learning stays in one task through review, bundle export and revisio
   await expect(page.locator(".jira-learning-proposal-toggle").filter({ hasText: "明确可比条件与结论边界" })).toContainText("待审核");
   await expect(page.locator(".jira-learning-proposal-toggle").filter({ hasText: "明确可比条件与结论边界" })).toHaveCount(1);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "版本定位方法联合学习" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "联合学习 · 2 张 Jira" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -67,7 +96,7 @@ test("compare related proposals and consolidate without changing originals", asy
   page.on("pageerror", (error) => errors.push(error.message));
   await page.request.post(`${base}/api/login`, { data: { username: "rm", password: "rm" } });
   async function create(key: string) {
-    const response = await page.request.post(`${base}/api/jira-agent/learning/jobs`, { data: { issue_keys: [key], agent_group: "HPC", title: `关联比较 ${key}` } });
+    const response = await page.request.post(`${base}/api/jira-agent/learning/jobs`, { data: { issue_keys: [key], agent_group: "HPC", title: `关联比较 ${key}`, ...await baseline(page.request) } });
     expect(response.ok()).toBeTruthy();
     const job = (await response.json()).job;
     await expect.poll(async () => (await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json()).job.status).toBe("completed");
@@ -116,23 +145,23 @@ test("register one reviewed commit and its deployment through the shared handoff
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.request.post(`${base}/api/login`, { data: { username: "rm", password: "rm" } });
-  const response = await page.request.post(`${base}/api/jira-agent/learning/jobs`, { data: { issue_keys: ["MC3-1"], agent_group: "HPC", title: "统一登记验证" } });
+  const response = await page.request.post(`${base}/api/jira-agent/learning/jobs`, { data: { issue_keys: ["MC3-1"], agent_group: "HPC", title: "统一登记验证", ...await baseline(page.request) } });
   expect(response.ok()).toBeTruthy();
   const { job } = await response.json();
   const detail = async () => (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json();
   await expect.poll(async () => (await detail()).job.status).toBe("completed");
   const proposal = (await detail()).proposals[0];
   expect((await page.request.post(`${base}/api/jira-agent/learning/proposals/${proposal.id}/review`, { data: { decision: "approved" } })).ok()).toBeTruthy();
-  const committed = await page.request.post(`${base}/api/_testing/learning-commit?job_id=${job.id}`);
-  expect(committed.ok()).toBeTruthy();
-  const { commit_sha } = await committed.json();
+  // Uploaded baselines register an engineer-provided commit without Git access.
+  const commit_sha = "a".repeat(40);
   await page.goto(`${base}/jira-agent?view=learning&learning_list=jobs&learning_job=${job.id}`);
-  await page.locator("summary").filter({ hasText: "人工更新与验证" }).click();
+  await page.locator("summary").filter({ hasText: "更新与验证" }).click();
+  await page.getByText("登记外部操作", { exact: true }).click();
   await page.getByRole("tab", { name: "登记提交", exact: true }).click();
   await page.getByRole("checkbox", { name: /明确可比条件与结论边界/ }).check();
   await page.getByLabel("统一入库提交 SHA").fill(commit_sha);
-  await page.getByRole("button", { name: "核对并登记", exact: true }).click();
-  await expect(page.locator(".jira-learning-handoff").getByRole("status")).toHaveText("已核对提交并登记入库。");
+  await page.getByRole("button", { name: "登记提交", exact: true }).click();
+  await expect(page.locator(".jira-learning-handoff").getByRole("status")).toHaveText("提交已登记；上传包任务不访问 Git 核验。");
   expect((await detail()).proposals[0].published_commit).toBe(commit_sha);
   await page.getByRole("tab", { name: "登记部署", exact: true }).click();
   await expect(page.getByLabel("部署提交")).toHaveValue(commit_sha);
@@ -145,7 +174,8 @@ test("register one reviewed commit and its deployment through the shared handoff
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({ commit_sha, target: "isolated-analysis", result: "succeeded" });
   await page.reload();
-  await page.locator("summary").filter({ hasText: "人工更新与验证" }).click();
+  await page.locator("summary").filter({ hasText: "更新与验证" }).click();
+  await page.getByText("登记外部操作", { exact: true }).click();
   await page.getByRole("tab", { name: "登记部署", exact: true }).click();
   await expect(page.locator(".jira-learning-handoff")).toContainText("隔离环境人工核对");
   await page.screenshot({ path: "/tmp/jira-learning-shared-deployment.png", fullPage: true });

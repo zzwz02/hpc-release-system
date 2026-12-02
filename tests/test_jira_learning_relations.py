@@ -34,7 +34,7 @@ def test_relations_follow_current_status_and_compare_actual_shared_changes(env):
 def test_consolidation_keeps_originals_and_evidence_and_pins_one_new_base(env, monkeypatch):
     root, conf, conn = env
     from tests import test_jira_agent as protocol
-    first, a = stage(conn)
+    first, a = stage(conn, evidence_notes=[{'source_id': 'jira:description', 'reason': '记录支持保留对照条件。'}])
     second, b = stage(conn, key='MC3-2')
     service.review(RM, a['id'], 'approved', '')
     result = relations.combine(RM, [a['id'], b['id']], '整合重复条件', 'combine-one')
@@ -49,6 +49,7 @@ def test_consolidation_keeps_originals_and_evidence_and_pins_one_new_base(env, m
     assert len(saved['cases']) == 2
     assert len({s['id'] for s in saved['sources']}) == 2
     assert saved['combination'][0]['evidence_ids'][0] in {s['id'] for s in saved['sources']}
+    assert saved['combination'][0]['evidence_notes'][0]['source_id'] == saved['combination'][0]['evidence_ids'][0]
     assert repo.get_proposal(conn, a['id'])['status'] == 'approved'
     assert repo.get_proposal(conn, b['id'])['status'] == 'pending'
     assert not service.get_job(first['id'])['job']['readonly']
@@ -56,6 +57,7 @@ def test_consolidation_keeps_originals_and_evidence_and_pins_one_new_base(env, m
     conf.write_text(conf.read_text().replace('ws://unused:4520', fake.url).replace('CODEX_WS_TOKEN=test', 'CODEX_WS_TOKEN=' + fake.token))
     raw = {**a, 'previous_id': '', 'dependencies': [],
            'evidence_ids': [s['id'] for s in saved['sources']],
+           'evidence_notes': saved['combination'][0]['evidence_notes'],
            'files': [{'path': f['path'], 'updated_text': f['updated_text']} for f in a['files']]}
     monkeypatch.setattr(protocol, 'RESULT', {'proposals': [raw]})
     with transaction(conn):
@@ -67,6 +69,7 @@ def test_consolidation_keeps_originals_and_evidence_and_pins_one_new_base(env, m
         generated = done['proposals'][0]
         assert generated['base_commit'] == newbase
         assert generated['status'] == 'pending'
+        assert generated['evidence_notes'] == raw['evidence_notes']
         workspace = '/learning/workspaces/' + job['id']
         model = json.loads(fake.files[workspace + '/source.json'])
         assert 'files' not in model['combination'][0]
@@ -102,7 +105,7 @@ def test_invalid_selection_and_cancel_preserve_originals(env):
         relations.combine(RM, [a['id'], b['id']], '', 'closed')
 
 
-def test_same_jira_snapshots_deduplicate_and_refresh_retains_selected_proposals(env):
+def test_same_jira_snapshots_deduplicate_and_cancel_retains_selected_proposals(env):
     _, _, conn = env
     _, a = stage(conn)
     _, b = stage(conn)
@@ -114,13 +117,7 @@ def test_same_jira_snapshots_deduplicate_and_refresh_retains_selected_proposals(
     assert len(source['sources'][0]['copies']) == 1
     assert source['combination'][0]['evidence_ids'] == source['combination'][1]['evidence_ids']
     service.cancel(RM, job['id'])
-    refreshed = service.refresh(RM, job['id'])['job']
-    asyncio.run(execution.JiraLearningRunner()._reload(repo.get_job(conn,refreshed['id']), {}))
-    reloaded = service.get_source(refreshed['id'])
-    assert reloaded['combination'] == source['combination']
-    assert reloaded['knowledge_pending']
-    assert reloaded['sources'] == source['sources']
-    assert service.get_job(job['id'])['job']['readonly']
+    assert service.get_source(job['id'])['combination'] == source['combination']
     assert all(repo.get_proposal(conn, p['id'])['status'] == 'pending' for p in [a, b])
 
 

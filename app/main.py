@@ -29,7 +29,7 @@ from app.api.routers import (
     entries,
     jira_agent,
     notifications,
-    jira_learning,
+    jira_learning, jira_skills,
     jira_testing,
     lookup,
     mcp,
@@ -107,6 +107,7 @@ def create_app() -> FastAPI:
     app.include_router(jira_agent.router)
     app.include_router(notifications.router)
     app.include_router(jira_learning.router)
+    app.include_router(jira_skills.router)
     app.include_router(jira_testing.router)
     app.include_router(mcp.router)
     app.include_router(qa.router)

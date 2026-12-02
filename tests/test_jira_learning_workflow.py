@@ -16,7 +16,7 @@ from app.domain import jira_learning as domain
 from app.integrations import knowledge_repository as knowledge
 from app.repositories import jira_learning_repo as repo
 from app.services import jira_learning_service as service, jira_learning_runner as execution, jira_learning_knowledge
-from tests.learning_helpers import commit, git, knowledge_repo
+from tests.learning_helpers import commit, git, knowledge_repo, uploaded_baseline
 
 PREFIX = knowledge.PREFIX
 RM = {'username': 'rm', 'role': 'RM'}
@@ -40,12 +40,12 @@ def env(tmp_path, monkeypatch):
     reset_jira_agent_init_state()
 
 
-def stage(conn, *, key='MC3-1', files=None, kind='skill_update', dependencies=()):
-    snapshot = knowledge.snapshot('refs/heads/main')
+def stage(conn, *, key='MC3-1', files=None, kind='skill_update', dependencies=(), snapshot=None, evidence_notes=()):
+    snapshot = snapshot or knowledge.snapshot('refs/heads/main')
     source = domain.build_source({'key': key, 'description': '日志证明有效的排查方法', 'comments': []}, [], set())
     data = json.dumps(source).encode()
     with transaction(conn):
-        job = repo.create_job(conn, key, 'HPC', 'rm', repository_only=True)
+        job = repo.create_job(conn, key, 'HPC', 'rm', repository_only=True, repository_source=snapshot.get('source'))
         directory = settings.jira_agent_data_dir / 'learning' / job['id']
         directory.mkdir(parents=True)
         path = directory / 'source.json'
@@ -56,6 +56,7 @@ def stage(conn, *, key='MC3-1', files=None, kind='skill_update', dependencies=()
         repo.update_turn(conn, turn['id'], status='completed', snapshot_json=json.dumps({'repository': snapshot, 'analysis': {'files': {}}}))
         proposal = {'kind': kind, 'title': '有效方法', 'summary': '补充规则', 'proposed_text': '补充可验证条件',
                     'applicability': '已验证版本', 'evidence_ids': ['jira:description'], 'limitations': '',
+                    'evidence_notes': list(evidence_notes),
                     'validation': '核对日志', 'files': files if files is not None else [
                         {'path': PREFIX + 'SKILL.md', 'updated_text': snapshot['files'][PREFIX + 'SKILL.md'] + '\nNew rule.\n'}],
                     'dependencies': list(dependencies), 'previous_id': ''}
@@ -173,10 +174,11 @@ def test_history_partial_batch_and_duplicate_submission(env, monkeypatch):
         'total': 2, 'issues': [{'key': 'MC3-1', 'summary': 'one'}, {'key': 'OTHER-2', 'summary': 'two', 'components': ['OTHER']}]})
     added = service.add_issues(RM, ['MC3-1', 'OTHER-2'], 'HPC')
     assert len(added['issues']) == 2 and repo.list_jobs(conn) == []
-    pending=service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2', 'MC3-404'])
+    pending=service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2', 'MC3-404'], **uploaded_baseline())
     assert pending['job']['issue_keys']==['MC3-1','OTHER-2','MC3-404']
-    first = service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2'], instructions='整理方法', request_id='same-request')
-    again = service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2'], instructions='整理方法', request_id='same-request')
+    baseline = uploaded_baseline()
+    first = service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2'], instructions='整理方法', request_id='same-request', **baseline)
+    again = service.create_job(RM, 'HPC', ['MC3-1', 'OTHER-2'], instructions='整理方法', request_id='same-request', **baseline)
     assert set(first) == {"job", "reused"}
     assert first['job']['issue_keys'] == ['MC3-1', 'OTHER-2']
     assert again['job']['id'] == first['job']['id'] and again['reused']
@@ -184,14 +186,14 @@ def test_history_partial_batch_and_duplicate_submission(env, monkeypatch):
     assert repo.list_turns(conn, first['job']['id'])[0]['input_text'] == '整理方法'
 
 
-def test_cancel_queued_and_refresh_preserve_old_sources(env):
+def test_cancel_queued_and_relearn_preserve_old_sources(env):
     _, _, conn = env
     with transaction(conn):
         queued = repo.create_job(conn, 'MC3-9', 'HPC', 'rm')
     assert service.cancel(RM, queued['id'])['status'] == 'cancelled'
     assert repo.claim_next_turn(conn) is None
     job, proposal = stage(conn)
-    new = service.refresh(RM, job['id'])['job']
+    new = service.create_job(RM, 'HPC', job['issue_keys'], parent_job_id=job['id'], **uploaded_baseline())['job']
     assert new['parent_job_id'] == job['id'] and not new['source_available']
     assert service.get_source(job['id'])['issue']['key'] == 'MC3-1'
     assert service.get_job(job['id'])['job']['readonly']
@@ -371,16 +373,17 @@ def test_same_request_concurrent_submissions_create_only_one_job(env, monkeypatc
         barrier.wait(timeout=5)
         return {'total': 1, 'issues': [{'key': 'MC3-77'}]}
     monkeypatch.setattr(service.jira, 'search_issues', search)
+    baseline = uploaded_baseline()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = list(pool.map(lambda _: service.create_job(RM, 'HPC', ['MC3-77'], request_id='concurrent-request'), range(2)))
+        jobs = list(pool.map(lambda _: service.create_job(RM, 'HPC', ['MC3-77'], request_id='concurrent-request', **baseline), range(2)))
     assert len({result['job']['id'] for result in jobs}) == 1
     assert sum(result['reused'] for result in jobs) == 1
 
 
 def test_learning_server_must_differ_from_analysis(env):
     _, conf, _ = env
-    conf.write_text(conf.read_text() + '\n[jira_agent:HPC]\nCODEX_WS_URL=ws://unused:4520\n')
-    with pytest.raises(Exception, match='独立学习 app-server'):
+    conf.write_text(conf.read_text() + '\n[jira_agent:HPC]\nCODEX_WS_URL=ws://unused:4520\nCODEX_WS_TOKEN=test\nWORKSPACE_ROOT=/analysis\nMAX_CONCURRENT=1\nTURN_TIMEOUT_SECONDS=120\nDISPLAY_NAME=HPC\n')
+    with pytest.raises(Exception, match='独立'):
         domain.load_groups()
 
 

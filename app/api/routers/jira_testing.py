@@ -152,6 +152,7 @@ async def cancel_batch(batch_id: str):
 
 
 class SuiteBody(RunBody):
+    candidate_id: str = Field(default='', max_length=80)
     version_id: str = ''
     case_ids: list[str] = Field(default_factory=list, max_length=100)
     request_id: str = Field(min_length=8, max_length=100)

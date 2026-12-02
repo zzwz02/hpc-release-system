@@ -55,6 +55,50 @@ def forbid_jira(monkeypatch):
     return calls
 
 
+def test_approved_candidate_flows_through_real_suite_api_without_changing_service(setup):
+    from app.services import jira_learning_service, jira_learning_handoff
+    from tests.test_jira_learning_workflow import stage, RM
+    import uuid
+
+    env, root, _, case = setup
+    with env.conf.open('a') as config:
+        config.write('\n[jira_learning:HPC]\nCODEX_WS_URL=ws://unused:4520\nCODEX_WS_TOKEN=test\n'
+                     'WORKSPACE_ROOT=/learning/workspaces\nTURN_TIMEOUT_SECONDS=120\nREPOSITORY_REF=refs/heads/main\n')
+    with jira_agent_runner.open_db() as conn:
+        job, proposal = stage(conn)
+    jira_learning_service.review(RM, proposal['id'], 'approved', '')
+    prefix = '/api/jira-agent/learning'
+    response = env.client.post(prefix + f'/jobs/{job["id"]}/candidates', json={'proposal_ids': [proposal['id']]})
+    assert response.status_code == 200, response.text
+    candidate = response.json()
+    proof = _preflight(env, context={'kind': 'suite', 'case_ids': [case['id']]})
+    body = {'case_ids': [case['id']], 'agent_group': 'HPC', 'candidate_id': candidate['id'],
+            'model': 'test-model', 'effort': 'xhigh', **proof, 'request_id': str(uuid.uuid4())}
+    response = env.client.post(BASE + '/suites', json=body)
+    assert response.status_code == 200, response.text
+    suite = response.json()
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        value = env.client.get(BASE + '/suites/' + suite['id']).json()
+        batch = value['entries'][0]['batch']
+        if batch and batch['runs']:
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError(value)
+    cid = batch['runs'][0]['conversation_id']
+    done = _wait(env, cid, lambda view: _done(view))
+    assert done['turns'][-1]['status'] == 'completed', done['turns'][-1]
+    assert '-skill-tests/' in done['conversation']['workspace']
+    assert env.client.post(BASE + '/suites', json=body).json()['id'] == suite['id']
+    [validation] = jira_learning_handoff.validations(job['id'])
+    assert validation['suite_id'] == suite['id'] and validation['matches']
+    assert (root / '.agents/skills/hpc-jira-agent/SKILL.md').read_text() == proposal['files'][0]['previous_text']
+    assert env.fake.params('skills/list')[-1]['forceReload'] is True
+    env.as_user('alice')
+    assert env.client.get(prefix + '/candidates/' + candidate['id']).status_code == 403
+
+
 def test_saved_case_uses_the_same_prompts_and_skill_loading_as_jira(setup, monkeypatch):
     env, root, body, case = setup
     with env.conf.open('a') as config:
@@ -131,7 +175,7 @@ def test_selecting_repository_skill_is_rejected_before_queueing(setup):
     assert env.fake.turns == 0
 
 
-@pytest.mark.parametrize('failure', ['missing', 'symlink', 'binary'])
+@pytest.mark.parametrize('failure', ['missing', 'symlink', 'binary_identity'])
 def test_invalid_service_pack_does_not_silently_fall_back_to_repository(setup, failure):
     env, root, body, case = setup
     if failure == 'missing':
@@ -139,7 +183,7 @@ def test_invalid_service_pack_does_not_silently_fall_back_to_repository(setup, f
     elif failure == 'symlink':
         (root / '.agents/skills/link').symlink_to(root / 'AGENTS.md')
     else:
-        (root / '.agents/skills/blob').write_bytes(b'\xff')
+        (root / 'AGENTS.md').write_bytes(b'\xff')
     response = env.client.post(BASE + f'/cases/{case["id"]}/batches', json={
         'version_id': case['versions'][0]['id'], 'agent_group': 'HPC', 'model': 'test-model',
         **_preflight(env, context={'kind': 'test', 'case_id': case['id'], 'version_id': case['versions'][0]['id']})})

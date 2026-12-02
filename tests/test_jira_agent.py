@@ -217,8 +217,10 @@ class FakeCodex:
             # A loaded thread ignores provider overrides (Codex 0.153.4).
             provider = self.thread_providers.setdefault(thread_id, params.get("modelProvider") or "openai")
             return {"modelProvider": provider, "thread": {"id": thread_id, "modelProvider": provider, "status": {"type": status, **({"activeFlags": []} if status == "active" else {})}}}, None
+        if method == "thread/loaded/list":
+            return {"data": list(self.thread_turns), "nextCursor": None}, None
         if method == "thread/read":
-            return {"thread": {"id": params["threadId"], "modelProvider": self.thread_providers.get(params["threadId"], "openai")}}, None
+            return {"thread": {"id": params["threadId"], "status": {"type": "active" if self._running_turn(params["threadId"]) else "idle"}, "modelProvider": self.thread_providers.get(params["threadId"], "openai")}}, None
         if method == "thread/turns/list":
             if not self.thread_turns.get(params["threadId"]):
                 return None, {"code": -32600, "message": (
@@ -238,6 +240,9 @@ class FakeCodex:
             return {}, None
         if method == "fs/writeFile":
             self.files[params["path"]] = base64.b64decode(params["dataBase64"])
+            if self.pack_root and Path(params["path"]).is_relative_to(self.pack_root):
+                target = Path(params["path"]); target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self.files[params["path"]])
             return {}, None
         if method == "fs/readFile":
             if params["path"] not in self.files:
@@ -260,13 +265,25 @@ class FakeCodex:
             return {}, None
         if method == "turn/steer":
             return {"turnId": params["expectedTurnId"]}, None
+        if method == 'skills/list':
+            cwd = params['cwds'][0]
+            paths = [cwd + '/.agents/skills/hpc-jira-agent/SKILL.md']
+            if self.pack_root and Path(cwd).is_relative_to(self.pack_root):
+                paths = [str(path) for path in (Path(cwd) / '.agents/skills').glob('*/SKILL.md')]
+            skills = [{'name': Path(path).parent.name, 'path': path} for path in paths
+                      if (path in self.files or Path(path).is_file())
+                      and Path(path).parent.name != getattr(self, 'omit_skill', '')]
+            return {'data': [{'cwd': cwd, 'skills': skills}]}, None
         if method == "command/exec":  # one-shot: the BatchMode key-login check
             if self.pack_root is not None and params.get("command", [])[:2] == ["python3", "-c"]:
                 # Run the real read-only collector against a temporary deployed pack.
                 import subprocess
                 import sys
                 command = params["command"]
-                if '/tests/jtr_' in command[3]:
+                if Path(command[3]).is_relative_to(self.pack_root):
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                    return {"exitCode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}, None
+                if '/tests/jtr_' in command[3] or '-skill-tests/jtr_' in command[3]:
                     import tempfile
                     with tempfile.TemporaryDirectory() as folder:
                         root = Path(folder)
@@ -276,7 +293,7 @@ class FakeCodex:
                                 target = root / path.removeprefix(command[3] + '/')
                                 target.parent.mkdir(parents=True, exist_ok=True)
                                 target.write_bytes(content)
-                        result = subprocess.run([sys.executable, '-c', command[2], folder, command[4]],
+                        result = subprocess.run([sys.executable, '-c', command[2], folder, *command[4:]],
                                                 capture_output=True, text=True, timeout=30)
                     return {'exitCode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}, None
                 result = subprocess.run([sys.executable, "-c", command[2], str(self.pack_root), command[4]],

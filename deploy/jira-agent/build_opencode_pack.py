@@ -19,7 +19,7 @@ import zipfile
 REPO = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).with_name('opencode')
 sys.path.insert(0, str(REPO))
-from app.domain.jira_agent import ALLOWED_ACTIONS, COMMENT_INSTRUCTIONS, RESULT_SCHEMA
+from app.integrations.knowledge_runtime import opencode_files
 
 
 def git(source: Path, *args: str) -> bytes:
@@ -93,28 +93,8 @@ def build(source: Path, output: Path, *, commit: str | None) -> dict:
     if archive.exists():
         raise ValueError('archive already exists; use a new versioned directory')
     content, provenance = source_files(source, commit)
+    content.update({name: text.encode() for name, text in opencode_files().items()})
     content.update({
-        'opencode.json': (json.dumps({
-            '$schema': 'https://opencode.ai/config.json',
-            'default_agent': 'hpc-jira',
-            'agent': {'hpc-jira': {
-                'description': 'HPC Jira 工单分析、复现、修复验证与证据交付',
-                'mode': 'primary', 'prompt': '{file:./OPENCODE.md}',
-            }},
-            'command': {'jira-work': {
-                'description': '处理当前独立目录中的 Jira 材料并交付结果',
-                'agent': 'hpc-jira',
-                'template': '读取项目 AGENTS.md、OPENCODE.md 与 hpc-jira-agent skill。'
-                            '以当前会话目录为本轮工作目录，读取 issue.json / issue.md 和 HANDOFF.md。'
-                            '按授权执行并保存 artifacts/result.json。本轮用户要求：$ARGUMENTS',
-            }},
-        }, ensure_ascii=False, indent=2) + '\n').encode(),
-        'tools/result_schema.py': (REPO / 'app/domain/result_schema.py').read_bytes(),
-        'tools/jira_result.py': (REPO / 'app/domain/jira_result.py').read_bytes(),
-        'contracts/result.schema.json': (json.dumps(RESULT_SCHEMA, ensure_ascii=False, indent=2) + '\n').encode(),
-        'contracts/allowed-actions.json': (json.dumps({k: sorted(v) for k, v in ALLOWED_ACTIONS.items()},
-                                                     ensure_ascii=False, indent=2) + '\n').encode(),
-        'contracts/comment-instructions.txt': COMMENT_INSTRUCTIONS.encode(),
         '.gitignore': b'workspaces/\n__pycache__/\n*.pyc\n',
         '.migration-source.json': (json.dumps(provenance, ensure_ascii=False, indent=2) + '\n').encode(),
     })

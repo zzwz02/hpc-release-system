@@ -296,7 +296,7 @@ function JiraAgentWorkspace() {
         <div>
           <h2 className="jira-agent-title">JIRA agent</h2>
           <p className="hint">
-            {view === "learning" && isRM(user) ? "从工单中整理可复用的经验，由 RM 审核后人工更新 skill。" : "JIRA assignee 或 RM 把工单交给本组数字员工；agent 分析、复现、修复后在 JIRA 评论结论，由 assignee 决定下一步。"}
+            {view === "learning" && isRM(user) ? "从工单中整理可复用的经验，由 RM 审核并确认更新 skill。" : "JIRA assignee 或 RM 把工单交给本组数字员工；agent 分析、复现、修复后在 JIRA 评论结论，由 assignee 决定下一步。"}
           </p>
         </div>
         {isRM(user) && <button type="button" className="btn sm" onClick={() => setSearchParams({ view: "testing" })}>测试用例</button>}

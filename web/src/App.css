@@ -2869,13 +2869,53 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .jira-learning-proposal-toggle[aria-expanded=true] .jira-learning-proposal-summary { display: block; }
 .jira-learning-link { color: var(--accent); white-space: nowrap; }
 .jira-learning-proposal-body { padding: 4px 16px 16px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-.jira-learning-field { margin: 14px 0; font-size: 13px; }
-.jira-learning-field > strong { color: var(--ink-2); font-size: 12px; }
-.jira-learning-field p { margin: 6px 0 0; line-height: 1.75; white-space: pre-wrap; }
+.learning-proposal-explanation, .learning-proposal-scope { margin: 14px 0; font-size: 13px; line-height: 1.75; white-space: pre-wrap; }
+.learning-proposal-scope { color: var(--ink-2); }
+.learning-changes { margin: 20px 0; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
+.learning-changes-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; }
+.learning-changes-heading h4 { margin: 0; font-size: 14px; }
+.learning-changes-heading p { margin: 5px 0 0; font-size: 12px; }
+.learning-changes-heading .btn { flex-shrink: 0; box-shadow: none; }
+.learning-file-list { border-block: 1px solid var(--border); background: var(--surface-2); }
+.learning-file-list button, .learning-single-file { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px; min-width: 0; }
+.learning-file-list button { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--ink-2); cursor: pointer; font: inherit; }
+.learning-file-list button:last-child { border-bottom: 0; }
+.learning-file-list button[aria-pressed=true] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); color: var(--accent); }
+.learning-file-list code { font-size: 12px; background: none; padding: 0; overflow-wrap: anywhere; }
+.learning-file-kind { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+.learning-file-kind.added { color: #155c30; }
+.learning-file-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.learning-view-switch { display: inline-flex; gap: 3px; padding: 3px; background: var(--surface-2); border-radius: 6px; }
+.learning-view-switch button { font: inherit; font-size: 12px; padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.learning-view-switch button[aria-pressed=true] { color: var(--ink); background: var(--surface); box-shadow: 0 1px 3px #00000014; }
+.learning-changes button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.learning-diff-key { display: flex; gap: 12px; font-size: 12px; }
+.learning-diff-key .added { color: #155c30; } .learning-diff-key .removed { color: #8d2326; }
+.learning-file-body { max-height: 360px; overflow: auto; font-size: 13px; }
+.learning-file-body > pre { margin: 0; padding: 8px 0; background: var(--surface); color: var(--ink-2); font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.learning-file-body > pre > span { display: block; padding: 0 16px; min-height: 1.8em; }
+.learning-file-body .added { background: #e8f5eb; color: #155c30; }
+.learning-file-body .removed { background: #fff0ef; color: #8d2326; }
+.learning-file-body .hunk { color: var(--muted); background: var(--surface-2); font: inherit; font-size: 11px; margin: 6px 0; }
+.learning-file-body .md-view, .learning-file-body > p { padding: 14px 16px; margin: 0; }
+.learning-file-body .md-view :is(h1, h2, h3) { font-size: 15px; border: 0; }
+.learning-evidence-group { padding: 0 4px 10px; }
+.learning-evidence-group h4 { font-size: 13px; margin: 12px 0 6px; color: var(--ink-2); }
+.learning-material-label { display: flex; flex-direction: column; gap: 5px; }
+.learning-material-label .learning-citation-meta { font-size: 12px; }
+.learning-material-label .learning-citation-reason { font-size: 13px; color: var(--ink-2); line-height: 1.65; white-space: pre-wrap; }
+.learning-review-notes { padding: 12px 0; font-size: 13px; color: var(--ink-2); line-height: 1.75; }
+.learning-review-notes p { margin: 6px 0; white-space: pre-wrap; }
+.learning-review-actions > label { font-size: 13px; font-weight: 600; }
+.learning-review-actions > .actions { justify-content: flex-end; }
+@media (max-width: 600px) {
+  .learning-changes-heading, .learning-file-toolbar { padding: 12px; }
+  .learning-file-list button, .learning-single-file { padding: 10px 12px; }
+  .learning-evidence .learning-material-list > details > summary { gap: 8px; }
+  .learning-review-actions > .actions { justify-content: flex-start; }
+}
 .jira-learning-disclosure { border-top: 1px solid var(--border); margin-top: 12px; }
 .jira-learning-disclosure > summary { color: var(--ink-2); font-size: 13px; }
-.jira-learning-text { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px; font-size: 12px; }
-.jira-learning-diff-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
 .jira-learning-diff { max-height: 400px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 12px; line-height: 1.65; }
 .jira-learning-diff .added { background: #daf5df; color: #155c30; }
 .jira-learning-diff .removed { background: #ffe3e4; color: #8d2326; }
@@ -3401,3 +3441,37 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .test-score-meta { display:block; margin:6px 0; color:#64748b; font-size:13px; line-height:1.6; }
 .test-score-cell { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .test-verdict-actions { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+.skill-candidate-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; margin-bottom: 16px; }
+.skill-candidate-banner p { margin: 6px 0 0; }
+.skill-candidate-banner > .btn { flex-shrink: 0; }
+@media (max-width: 640px) { .skill-candidate-banner { align-items: flex-start; flex-direction: column; } }
+
+/* Skill upload and review reuse the existing learning detail layout. */
+.skill-upload { padding: 16px; border: 1px solid var(--border, #dce3ed); border-radius: 10px; background: var(--surface, #fff); }
+.skill-upload h4 { margin: 0 0 8px; }
+.skill-upload label, .skill-update-body > label { display: grid; gap: 8px; }
+.skill-upload-file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
+.skill-upload-file input { min-width: 0; max-width: 100%; }
+.skill-upload-file input::file-selector-button { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; cursor: pointer; margin-right: 10px; }
+.skill-changes { margin: 12px 0; }
+.skill-file { border: 1px solid #dce3ed; border-radius: 6px; margin: 6px 0; overflow: hidden; }
+.skill-file > summary { cursor: pointer; padding: 10px 12px; background: #f8fafc; overflow-wrap: anywhere; }
+.skill-file-kind { font-size: 12px; margin-right: 10px; color: #475569; }
+.skill-file-kind.added { color: #047857; } .skill-file-kind.deleted { color: #b91c1c; }
+.skill-file pre { max-height: 360px; overflow: auto; margin: 0; }
+.skill-update-dialog { width: min(840px, calc(100vw - 32px)); max-height: 85vh; padding: 0; border: 1px solid #dce3ed; border-radius: 12px; color: inherit; background: white; }
+.skill-update-dialog::backdrop { background: #0f172a66; }
+.skill-update-dialog[open] { display: flex; flex-direction: column; }
+.skill-update-dialog > header, .skill-update-dialog > footer { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 16px 20px; flex-shrink: 0; }
+.skill-update-dialog > header { border-bottom: 1px solid #e2e8f0; } .skill-update-dialog h3 { margin: 0; }
+.skill-update-dialog > footer { border-top: 1px solid #e2e8f0; }
+.skill-update-body { padding: 16px 20px; overflow-y: auto; }
+.skill-update-body select, .skill-upload select { min-height: 38px; width: 100%; }
+.skill-update-body .jira-learning-checkbox, .skill-upload .jira-learning-checkbox { display: flex; gap: 8px; align-items: flex-start; }
+.skill-update-history { margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+.skill-update-history > summary { cursor: pointer; } .skill-update-history > div { padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+@media (max-width: 640px) { .skill-update-dialog > footer { align-items: stretch; flex-direction: column; } }
+.skill-upload-file .skill-file-picker { display: inline-flex; position: relative; flex-shrink: 0; cursor: pointer; }
+.skill-file-picker input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.skill-file-picker:focus-within { outline: 2px solid #2563eb; outline-offset: 2px; }
+.skill-upload-file > span { overflow-wrap: anywhere; min-width: 0; }

@@ -138,7 +138,11 @@ class MaterialStore:
         if item.get('error'):
             raise ValueError(item['error'])
         origin = item['origin']
-        if origin.get('parts'):
+        if origin.get('skill_pack'):
+            from app.integrations import knowledge_pack
+            pack = knowledge_pack.load(origin['skill_pack'])
+            data = knowledge_pack.content(pack)[origin['member']]
+        elif origin.get('parts'):
             chunks = bytearray()
             for sid in origin['parts']:
                 part = self._item(sid)

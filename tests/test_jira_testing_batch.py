@@ -240,7 +240,7 @@ def test_batch_freezes_versions_uses_one_snapshot_and_recovers(grading_setup, mo
     completed = wait_suite(env, submitted['id'], lambda s: not s['active'])
     assert completed['counts'] == {'pass': 2}
     assert env.fake.turns == 2 and peer.turns == 2
-    assert len([p for p in env.fake.params('command/exec') if p['command'][:2] == ['python3','-c']]) == 1
+    assert len([p for p in env.fake.params('command/exec') if p['command'][:2] == ['python3','-c'] and 'knowledge pack changed during collection' in p['command'][2]]) == 1
     assert 'NEW_STANDARD_AFTER_SUBMISSION' not in str(peer.files)
     assert 'NEW_INPUT_AFTER_SUBMISSION' not in str(env.fake.files)
     assert 'SECRET_REFERENCE_RESULT' not in str(env.fake.requests) + str(env.fake.files)

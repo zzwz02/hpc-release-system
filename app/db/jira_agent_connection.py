@@ -402,9 +402,37 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jira_learning_jobs", "revision_of_proposal_id", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_learning_jobs", "revision_feedback_json", "TEXT NOT NULL DEFAULT '[]'")
     _ensure_column(conn, "jira_learning_jobs", "knowledge_sha256", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "jira_learning_jobs", "repository_json", "TEXT NOT NULL DEFAULT '{}'")
+    conn.executescript('''
+        CREATE TABLE IF NOT EXISTS jira_skill_uploads (
+            id TEXT PRIMARY KEY, agent_group TEXT NOT NULL, created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL, filename TEXT NOT NULL, pack_id TEXT NOT NULL,
+            comparison_json TEXT NOT NULL DEFAULT '{}', job_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS jira_skill_updates (
+            id TEXT PRIMARY KEY, target TEXT NOT NULL, agent_group TEXT NOT NULL,
+            backend TEXT NOT NULL, connection_id TEXT NOT NULL, before_id TEXT NOT NULL,
+            after_id TEXT NOT NULL, status TEXT NOT NULL, created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_skill_update_active ON jira_skill_updates(target) WHERE status='updating';
+        CREATE TABLE IF NOT EXISTS jira_skill_candidates (
+            id TEXT PRIMARY KEY, job_id TEXT NOT NULL, agent_group TEXT NOT NULL,
+            proposals_json TEXT NOT NULL, pack_json TEXT NOT NULL,
+            created_by TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+    ''')
+    conn.execute("""CREATE TABLE IF NOT EXISTS jira_review_defaults (
+        agent_group TEXT NOT NULL, purpose TEXT NOT NULL, config_json TEXT NOT NULL,
+        revision INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(agent_group, purpose))""")
+    _ensure_column(conn, "jira_learning_jobs", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "jira_skill_updates", "candidate_id", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "jira_skill_updates", "target_name", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_learning_proposals", "patch_text", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_learning_proposals", "turn_id", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_learning_proposals", "material_gaps_json", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "jira_learning_proposals", "evidence_notes_json", "TEXT NOT NULL DEFAULT '[]'")
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_jira_learning_revision "
         "ON jira_learning_jobs(revision_of_proposal_id) WHERE revision_of_proposal_id != ''"

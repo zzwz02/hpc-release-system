@@ -8,9 +8,8 @@ from app.db.connection import transaction
 from app.domain import jira_learning as domain
 from app.integrations import knowledge_repository as knowledge
 from app.repositories import jira_learning_repo as repo
-from app.repositories.base import new_id
 from app.services import jira_learning_service as learning, jira_testing_batches as testing
-from app.timeutil import beijing_timestamp
+from app.services import jira_skill_sources
 
 
 def selected(conn, job_id, ids, statuses=('approved',)):
@@ -43,20 +42,20 @@ def selected(conn, job_id, ids, statuses=('approved',)):
 
 def export(job_id, ids):
     with learning._db() as conn:
-        job, proposals, files, config = selected(conn, job_id, ids)
-    current = knowledge.snapshot(config.repository_ref)
+        job, proposals, files, config = selected(conn, job_id, ids, ('approved', 'published'))
+    current = jira_skill_sources.current(job, config.repository_ref)
     for proposal in proposals:
         learning._baseline(proposal, config.repository_ref, current)
     if any(current['hashes'].get(f['path']) != f['base_hash'] for f in files):
         raise ApiError(409, '目标文件已更新，请核对实际提交后登记入库或重新整理')
     base = proposals[0]['base_commit']
     manifest = {'job_id': job_id, 'title': job['title'], 'issue_keys': job['issue_keys'],
-                'base_commit': base, 'repository_ref': config.repository_ref,
-                'proposals': [{k: p[k] for k in ('id', 'version', 'title', 'evidence_ids', 'applicability', 'validation')} for p in proposals],
+                'base_commit': base, 'repository_ref': current['ref'], 'repository': current.get('source'),
+                'proposals': [{k: p[k] for k in ('id', 'version', 'title', 'evidence_ids', 'evidence_notes', 'applicability', 'validation')} for p in proposals],
                 'files': {f['path']: f['base_hash'] for f in files}}
     instructions = f'''# {job['title']}
 
-仓库：jira_agent_skill，基线：`{base}`。
+仓库：{(current.get('source') or {}).get('url', 'jira_agent_skill')}，基线：`{base}`。
 
 在干净的工作分支核对基线后执行：
 
@@ -69,6 +68,14 @@ git apply changes.patch
 
 人工提交后可统一登记提交 SHA；登记会核对正式分支和文件内容。若实际修改与提案不同，先按实际内容重新审核。
 '''
+    if (current.get('source') or {}).get('kind') == 'upload':
+        instructions = f'''# {job['title']}
+
+基线：上传包 {current['source']['name']}（SHA256：{current['source']['pack_id']}）。
+
+在工程师维护的仓库中核对上传基线，执行 `git apply --check changes.patch` 后再应用。
+结合 manifest.json 审核并测试，人工完成提交。网站的提交登记仅作记录，不会访问 Git 验证。
+'''+ '\n'
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('changes.patch', ''.join(p['patch_text'] for p in proposals))
@@ -82,7 +89,14 @@ def publish(user, job_id, ids, commit, note):
         raise ValueError('请输入有效提交哈希和简短备注')
     with learning._db() as conn:
         job, proposals, files, config = selected(conn, job_id, ids)
-        resolved = knowledge.verify_commit(commit.strip(), config.repository_ref, files, proposals[0]['base_commit'])
+        source = jira_skill_sources.frozen(job)
+        if source and source.get('kind') == 'upload':
+            # Human record only: the website has no Git credentials or checkout.
+            resolved = commit.strip()
+            note = '人工登记，未访问 Git 核验。' + note
+        else:
+            ref = 'refs/heads/' + source['branch'] if source else config.repository_ref
+            resolved = knowledge.verify_commit(commit.strip(), ref, files, proposals[0]['base_commit'], source=source)
         with transaction(conn):
             conn.execute('UPDATE jira_learning_jobs SET id=id WHERE 0')
             selected(conn, job_id, ids)
@@ -99,8 +113,7 @@ def link_validation(user, job_id, ids, suite_id, purpose, note):
     with learning._db() as conn, transaction(conn):
         conn.execute('UPDATE jira_learning_jobs SET id=id WHERE 0')
         selected(conn, job_id, ids, ('approved', 'published'))
-        conn.execute('INSERT INTO jira_learning_validations VALUES(?,?,?,?,?,?,?,?)',
-                     (new_id('jlv'), job_id, suite_id, json.dumps(ids), purpose, note.strip(), user['username'], beijing_timestamp()))
+        repo.add_validation(conn, job_id, suite_id, ids, purpose, note.strip(), user['username'])
     return {'validations': validations(job_id)}
 
 
@@ -128,9 +141,11 @@ def validations(job_id):
             row['proposal_ids'] = json.loads(row.pop('proposal_ids_json'))
             proposals = [repo.get_proposal(conn, pid) for pid in row['proposal_ids']]
             row['superseded'] = any(p['superseded_by'] for p in proposals)
-            base = knowledge.snapshot(proposals[0]['base_commit'], complete=True)['files']
-            expected = knowledge.hashes({**base, **{f['path']: f['updated_text'] for p in proposals for f in p['files']}})
-            expected = {k: v for k, v in expected.items() if k.startswith(knowledge.PREFIX)}
+            source = jira_skill_sources.for_job(job_id)
+            snapshot = knowledge.snapshot(proposals[0]['base_commit'], complete=True, source=source)
+            snapshot['files'].update({f['path']: f['updated_text'] for p in proposals for f in p['files']})
+            packaged = knowledge.package(snapshot)
+            expected = packaged['hashes']
             suite = testing.detail(row['suite_id'])
             fingerprints = []
             for entry in suite['entries']:
@@ -138,10 +153,12 @@ def validations(job_id):
                     continue
                 batch = conn.execute('SELECT pack_json,config_json FROM jira_test_batches WHERE id=?', (entry['batch_id'],)).fetchone()
                 pack, config = json.loads(batch['pack_json']), json.loads(batch['config_json'])
-                hashes = knowledge.hashes(pack.get('files', {}))
-                hashes = {k: v for k, v in hashes.items() if k.startswith(knowledge.PREFIX)}
+                from app.integrations import knowledge_pack
+                import hashlib
+                hashes = {p: hashlib.sha256(v).hexdigest() for p,v in knowledge_pack.content(pack).items()}
                 fingerprints.append({'case_id': entry['case_id'], 'skill_sha256': config.get('skill_sha256', ''),
-                                     'server': pack.get('server', ''), 'matches': bool(hashes) and hashes == expected})
+                                     'server': pack.get('server', ''), 'matches': bool(hashes) and hashes == expected
+                                     and sorted(pack.get('executable', [])) == sorted(packaged.get('executable', []))})
             row.update(tests=fingerprints, counts=suite['counts'], total=suite['total'], active=suite['active'],
                        matches=bool(fingerprints) and len(fingerprints) == len(suite['entries']) and all(p['matches'] for p in fingerprints))
     return rows

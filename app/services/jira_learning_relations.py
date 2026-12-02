@@ -109,6 +109,11 @@ def combine(user, ids, note='', request_id=''):
                 raise ApiError(409, '只能整理未关闭、未被替代的修改提案，请刷新后重选')
             jobs = {p['job_id']: repo.get_job(conn, p['job_id']) for p in proposals}
             groups = {j['agent_group'] for j in jobs.values()}
+            from app.services import jira_skill_sources
+            sources = [jira_skill_sources.frozen(j) for j in jobs.values()]
+            identities = {json.dumps({k: (s or {}).get(k) for k in ('kind', 'pack_id', 'url', 'branch', 'directory', 'scope')}, sort_keys=True) for s in sources}
+            if len(identities) != 1:
+                raise ApiError(409, '提案的 Skill 基线不同，请分别整理')
             if len(groups) != 1 or next(iter(groups)) not in domain.load_groups():
                 raise ApiError(409, '请选择同一已配置分析组的提案')
             if any(j['status'] in ('queued', 'collecting', 'running') or j['cancel_requested'] or j['phase'] == 'recovering' for j in jobs.values()):
@@ -121,9 +126,12 @@ def combine(user, ids, note='', request_id=''):
             selected = copy.deepcopy(proposals)
             for proposal in selected:
                 proposal['evidence_ids'] = [proposal['job_id'] + ':' + sid for sid in proposal['evidence_ids']]
+                for citation in proposal.get('evidence_notes', []):
+                    citation['source_id'] = proposal['job_id'] + ':' + citation['source_id']
             job = repo.create_job(conn, next(iter(cases)), next(iter(groups)), user['username'], issue_keys=list(cases),
                 title=f"提案整理 · {proposals[0]['title']}"[:160], instructions='一起整理所选提案。' + note.strip(),
-                repository_only=all(j['repository_only'] for j in jobs.values()), request_id=request_id, request_hash=fingerprint)
+                repository_only=all(j['repository_only'] for j in jobs.values()), request_id=request_id, request_hash=fingerprint,
+                repository_source=sources[0])
             archive = LearningArchive(settings.jira_agent_data_dir / 'learning' / job['id'])
             archive.initialize([c['issue'] for c in cases.values()])
             source = archive.bundle() | {'combination': selected, 'knowledge_pending': True,

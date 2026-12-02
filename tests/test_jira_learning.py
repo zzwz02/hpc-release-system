@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
+from tests.learning_helpers import uploaded_baseline
 from app.db.connection import transaction
 from app.db.jira_agent_connection import connect_jira_agent, reset_jira_agent_init_state
 from app.deps import require_login
@@ -99,6 +100,14 @@ def test_proposal_requires_existing_independent_evidence(tmp_path: Path):
     assert result["patch_text"].startswith("diff --git a/modules/problem-analysis/SKILL.md")
     assert "+补充：核对具体 kernel。" in result["patch_text"]
     assert "updated_text" not in result
+    assert result['evidence_notes'] == []  # Earlier outputs remain readable.
+    proposal['evidence_notes'] = [{'source_id': 'jira:description', 'reason': '原始记录支持核对具体 kernel。'}]
+    assert jira_learning.validate_proposals(json.dumps({'proposals': [proposal]}), source, snapshot)[0]['evidence_notes'] == proposal['evidence_notes']
+    for notes in ([{'source_id': 'jira:comment:101', 'reason': '未引用的来源'}],
+                  [{'source_id': 'jira:description', 'reason': ''}], proposal['evidence_notes'] * 2):
+        invalid = {**proposal, 'evidence_notes': notes}
+        with pytest.raises(ValueError, match='证据引用说明'):
+            jira_learning.validate_proposals(json.dumps({'proposals': [invalid]}), source, snapshot)
     target = tmp_path / "modules/problem-analysis/SKILL.md"
     target.parent.mkdir(parents=True)
     target.write_text(snapshot["modules/problem-analysis/SKILL.md"])
@@ -124,6 +133,7 @@ def test_review_and_manual_publication_are_separate_database_actions(conn):
             "target_path": "modules/problem-analysis/SKILL.md",
             "proposed_text": "核对对照条件", "applicability": "特定版本",
             "evidence_ids": ["jira:comment:102"], "limitations": "",
+            "evidence_notes": [{'source_id': 'jira:comment:102', 'reason': '人工复测确认了对照条件。'}],
             "validation": "复查原案",
         }])
     proposal = jira_learning_repo.list_proposals(conn, job["id"])[0]
@@ -138,6 +148,7 @@ def test_review_and_manual_publication_are_separate_database_actions(conn):
     published = jira_learning_repo.get_proposal(conn, proposal["id"])
     assert published["status"] == "published"
     assert published["published_commit"] == "8b5e1f3"
+    assert published['evidence_notes'] == [{'source_id': 'jira:comment:102', 'reason': '人工复测确认了对照条件。'}]
     assert [row["decision"] for row in jira_learning_repo.list_reviews(conn, proposal["id"])] == [
         "approved", "published",
     ]
@@ -213,13 +224,28 @@ def test_learning_api_exposes_dialogue_and_queues_followup(monkeypatch, tmp_path
 def test_learning_runner_ignores_current_components_and_stages_proposals(monkeypatch, tmp_path: Path, knowledge):
     """Exercise the queue without restricting execution by the Jira current component."""
     import asyncio
+    import base64
 
     from app.integrations import jira
     from app.services import jira_learning_runner
     from tests import test_jira_agent as local_server
 
     from tests.test_jira_learning_joint import Learner
-    fake = Learner().start()
+
+    class FilesystemLearner(Learner):
+        def _result(self, ws, method, params):
+            if method in ('fs/createDirectory', 'fs/writeFile'):
+                path = tmp_path / 'remote' / params['path'].lstrip('/')
+                try:
+                    if method == 'fs/createDirectory':
+                        path.mkdir(parents=params.get('recursive', False), exist_ok=True)
+                    else:
+                        path.write_bytes(base64.b64decode(params['dataBase64']))
+                except OSError as exc:
+                    return None, {'code': -32000, 'message': str(exc)}
+            return super()._result(ws, method, params)
+
+    fake = FilesystemLearner().start()
     jira_api = local_server.FakeJira()
     analysis_conf = tmp_path / "release_system.conf"
     analysis_conf.write_text(
@@ -270,6 +296,9 @@ def test_learning_runner_ignores_current_components_and_stages_proposals(monkeyp
         schema = fake.params("turn/start")[0]["outputSchema"]
         assert schema["properties"]["proposals"]["items"]["properties"]["kind"]["enum"] == ["do_not_publish", "new_skill", "skill_update"]
         assert "/learning/workspaces/" + work["job"]["id"] + "/source.json" in fake.files
+        skill = Path('.agents/skills/jira-knowledge-curator/SKILL.md')
+        workspace = tmp_path / 'remote/learning/workspaces' / completed['id']
+        assert (workspace / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'deploy/jira-learning/pack' / skill).read_bytes()
 
         followup = jira_learning_service.send_message(
             {"username": "carol", "role": "RM"}, completed["id"], "缩小到已验证版本"
@@ -405,6 +434,8 @@ def test_gerrit_changes_are_indexed_then_read_on_demand(monkeypatch, tmp_path):
 
 
 def test_batch_jql_creates_one_joint_job(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(settings, "jira_agent_data_dir", tmp_path / "data")
+    monkeypatch.setattr(settings, "jira_learning_repo_root", tmp_path / "knowledge")
     db = tmp_path / "learning.db"
     analysis = tmp_path / "release_system.conf"
     analysis.write_text(
@@ -432,13 +463,13 @@ def test_batch_jql_creates_one_joint_job(monkeypatch, tmp_path: Path):
     try:
         selected = [item['key'] for item in jira_learning_service.preview_issues('project = MC3')['issues']]
         first = jira_learning_service.create_job(
-            {"username": "rm", "role": "RM"}, "HPC", selected
+            {"username": "rm", "role": "RM"}, "HPC", selected, **uploaded_baseline()
         )
         assert set(first) == {"job", "reused"}
         assert first["job"]["issue_keys"] == ["MC3-11", "MC3-12", "OTHER-1"]
         assert first["reused"] is False
         second = jira_learning_service.create_job(
-            {"username": "rm", "role": "RM"}, "HPC", selected
+            {"username": "rm", "role": "RM"}, "HPC", selected, **uploaded_baseline()
         )
         assert set(second) == {"job", "reused"}
         assert second["job"]["id"] != first["job"]["id"]
@@ -448,6 +479,8 @@ def test_batch_jql_creates_one_joint_job(monkeypatch, tmp_path: Path):
 
 
 def test_selected_handled_issues_do_not_depend_on_current_components(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(settings, "jira_agent_data_dir", tmp_path / "data")
+    monkeypatch.setattr(settings, "jira_learning_repo_root", tmp_path / "knowledge")
     db = tmp_path / "learning.db"
     analysis = tmp_path / "release_system.conf"
     analysis.write_text(
@@ -500,11 +533,11 @@ def test_selected_handled_issues_do_not_depend_on_current_components(monkeypatch
         result = jira_learning_service.create_job(
             {"username": "rm", "role": "RM"},
             "HPC",
-            ["mc3-21", "MC3-22", "MC3-21"],
+            ["mc3-21", "MC3-22", "MC3-21"], **uploaded_baseline(),
         )
         assert set(result) == {"job", "reused"}
         assert result["job"]["issue_keys"] == ["MC3-21", "MC3-22"]
-        historical = jira_learning_service.create_job({"username": "rm", "role": "RM"}, "HPC", ["OTHER-1"])
+        historical = jira_learning_service.create_job({"username": "rm", "role": "RM"}, "HPC", ["OTHER-1"], **uploaded_baseline())
         assert historical["job"]["issue_key"] == "OTHER-1"
     finally:
         reset_jira_agent_init_state()

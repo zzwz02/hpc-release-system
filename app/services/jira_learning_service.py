@@ -31,6 +31,8 @@ def _job_view(job: dict) -> dict:
     result = {key: value for key, value in job.items() if key not in (
         'source_path', 'source_sha256', 'thread_id', 'codex_turn_id', 'revision_feedback_json',
         'revision_of_proposal_id', 'knowledge_sha256', 'request_id', 'request_hash')}
+    result.pop('repository_json', None)
+    result['baseline_kind'] = json.loads(job.get('repository_json') or '{}').get('kind', 'git')
     result.update(source_available=bool(job['source_path']),
                   can_message=bool(job['source_path'] and job['thread_id'] and not job.get('cancel_requested') and job.get('phase') != 'recovering'))
     if job.get('cancelled_at'):
@@ -91,12 +93,14 @@ def _keys(keys: list[str]) -> list[str]:
 
 async def list_issues(user: dict, group: str) -> dict:
     from app.services import jira_agent_service
+    from app.services.jira_skill_updates import proposal_updates
     handled = await jira_agent_service.list_handled_issues(user)
     conn = _db()
     try:
         historical = repo.list_issues(conn, group)
         # All latest issue states are returned; task history itself is paginated.
-        jobs = repo.issue_overview(conn, group)
+        updates = proposal_updates(conn, group=group)
+        jobs = repo.issue_overview(conn, group, updated=[pid for pid, rows in updates.items() if any(r['current'] for r in rows)])
     finally:
         conn.close()
     issues = {item['key']: item | {'learning_origin': 'handled'} for item in handled['issues']}
@@ -121,15 +125,20 @@ async def list_issues(user: dict, group: str) -> dict:
 
 def create_job(user: dict, group: str, issue_keys: list[str],
                 instructions: str = '', repository_only: bool = False,
-                title: str = '', request_id: str = '') -> dict:
+                title: str = '', request_id: str = '', upload_id: str = '',
+                comparison_id: str = '', baseline_choice: str = '', parent_job_id: str = '') -> dict:
     if len(instructions) > 20000 or len(title) > 160 or len(request_id) > 100:
         raise ValueError('标题、整理要求或请求标识过长')
     if not settings.jira_learning_runner_enabled:
         raise ApiError(503, '知识学习队列尚未启用')
     if group not in domain.load_groups():
         raise ApiError(409, '未配置该组独立学习服务')
+    from app.services import jira_skill_sources
+    from app.services import jira_skill_packages
+    if not upload_id:
+        raise ApiError(409, '每次开始学习前，请上传当前 Skill ZIP 并比对')
     selected = _keys(issue_keys)
-    fingerprint = hashlib.sha256(json.dumps([sorted(selected), group, instructions.strip(), repository_only, title.strip()], ensure_ascii=False).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps([sorted(selected), group, instructions.strip(), repository_only, title.strip(), upload_id, comparison_id, baseline_choice, parent_job_id], ensure_ascii=False).encode()).hexdigest()
     conn = _db()
     try:
         # The caller's request token deduplicates retries, not overlapping Jira membership.
@@ -149,11 +158,18 @@ def create_job(user: dict, group: str, issue_keys: list[str],
             if previous:
                 job = previous
             else:
+                if parent_job_id:
+                    parent = _editable(conn, parent_job_id)
+                    if parent['agent_group'] != group or set(parent['issue_keys']) != set(selected) or parent['status'] in ('queued', 'collecting', 'running'):
+                        raise ApiError(409, '原任务仍在执行或所选 Jira 不一致，无法重新学习')
+                source = jira_skill_packages.freeze(conn, user, group, upload_id, comparison_id, baseline_choice)
                 for key in selected:
                     repo.add_issue(conn, allowed[key], group, user['username'])
                 job = repo.create_job(conn, selected[0], group, user['username'], issue_keys=selected,
                                       instructions=instructions, repository_only=repository_only,
-                                      title=title.strip(), request_id=request_id, request_hash=fingerprint)
+                                      title=title.strip(), request_id=request_id, request_hash=fingerprint,
+                                      repository_source=source, parent_job_id=parent_job_id)
+                conn.execute('UPDATE jira_skill_uploads SET job_id=? WHERE id=?', (job['id'], upload_id))
     finally:
         conn.close()
     runner.wake()
@@ -161,9 +177,12 @@ def create_job(user: dict, group: str, issue_keys: list[str],
 
 
 def list_jobs(group: str = '', limit: int = 50, offset: int = 0, issue_key: str = '') -> list[dict]:
+    from app.services.jira_skill_updates import proposal_updates
     conn = _db()
     try:
-        return [_job_view(job) for job in repo.list_jobs(conn, group, limit, offset, issue_key)]
+        updates = proposal_updates(conn, group=group)
+        return [_job_view(job) for job in repo.list_jobs(conn, group, limit, offset, issue_key,
+            updated=[pid for pid, rows in updates.items() if any(r['current'] for r in rows)])]
     finally:
         conn.close()
 
@@ -178,6 +197,10 @@ def get_job(job_id: str, after: int = 0) -> dict:
         replaced = repo.successor(conn, job_id)
         turns = repo.list_turns(conn, job_id)
         proposals = repo.list_proposals(conn, job_id)
+        from app.services.jira_skill_updates import proposal_updates
+        updates = proposal_updates(conn, job_id)
+        for proposal in proposals:
+            proposal['service_updates'] = updates.get(proposal['id'], [])
         pending = [p for p in proposals if p['status'] in ('pending', 'approved') and not p['superseded_by'] and p['kind'] in {'skill_update', 'new_skill'}]
         related = relations.candidates(conn, job['agent_group']) if pending else []
         for proposal in proposals:
@@ -187,7 +210,8 @@ def get_job(job_id: str, after: int = 0) -> dict:
                 config = domain.load_groups().get(job['agent_group'])
                 if not config:
                     raise ValueError('未配置学习服务正式分支')
-                current = knowledge.snapshot(config.repository_ref)
+                from app.services import jira_skill_sources
+                current = jira_skill_sources.current(job, config.repository_ref)
                 for proposal in pending:
                     try:
                         _baseline(proposal, config.repository_ref, current)
@@ -316,7 +340,11 @@ async def material_read(job_id: str, source_id: str, offset=0, limit=12000) -> d
 def _baseline(proposal: dict, ref: str, current: dict | None = None) -> None:
     if not proposal['base_commit'] or not proposal['files']:
         raise ApiError(409, '旧提案没有文件基线，请重新整理后审核')
-    current = current if current is not None else knowledge.snapshot(ref)
+    if current is None:
+        from app.services import jira_skill_sources
+        with _db() as conn:
+            job = repo.get_job(conn, proposal['job_id'])
+        current = jira_skill_sources.current(job, ref)
     expected = proposal['dependencies'] | {f['path']: f['base_hash'] for f in proposal['files']}
     proposed = knowledge.hashes({f['path']: f['updated_text'] for f in proposal['files']})
     changed = [path for path, digest in expected.items() if current['hashes'].get(path) != digest
@@ -416,33 +444,6 @@ def retry(user: dict, job_id: str, repository_only: bool = False) -> dict:
     return result
 
 
-def refresh(user: dict, job_id: str) -> dict:
-    conn = _db()
-    try:
-        with transaction(conn):
-            conn.execute('UPDATE jira_learning_jobs SET id=id WHERE 0')
-            job = _editable(conn, job_id)
-            if job['status'] in ('queued', 'collecting', 'running'):
-                raise ApiError(409, '请等待当前学习结束再刷新材料')
-            result = repo.create_job(conn, job['issue_key'], job['agent_group'], user['username'], parent_job_id=job_id,
-                                     repository_only=bool(job['repository_only']), instructions=repo.list_turns(conn, job_id)[0]['input_text'],
-                                     issue_keys=job['issue_keys'], title=job['title'])
-            source = source_summary(job_id) if job['source_path'] else {}
-            if source.get('combination'):
-                source.pop('knowledge_snapshot', None)
-                source['knowledge_pending'] = True
-                archive = LearningArchive(settings.jira_agent_data_dir / 'learning' / result['id'])
-                archive.initialize([c['issue'] for c in source['cases']])
-                source.update(archive.bundle())
-                source['imports'] = source.get('imports') or [{'job_id': job_id, 'prefix': ''}]
-                repo.update_job(conn, result['id'], **snapshots.write(result['id'], source))
-                result = repo.get_job(conn, result['id'])
-    finally:
-        conn.close()
-    runner.wake()
-    return {'job': _job_view(result)}
-
-
 def publication_revision(user: dict, proposal_id: str, commit: str, note: str) -> dict:
     """Stage the actual committed text for a fresh review; never inherit approval."""
     if not _COMMIT.fullmatch(commit.strip()) or not note.strip() or len(note) > 4000:
@@ -456,17 +457,22 @@ def publication_revision(user: dict, proposal_id: str, commit: str, note: str) -
         config = domain.load_groups().get(job['agent_group'])
         if not config or not proposal['base_commit'] or not proposal['files']:
             raise ApiError(409, '缺少正式分支或文件基线')
-        resolved = knowledge.resolve(commit.strip())
-        if resolved not in set(knowledge.git('rev-list', knowledge.resolve(config.repository_ref)).splitlines()):
+        from app.services import jira_skill_sources
+        source = jira_skill_sources.frozen(job)
+        if source and source.get('kind') == 'upload':
+            raise ApiError(409, '本任务使用上传基线，请上传调整后的 Skill 包重新学习和审核')
+        ref = 'refs/heads/' + source['branch'] if source else config.repository_ref
+        resolved = knowledge.resolve(commit.strip(), source=source)
+        if resolved not in set(knowledge.git('rev-list', knowledge.resolve(ref, source=source), source=source).splitlines()):
             raise ApiError(409, '提交不在正式分支上')
-        actual = knowledge.snapshot(resolved)['files']
-        baseline = knowledge.snapshot(proposal['base_commit'])['files']
+        actual = knowledge.snapshot(resolved, source=source)['files']
+        baseline = knowledge.snapshot(proposal['base_commit'], source=source)['files']
         paths = [f['path'] for f in proposal['files']]
         if any(path not in actual for path in paths):
             raise ApiError(409, '实际提交删除了目标文件，请人工检查')
         if all(actual[path] == f['updated_text'] for path, f in zip(paths, proposal['files'])):
             raise ApiError(409, '实际内容与已审核提案一致，可以直接登记入库')
-        raw = {key: proposal[key] for key in ('kind', 'title', 'summary', 'proposed_text', 'applicability', 'evidence_ids', 'limitations', 'validation')}
+        raw = {key: proposal[key] for key in ('kind', 'title', 'summary', 'proposed_text', 'applicability', 'evidence_ids', 'evidence_notes', 'limitations', 'validation')}
         raw.update(files=[{'path': path, 'updated_text': actual[path]} for path in paths],
                    previous_id=proposal_id, dependencies=list(proposal['dependencies']),
                    summary='按实际提交 ' + resolved[:12] + ' 重新审核：' + note.strip())

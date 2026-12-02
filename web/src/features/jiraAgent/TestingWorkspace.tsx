@@ -10,6 +10,7 @@ import { TestingEvaluation } from "./TestingEvaluation";
 import { TestingRecords } from "./TestingRecords";
 import { TestingMetrics } from "./TestingMetrics";
 import { TestingImport } from "./TestingImport";
+import { getSkillCandidate } from "./jiraLearningApi";
 import { ConversationBody } from "./JiraAgentPage";
 import { MachineChoice } from "./MachineChoice";
 import { ModelChoice, type ModelSelection } from "./ModelChoice";
@@ -35,6 +36,8 @@ export function TestingWorkspace() {
   const imported = params.get("import") ?? "";
   const selected = params.get("run") ?? "";
   const identity = `${user?.username}:${user?.role}`;
+  const candidateId = params.get("candidate") || "";
+  const candidate = useQuery({ queryKey: ["skill-candidate", identity, candidateId], queryFn: () => getSkillCandidate(candidateId), enabled: !!candidateId });
   const options = useQuery({ queryKey: ["jira-testing", identity, "cases"], queryFn: listTestCases });
   const detail = useQuery({ queryKey: ["jira-testing", identity, id], queryFn: () => getTestCase(id), enabled: !!id });
   const suites = useQuery({ queryKey: ["jira-testing", identity, "suites"], queryFn: listTestSuites,
@@ -60,7 +63,7 @@ export function TestingWorkspace() {
   const [selection, setSelection] = useState<ModelSelection>({});
   const [reviews, setReviews] = useState<Record<string, ReviewDraft>>({});
   const [folds, setFolds] = useState<Record<string, boolean>>({});
-  const group = options.data?.groups.find((item) => item.name === groupName) ?? options.data?.groups[0];
+  const group = options.data?.groups.find((item) => item.name === (candidate.data?.agent_group || groupName)) ?? options.data?.groups[0];
   const current = detail.data?.versions[0];
   const cases = options.data?.cases ?? [];
   const picked = cases.filter((item) => chosen.includes(item.id));
@@ -82,13 +85,14 @@ export function TestingWorkspace() {
   }, [client, identity, selected]);
 
   function navigate(caseId: string, runId?: string) {
-    setParams({ view: "testing", ...(caseId ? { case: caseId } : {}), ...(runId ? { tab: "records", run: runId } : {}) });
+    setParams({ view: "testing", ...(candidateId ? { candidate: candidateId } : {}), ...(caseId ? { case: caseId } : {}), ...(runId ? { tab: "records", run: runId } : {}) });
     setDraft(null);
   }
   async function start(ids: string[], submission?: ExecutionSubmission) {
+    if (candidateId && !candidate.data) { setFailure("候选 skill 尚未读取成功，请稍后重试。"); return; }
     if (!group || machine === null || submitting.current || !ids.length) return;
     if (!submission && machine.mode === "custom") { pending.current = ids; setUploading(true); return; }
-    const body = { case_ids: ids, agent_group: group.name, ...selection,
+    const body = { case_ids: ids, agent_group: group.name, ...selection, ...(candidateId ? { candidate_id: candidateId } : {}),
       ...(submission ?? { preflight_id: "", request_id: executionRequestId(), acknowledged_issue_ids: [] }) };
     setFailure(""); setBusy(true); submitting.current = true;
     try {
@@ -151,6 +155,13 @@ export function TestingWorkspace() {
       <button className={`btn test-records-button ${!id && !draft ? "active" : ""}`} aria-current={!id && !draft ? "page" : undefined} disabled={!!draft} onClick={() => navigate("")}><History size={16} aria-hidden="true" />测试记录</button>
     </div>
     {failure && <p role="alert" className="jira-agent-warning">{failure}</p>}
+    {candidateId && <div className="panel skill-candidate-banner">
+      <div><strong>验证 Skill 修改</strong>{candidate.data && <p>{candidate.data.proposals.map(p => p.title).join("、")}<span className="muted"> · 基线 {candidate.data.base_commit.slice(0, 12)}</span></p>}
+        {candidate.isPending && <p className="muted">正在读取候选包…</p>}{candidate.isError && <p role="alert">{errorText(candidate.error)}</p>}
+        <p className="muted">勾选用例后开始验证，测试结果会关联到学习提案。</p></div>
+      <button className="btn" onClick={() => setParams({ view: "testing" })}>退出验证</button>
+    </div>}
+    {!candidateId && suite?.candidate_id && <p className="muted">本批次使用候选 Skill。<a href={`/jira-agent?view=testing&candidate=${suite.candidate_id}`}>查看修改并再次验证</a></p>}
     {options.isError && <p role="alert">{errorText(options.error)}</p>}
     {options.data?.builtin_warning && <p role="alert" className="jira-agent-warning">{options.data.builtin_warning}</p>}
     {imported && <TestingImport key={imported} conversation={imported} ready={importedReady} close={() => navigate("")} />}
@@ -178,7 +189,7 @@ export function TestingWorkspace() {
         <div className="test-sidebar-footer">
           {picked.some((item) => !item.criteria?.trim()) && <p className="hint">未设置通过标准的用例可执行，AI 不判断通过。</p>}
           {!!conflicts.length && <p className="hint">{conflicts.length} 个所选用例正在测试，请等待或取消勾选。</p>}
-          <div className="test-start-actions"><button className="test-text-button test-settings-button" disabled={busy} onClick={() => setConfiguring(true)}><SlidersHorizontal size={16} aria-hidden="true" />测试设置</button><button className="btn primary" disabled={busy || !!draft || !picked.length || !group || machine === null || !!conflicts.length} onClick={() => void start(picked.map((item) => item.id))}><Play size={16} aria-hidden="true" />{busy ? "正在提交…" : "开始测试"}</button></div>
+          <div className="test-start-actions"><button className="test-text-button test-settings-button" disabled={busy} onClick={() => setConfiguring(true)}><SlidersHorizontal size={16} aria-hidden="true" />测试设置</button><button className="btn primary" disabled={busy || !!draft || !picked.length || !group || machine === null || !!conflicts.length || (!!candidateId && !candidate.data)} onClick={() => void start(picked.map((item) => item.id))}><Play size={16} aria-hidden="true" />{busy ? "正在提交…" : "开始测试"}</button></div>
         </div>
       </aside>
       <div className="test-main">
@@ -206,7 +217,7 @@ export function TestingWorkspace() {
     </div>
     <TestDialog title="测试设置" open={configuring} close={() => setConfiguring(false)}>
       {configuring && <>
-        {(options.data?.groups.length ?? 0) > 1 && <label>分析组<select aria-label="分析组" value={group?.name ?? ""} onChange={(event) => { setGroupName(event.target.value); setMachine(defaultExecution()); setSelection({}); }}>{options.data?.groups.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}
+        {(options.data?.groups.length ?? 0) > 1 && <label>分析组<select aria-label="分析组" disabled={!!candidateId} value={group?.name ?? ""} onChange={(event) => { setGroupName(event.target.value); setMachine(defaultExecution()); setSelection({}); }}>{options.data?.groups.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}
         {group && <MachineChoice key={group.name} agentGroup={group.name} initialValue={machine ?? undefined} disabled={busy} onChange={setMachine} />}
         {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy || uploading}
           hint="设置应用于下一次提交的整批测试。" />}
@@ -273,7 +284,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
       <p>执行后端：{batch.config.executor_backend === "opencode" ? "OpenCode" : "Codex"} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
       <p>选机方式：{batch.config.execution?.targets.map(t => t.target).join("、") || batch.config.machine || "agent 自动选择机器"}</p>
       {(run.machines_used?.length || run.machine_used) && <p>实际执行机器：{run.machines_used?.join("、") || run.machine_used}</p>}
-      <p>{batch.config.skill_source === "analysis_service" ? "skill 服务快照" : "skill 仓库提交"}：<code>{batch.config.skill_source === "analysis_service" ? batch.config.skill_sha256 : batch.config.skill_commit}</code></p>
+      <p>{batch.config.skill_source === "candidate" ? "候选 skill 快照" : batch.config.skill_source === "analysis_service" ? "skill 服务快照" : "skill 仓库提交"}：<code>{batch.config.skill_commit || batch.config.skill_sha256}</code></p>
       <p>开始：{run.started_at || "—"} · 结束：{run.finished_at || "—"}</p>
       {run.evaluation && <><p>初评模型：{run.evaluation.config.model || "未配置"} / {run.evaluation.config.effort || "—"}</p>
         <p>初评规则：<code>{run.evaluation.config.rule_sha256 || "—"}</code></p><p>评价材料：<code>{run.evaluation.material_hash || "尚未采集"}</code></p></>}

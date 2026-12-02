@@ -73,7 +73,7 @@ def main():
         learner = Learner().start()
         settings.jira_learning_runner_enabled = True
         with (folder / 'runtime.conf').open('a') as config:
-            config.write(f'\n[jira_learning:HPC]\nCODEX_WS_URL={learner.url}\nCODEX_WS_TOKEN={learner.token}\nWORKSPACE_ROOT=/learning/workspaces\nREPOSITORY_REF=refs/heads/main\nMODEL=test-learning\nTURN_TIMEOUT_SECONDS=120\n')
+            config.write(f'\n[jira_learning:HPC]\nCODEX_WS_URL={learner.url}\nCODEX_WS_TOKEN={learner.token}\nWORKSPACE_ROOT=/learning/workspaces\nREPOSITORY_REF=refs/heads/main\nMODEL=test-model\nTURN_TIMEOUT_SECONDS=120\n')
     source = FakeJira()
     if args.learning:
         with connect_jira_agent(settings.jira_agent_database_url) as conn, transaction(conn):
@@ -97,6 +97,7 @@ def main():
         native = NativeServer(native_root)
         local = SimpleNamespace(conf=folder / 'runtime.conf', fake=fake)
         configure(local, native, patch)
+        local.conf.write_text(local.conf.read_text().replace('WORKSPACE_ROOT = /b/workspaces', f'WORKSPACE_ROOT = {fake.pack_root}/workspaces'))
     app = create_app()
     @app.post('/api/_testing/clear-usage/{cid}')
     def clear_usage(cid: str):

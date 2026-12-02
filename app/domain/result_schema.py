@@ -1,8 +1,16 @@
 """Validate the JSON schema subset used by executor result contracts."""
 def check(value, schema, path='$'):
     kind = schema.get('type')
+    if isinstance(kind, list):
+        for option in kind:
+            try:
+                check(value, {**schema, 'type': option}, path)
+                return
+            except ValueError:
+                pass
+        raise ValueError(f'{path}: expected {kind}')
     types = {'object': dict, 'array': list, 'string': str, 'boolean': bool,
-             'integer': int, 'number': (int, float)}
+             'integer': int, 'number': (int, float), 'null': type(None)}
     if kind and (not isinstance(value, types[kind]) or
                  kind in ('integer', 'number') and isinstance(value, bool)):
         raise ValueError(f'{path}: expected {kind}')

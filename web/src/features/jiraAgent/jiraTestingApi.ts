@@ -124,6 +124,7 @@ export interface Evaluation {
   config: { model: string; effort: string; rule_sha256: string };
 }
 export interface TestSuite {
+  candidate_id?: string;
   scores?: { average: number | null; scored: number; total: number };
   id: string; status: string; error: string; created_at: string; active: boolean; total: number; finished: number;
   executor_backend?: string;
@@ -143,7 +144,7 @@ export const resultLabel = (run: TestRun) => {
     + (run.resume_count ? ` · 恢复 ${run.resume_count} 次` : "");
 };
 export const listTestSuites = () => apiGet<{ suites: TestSuite[] }>(`${base}/suites`);
-export const startTestSuite = (body: ExecutionSubmission & ModelSelection & { request_id: string; case_ids: string[]; agent_group: string; machine?: string; ssh_key_session_id?: string }) => apiPost<TestSuite>(`${base}/suites`, body);
+export const startTestSuite = (body: ExecutionSubmission & ModelSelection & { request_id: string; case_ids: string[]; agent_group: string; machine?: string; ssh_key_session_id?: string; candidate_id?: string }) => apiPost<TestSuite>(`${base}/suites`, body);
 export const stopTestSuite = (id: string) => apiPost<TestSuite>(`${base}/suites/${id}/stop`, {});
 export const retryTestSuite = (id: string) => apiPost<TestSuite>(`${base}/suites/${id}/retry`, {});
 export const retryTestEvaluation = (id: string) => apiPost(`${base}/runs/${id}/evaluate`, {});

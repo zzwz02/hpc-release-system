@@ -3,33 +3,39 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { ModelChoice, type ModelSelection } from "../jiraAgent/ModelChoice";
 import { listAgentConnections, listAgentModelDefaults, saveAgentModelDefaults, type AgentModelDefaults } from "../jiraAgent/jiraAgentApi";
+import { ReviewDefaults } from "./ReviewDefaults";
 import { AgentConnections } from "./AgentConnections";
 
 export function JiraAgentDefaults() {
   const { user } = useAuth();
   const query = useQuery({ queryKey: ["jira-agent-model-defaults", user?.username, user?.role],
     queryFn: listAgentModelDefaults, staleTime: 0, refetchOnMount: "always" });
+  const [dirty, setDirty] = useState(false);
+  const [purpose, setPurpose] = useState<"analysis" | "learning" | "evaluation">("analysis");
   const [group, setGroup] = useState("");
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState("");
   const selected = query.data?.groups.find(item => item.agent_group === group) || query.data?.groups[0];
   return <div>
-    <div className="platform-section-heading"><h2>Jira agent</h2><p>设置新对话和新测试使用的默认模型。</p></div>
+    <div className="platform-section-heading"><h2>Jira agent</h2><p>管理执行服务和各类任务的默认模型。</p></div>
+    <div className="jira-purpose-tabs" role="tablist" aria-label="任务类型">{([["analysis", "问题分析"], ["learning", "知识学习"], ["evaluation", "AI 初评"]] as const).map(([id, title]) => <button key={id} role="tab" aria-selected={purpose === id} onClick={() => { if (id !== purpose && (!dirty || window.confirm("设置尚未保存，确定切换？"))) { setDirty(false); setPurpose(id); setNotice(""); } }}>{title}</button>)}</div>
     {query.isPending && <p className="muted">正在读取配置…</p>}
     {query.isError && <div className="platform-error" role="alert">{String(query.error)}
       <button className="btn sm" onClick={() => void query.refetch()}>重试</button></div>}
     {query.data?.groups.length === 0 && <p className="platform-notice">尚未配置 Jira agent 分析组。</p>}
     {notice && <p className="platform-saved" role="status">{notice}</p>}
-    {selected && <DefaultsForm key={`${user?.username}:${selected.agent_group}:${selected.revision}:${version}`}
-      saved={selected} groups={query.data?.groups || []} onGroup={value => { setGroup(value); setNotice(""); }}
+    {purpose !== "analysis" && (query.data?.groups.length || 0) > 1 && <label>分析组 <select value={selected?.agent_group} onChange={event => { if (!dirty || window.confirm("设置尚未保存，确定切换？")) { setDirty(false); setGroup(event.target.value); } }}>{query.data?.groups.map(item => <option key={item.agent_group} value={item.agent_group}>{item.display_name}</option>)}</select></label>}
+    {selected && purpose !== "analysis" && <ReviewDefaults key={`${selected.agent_group}:${purpose}`} group={selected.agent_group} purpose={purpose} onDirty={setDirty} />}
+    {selected && purpose === "analysis" && <DefaultsForm key={`${user?.username}:${selected.agent_group}:${selected.revision}:${version}`}
+      saved={selected} onDirty={setDirty} groups={query.data?.groups || []} onGroup={value => { setGroup(value); setNotice(""); }}
       onReload={async () => { const result = await query.refetch(); if (result.error) throw result.error; setVersion(value => value + 1); }}
       onSaved={() => setNotice("已保存，新任务将使用此配置。")} onEdit={() => setNotice("")} />}
   </div>;
 }
 
-function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit }: {
+function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit, onDirty }: {
   saved: AgentModelDefaults; groups: AgentModelDefaults[]; onGroup: (group: string) => void; onReload: () => Promise<unknown>;
-  onSaved: () => void; onEdit: () => void;
+  onSaved: () => void; onEdit: () => void; onDirty: (dirty: boolean) => void;
 }) {
   const { user } = useAuth();
   const cache = useQueryClient();
@@ -41,6 +47,7 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit }: {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   useEffect(() => {
     if (!dirty) return;
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -90,7 +97,7 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit }: {
               {!connections.data?.connections.some(item => `${item.executor_backend}:${item.connection_id}` === service)
                 && <option value={service}>{connections.isPending ? "加载中…" : "原服务不可用，请重新选择"}</option>}
               {connections.data?.connections.map(item => <option key={item.id} value={`${item.executor_backend}:${item.connection_id}`}>
-                {item.name}{item.connection_id ? " · OpenCode" : ""}</option>)}
+                {item.name}{item.connection_id ? ` · ${item.executor_backend === "codex" ? "Codex" : "OpenCode"}` : ""}</option>)}
             </select></label>} />
       </div>
     </div>

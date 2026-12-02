@@ -1,4 +1,6 @@
 """Read a consistent project skill snapshot from the analysis app-server."""
+import asyncio
+import base64
 import json
 import posixpath
 
@@ -8,9 +10,10 @@ from app.timeutil import beijing_timestamp
 
 # A fixed read-only command. No user input is interpolated into executable text.
 _READ_PACK = r'''
-import json, pathlib, sys
+import base64, json, pathlib, sys
 root = pathlib.Path(sys.argv[1]).resolve()
-complete = sys.argv[2] == 'complete'
+archive = sys.argv[2] == 'archive'
+complete = sys.argv[2] != 'reference'
 # Sites may link both entry points to the same shared knowledge pack.
 # Resolve that whole pack; individual resource symlinks remain unsupported.
 if (root / 'AGENTS.md').is_symlink() and (root / '.agents').is_symlink():
@@ -21,10 +24,13 @@ if (root / 'AGENTS.md').is_symlink() and (root / '.agents').is_symlink():
 def read():
     files = {}
     executable = []
+    modes = {}
     size = 0
     paths = [root / 'AGENTS.md'] + sorted((root / '.agents/skills').rglob('*'))
     for path in paths:
         if '__pycache__' in path.parts or path.suffix == '.pyc':
+            continue
+        if archive and ('.git' in path.parts or path.name in ('.env', 'auth.json')):
             continue
         if path.is_symlink():
             if complete:
@@ -38,34 +44,37 @@ def read():
         size += len(data)
         if len(data) > 524288 or size > 8388608:
             raise RuntimeError('knowledge pack too large')
-        files[path.relative_to(root).as_posix()] = data.decode('utf-8')
+        name = path.relative_to(root).as_posix()
+        files[name] = base64.b64encode(data).decode('ascii') if archive else data.decode('utf-8')
+        if archive:
+            modes[name] = path.stat().st_mode & 0o777
         if path.stat().st_mode & 0o111:
             executable.append(path.relative_to(root).as_posix())
-    return files, executable
+    return files, executable, modes
 for attempt in range(3):
     first = read()
     second = read()
     if first == second:
         version = root / '.skill-version.json'
         metadata = json.loads(version.read_text()) if version.is_file() and not version.is_symlink() else {}
-        print(json.dumps({'files': first[0], 'executable': first[1], 'deployed_commit': metadata.get('commit', '')}, ensure_ascii=False))
+        print(json.dumps({'files': first[0], 'executable': first[1], 'modes': first[2], 'deployed_commit': metadata.get('commit', ''), 'root': str(root)}, ensure_ascii=False))
         break
 else:
     raise RuntimeError('knowledge pack changed during collection')
 '''
 
 
-async def capture(config, *, complete: bool = False) -> dict:
+async def _read(config, mode):
     root = posixpath.dirname(config.workspace_root.rstrip('/'))
     async with jira_executor.create_client(config, client_name='knowledge_snapshot') as client:
         # The script already limits pack size; the server's default output cap
         # can truncate a valid snapshot before its JSON has finished.
         result = await client.request('command/exec', {
-            'command': ['python3', '-c', _READ_PACK, root, 'complete' if complete else 'reference'],
+            'command': ['python3', '-c', _READ_PACK, root, mode],
             'timeoutMs': 30000, 'disableOutputCap': True,
         }, timeout=60)
     if result.get('exitCode') != 0:
-        if complete:
+        if mode != 'reference':
             raise ValueError('分析服务 skill 采集失败，请重试')
         raise ValueError('分析服务 skill 采集失败；可重试或明确选择仅参考仓库版本')
     try:
@@ -75,12 +84,28 @@ async def capture(config, *, complete: bool = False) -> dict:
     files = data.get('files') or {}
     if 'AGENTS.md' not in files or repository.PREFIX + 'SKILL.md' not in files:
         raise ValueError('分析服务返回的知识包不完整')
-    if any(not repository.allowed(path, complete=complete) for path in files):
+    if any(not repository.allowed(path, complete=mode != 'reference') for path in files):
         raise ValueError('分析服务返回了知识目录以外的文件')
     executable = data.get('executable', [])
     if any(path not in files for path in executable):
         raise ValueError('分析服务返回的脚本路径无效')
+    return data
+
+
+async def capture(config, *, complete: bool = False) -> dict:
+    if complete:
+        from app.integrations import knowledge_pack
+        data = await _read(config, 'archive')
+        pack = knowledge_pack.from_bytes({p: base64.b64decode(v, validate=True) for p, v in data['files'].items()}, data['modes'])
+        return {**pack, 'server': config.endpoint, 'captured_at': beijing_timestamp(), 'deployed_commit': data.get('deployed_commit', '')}
+    data = await _read(config, 'reference')
+    files = data['files']
     return {
-        'executable': executable, 'files': files, 'hashes': repository.hashes(files), 'server': config.endpoint,
+        'executable': data.get('executable', []), 'files': files, 'hashes': repository.hashes(files), 'server': config.endpoint,
         'captured_at': beijing_timestamp(), 'deployed_commit': data.get('deployed_commit') or '',
     }
+
+
+async def download(config) -> bytes:
+    from app.integrations import knowledge_pack
+    return await asyncio.to_thread(knowledge_pack.download, await capture(config, complete=True))

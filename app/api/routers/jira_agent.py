@@ -10,7 +10,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from app.deps import require_tab_access
@@ -76,6 +76,8 @@ class ModelDefaultsBody(BaseModel):
 
 
 class ConnectionBody(BaseModel):
+    executor_backend: Literal['codex', 'opencode'] = 'opencode'
+    purpose: Literal['analysis', 'review'] = 'analysis'
     name: str = Field(max_length=80)
     url: str = Field(max_length=2048)
     token: SecretStr = SecretStr('')
@@ -87,6 +89,16 @@ class ConnectionBody(BaseModel):
 
     def values(self):
         return {**self.model_dump(exclude={'token'}), 'token': self.token.get_secret_value()}
+
+
+class ReviewDefaultsBody(BaseModel):
+    backend: Literal['codex', 'opencode']
+    connection_id: str = Field(max_length=80)
+    model_provider: str = Field(default='', max_length=200)
+    model: str = Field(max_length=200)
+    effort: str = Field(default='', max_length=100)
+    timeout: int = Field(default=3600, ge=60, le=144000)
+    revision: int = Field(ge=0)
 
 
 class KeySessionBody(BaseModel):
@@ -162,8 +174,17 @@ async def models(group: str, executor_backend: str = '', conversation_id: str = 
 
 
 @router.get('/connections/{group}')
-def connection_list(group: str, user: dict = Depends(require_jira_agent_access)) -> dict:
-    return connections.list_connections(user, group)
+def connection_list(group: str, purpose: Literal['analysis', 'review'] = 'analysis', user: dict = Depends(require_jira_agent_access)) -> dict:
+    return connections.list_connections(user, group, purpose)
+
+
+@router.get('/connections/{group}/skill.zip')
+async def download_skill(group: str, executor_backend: Literal['codex', 'opencode'],
+                         connection_id: str = '', user: dict = Depends(require_jira_agent_access)):
+    data = await connections.download_skill(user, group, executor_backend, connection_id)
+    return Response(data, media_type='application/zip', headers={
+        'Content-Disposition': 'attachment; filename="skill-current.zip"', 'Cache-Control': 'no-store',
+    })
 
 
 @router.post('/connections/{group}/check')
@@ -181,6 +202,25 @@ async def add_connection(group: str, body: ConnectionBody, user: dict = Depends(
 async def update_connection(group: str, connection_id: str, body: ConnectionBody,
                             user: dict = Depends(require_jira_agent_access)) -> dict:
     return await connections.save(user, group, body.values(), connection_id)
+
+
+@router.get('/review-settings/{group}/models')
+async def review_models(group: str, connection_id: str, user: dict = Depends(require_jira_agent_access)):
+    from app.services import jira_review_settings
+    return await jira_review_settings.catalog(user, group, connection_id)
+
+
+@router.get('/review-settings/{group}/{purpose}')
+def review_settings(group: str, purpose: Literal['learning', 'evaluation'], user: dict = Depends(require_jira_agent_access)):
+    from app.services import jira_review_settings
+    return jira_review_settings.view(user, group, purpose)
+
+
+@router.put('/review-settings/{group}/{purpose}')
+async def save_review_settings(group: str, purpose: Literal['learning', 'evaluation'], body: ReviewDefaultsBody,
+                               user: dict = Depends(require_jira_agent_access)):
+    from app.services import jira_review_settings
+    return await jira_review_settings.save(user, group, purpose, body.model_dump())
 
 
 @router.get('/executors')

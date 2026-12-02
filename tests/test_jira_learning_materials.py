@@ -308,3 +308,29 @@ def test_combining_proposals_keeps_pinned_materials_and_original_jobs(env, tmp_p
     assert request(store, first['id'] + ':' + sid)[1]['text'] == 'captured=42\n'
     assert repo.get_job(conn, first['id'])['source_sha256'] == before
     assert repo.get_proposal(conn, p1['id'])['status'] == 'pending'
+
+
+def test_uploaded_skill_binary_resource_can_be_read_without_prompt_base64(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from app.integrations import knowledge_pack as packs
+    from app.services import jira_skill_packages
+    from tests.test_jira_skill_packages import bundle
+    monkeypatch.setattr(settings, 'jira_agent_data_dir', tmp_path/'data')
+    data = io.BytesIO()
+    Image.new('RGB', (2, 2), 'white').save(data, format='PNG')
+    pack = bundle(binary=False)
+    files = packs.content(pack)
+    name = knowledge.PREFIX+'image.png'
+    files[name] = data.getvalue()
+    pack = packs.from_bytes(files, {**pack['modes'], name:0o644})
+    key = packs.save(pack)
+    snapshot = jira_skill_packages.learning({'kind':'upload', 'pack_id':key, 'comparison':{'actual_id':'','changes':[],'captured_at':'now'}})
+    store = create(tmp_path, [])
+    store.archive.set_knowledge(snapshot)
+    assert 'binary' not in snapshot['repository']
+    assert name in snapshot['repository']['binary_files']
+    response, result = request(store, 'skill:repository:'+name)
+    assert response['success'], result
+    assert any(item['type']=='inputImage' for item in response['contentItems'])
+    assert result['evidence_id']

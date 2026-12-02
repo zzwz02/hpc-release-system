@@ -11,7 +11,7 @@ from app.domain import jira_learning as domain
 from app.integrations import knowledge_repository as knowledge
 from app.repositories import jira_learning_repo as repo, jira_testing_repo as testing_repo
 from app.services import jira_learning_service as service, jira_learning_runner as execution, jira_learning_handoff as handoff
-from tests.learning_helpers import commit, git
+from tests.learning_helpers import commit, git, uploaded_baseline
 from tests.test_jira_learning_workflow import env, stage, RM, PREFIX
 
 
@@ -19,17 +19,17 @@ def test_overlapping_members_keep_both_tasks_editable_and_searchable(env, monkey
     _, _, conn = env
     monkeypatch.setattr(service.jira, 'search_issues', lambda query, max_results: {
         'issues': [{'key': key} for key in ('MC3-1', 'MC3-2', 'MC3-3')], 'total': 3})
-    first = service.create_job(RM, 'HPC', ['MC3-1', 'MC3-2'], request_id='one')['job']
-    second = service.create_job(RM, 'HPC', ['MC3-2', 'MC3-3'], request_id='two')['job']
+    first = service.create_job(RM, 'HPC', ['MC3-1', 'MC3-2'], request_id='one', **uploaded_baseline())['job']
+    second = service.create_job(RM, 'HPC', ['MC3-2', 'MC3-3'], request_id='two', **uploaded_baseline())['job']
     assert len(service.list_jobs('HPC', issue_key='MC3-2')) == 2
     assert not service.get_job(first['id'])['job']['readonly']
     assert not service.get_job(second['id'])['job']['readonly']
     view = {item['issue_key']: item for item in repo.issue_overview(conn, 'HPC')}
     assert view['MC3-2']['participation_count'] == 2
     with pytest.raises(Exception, match='请求标识'):
-        service.create_job(RM, 'HPC', ['MC3-3'], request_id='one')
+        service.create_job(RM, 'HPC', ['MC3-3'], request_id='one', **uploaded_baseline())
     service.cancel(RM, first['id'])
-    refreshed = service.refresh(RM, first['id'])['job']
+    refreshed = service.create_job(RM, 'HPC', first['issue_keys'], parent_job_id=first['id'], **uploaded_baseline())['job']
     assert refreshed['issue_keys'] == ['MC3-1', 'MC3-2']
     assert service.get_job(first['id'])['job']['readonly']
     assert not service.get_job(second['id'])['job']['readonly']
@@ -89,7 +89,7 @@ def test_missing_jira_is_reported_in_background_without_blocking_creation(env, m
     def fail(key):
         raise ValueError('offline')
     monkeypatch.setattr(execution.jira, 'get_issue_snapshot', fail)
-    job=service.create_job(RM,'HPC',['MC3-1','MC3-2'],repository_only=True)['job']
+    job=service.create_job(RM,'HPC',['MC3-1','MC3-2'],repository_only=True, **uploaded_baseline())['job']
     async def scenario():
         runner=execution.JiraLearningRunner()
         await runner._prepare(repo.get_job(conn,job['id']))
@@ -243,6 +243,7 @@ class Learner(FakeCodex):
             'dependencies': [], 'previous_id': previous[0]['id'] if previous else '',
             'applicability': '有正常与异常对照的版本问题',
             'evidence_ids': evidence,
+            'evidence_notes': [{'source_id': sid, 'reason': '案例中的版本差异支持核对可比条件，尚不能推广到未验证的场景。'} for sid in evidence],
             'limitations': '材料只覆盖所选场景，需用其他案例复核。', 'validation': '原案例复测，并核对其他场景是否被误导。',
         }]}
         if hasattr(self,'proposal'):

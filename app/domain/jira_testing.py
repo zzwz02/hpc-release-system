@@ -168,4 +168,6 @@ def verify(context):
 
 
 def pack_digest(pack):
-    return digest({'files': pack['files'], 'executable': pack.get('executable', [])})
+    return digest({'files': pack['files'], 'executable': pack.get('executable', []),
+                   **({key: pack[key] for key in ('binary', 'modes') if pack.get(key)}),
+                   **({'adapter_files': pack['adapter_files']} if pack.get('adapter_files') else {})})

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from app import runtime_config
+from app.domain.jira_agent import AgentGroup
 from app.integrations import knowledge_repository as repository
 
 KINDS = {"skill_update", "new_skill", "do_not_publish"}
@@ -23,33 +24,28 @@ class LearningGroup:
     model: str
     timeout_seconds: int
     repository_ref: str = ""
+    effort: str = ""
+    execution: AgentGroup | None = None
+    binding: dict | None = None
 
 
 def load_groups() -> dict[str, LearningGroup]:
-    groups = {}
-    analysis, executors = runtime_config.agent_execution_sections()
-    for name, values in runtime_config.learning_group_sections().items():
-        section = runtime_config.LEARNING_GROUP_PREFIX + name
-        url = runtime_config.required(section, values, "CODEX_WS_URL")
-        analysis_profiles = [analysis.get(name, {}), *[value for key, value in executors.items()
-                                                     if key.rpartition(':')[0] == name]]
-        if any(url.rstrip('/') == value.get('CODEX_WS_URL', '').rstrip('/') for value in analysis_profiles):
-            raise runtime_config.ConfigError(f'release_system.conf [{section}] 必须使用独立学习 app-server')
-        token = runtime_config.required(section, values, "CODEX_WS_TOKEN")
-        root = runtime_config.required(section, values, "WORKSPACE_ROOT").rstrip("/")
-        if not url.startswith(("ws://", "wss://")) or not root.startswith("/"):
-            raise runtime_config.ConfigError(
-                f"release_system.conf [{section}] 需要 ws/wss 地址和绝对路径 WORKSPACE_ROOT"
-            )
-        timeout = runtime_config.required_int(section, values, "TURN_TIMEOUT_SECONDS")
-        if timeout < 60:
-            raise runtime_config.ConfigError(f"release_system.conf [{section}] TURN_TIMEOUT_SECONDS 至少为 60")
-        groups[name] = LearningGroup(
-            name=name, ws_url=url, ws_token=token, workspace_root=root,
-            model=values.get("MODEL", ""), timeout_seconds=timeout,
-            repository_ref=runtime_config.required(section, values, "REPOSITORY_REF"),
-        )
-    return groups
+    from app.services import jira_agent_connections, jira_review_settings
+    result = {}
+    for name in dict.fromkeys([*runtime_config.learning_group_sections(), *jira_agent_connections._configured()]):
+        section = runtime_config.section('jira_learning:' + name)
+        if not section and jira_review_settings._row(name, 'learning') is None:
+            continue
+        result[name] = execution_group(name)
+    return result
+
+
+def execution_group(name, saved=None):
+    from app.services import jira_review_settings
+    profile, config = jira_review_settings.resolve(name, 'learning', saved)
+    return LearningGroup(name, profile.ws_url, profile.ws_token, profile.workspace_root,
+        config['model'], config['timeout'], runtime_config.section('jira_learning:' + name).get('REPOSITORY_REF', ''),
+        config['effort'], profile, config)
 
 
 def _obj(properties: dict) -> dict:
@@ -76,6 +72,7 @@ PROPOSAL_SCHEMA = _obj({
             "previous_id": _STR,
             "applicability": _STR,
             "evidence_ids": _STR_LIST,
+            "evidence_notes": {"type": "array", "items": _obj({"source_id": _STR, "reason": _STR})},
             "limitations": _STR,
             "material_gaps": {"type": "array", "items": _obj({"source_id": _STR, "impact": _STR})},
             "validation": _STR,
@@ -275,7 +272,8 @@ def validate_proposals(
     if not isinstance(proposals, list) or len(proposals) > 8:
         raise ValueError("学习服务提案数量或结构无效")
     baseline = snapshot
-    canonical = any(path.startswith(".agents/") for path in baseline)
+    target = source.get('knowledge_snapshot', {}).get('repository', {}).get('source')
+    canonical = bool(target) or any(path.startswith(".agents/") for path in baseline)
     sources = {item["id"]: item for item in source["sources"]}
     checked = []
     targets = set()
@@ -291,6 +289,17 @@ def validate_proposals(
         evidence = item.get('evidence_ids')
         if not isinstance(evidence, list) or any(not isinstance(ref, str) or ref not in sources for ref in evidence):
             raise ValueError('学习提案的证据引用无效')
+        notes = item.get('evidence_notes', [])
+        if not isinstance(notes, list) or len(notes) > len(evidence):
+            raise ValueError('证据引用说明格式无效')
+        seen = set()
+        for note in notes:
+            if (not isinstance(note, dict) or set(note) != {'source_id', 'reason'}
+                    or not isinstance(note['source_id'], str) or note['source_id'] not in evidence
+                    or note['source_id'] in seen or not isinstance(note['reason'], str)
+                    or not note['reason'].strip() or len(note['reason']) > 2000):
+                raise ValueError('证据引用说明须对应本提案的来源，并简述支持的判断')
+            seen.add(note['source_id'])
         missing = item.get('material_gaps', [])
         if not isinstance(missing, list) or len(missing) > 20:
             raise ValueError('材料缺失说明格式无效')
@@ -324,8 +333,8 @@ def validate_proposals(
             if not isinstance(change, dict):
                 raise ValueError('目标文件格式无效')
             path, updated = change.get('path'), change.get('updated_text')
-            if not isinstance(path, str) or not repository.allowed(path if canonical else repository.PREFIX + path, writable=True):
-                raise ValueError('学习提案目标必须是 HPC skill 内的 Markdown 文件')
+            if not isinstance(path, str) or not repository.allowed(path if canonical else repository.PREFIX + path, writable=True, source=target):
+                raise ValueError('学习提案目标必须是配置修改范围内的 Markdown 文件')
             if path in targets:
                 raise ValueError('同一学习轮次不能重复修改同一目标文件；请合为一条关联提案')
             targets.add(path)
@@ -355,5 +364,5 @@ def validate_proposals(
         checked.append({**{key: value for key, value in item.items() if key not in ('updated_text', 'dependencies')},
                         'target_path': files[0]['path'] if files else '', 'files': files,
                         'dependencies': repository.hashes({path: baseline[path] for path in dependencies}),
-                        'patch_text': patch, 'material_gaps': material_gaps})
+                        'patch_text': patch, 'material_gaps': material_gaps, 'evidence_notes': notes})
     return checked

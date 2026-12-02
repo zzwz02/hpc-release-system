@@ -20,6 +20,10 @@ class JobBody(BaseModel):
     agent_group: str = "HPC"
     instructions: str = ""
     repository_only: bool = False
+    upload_id: str = ""
+    comparison_id: str = ""
+    baseline_choice: str = ""
+    parent_job_id: str = ""
 
 
 class MessageBody(BaseModel):
@@ -39,6 +43,22 @@ class CombineBody(BaseModel):
 
 class DuplicateBody(BaseModel):
     replacement_id: str
+
+
+class CandidateBody(BaseModel):
+    proposal_ids: list[str]
+
+
+@router.post('/jobs/{job_id}/candidates')
+def create_candidate(job_id: str, body: CandidateBody, user: dict = Depends(require_reviewer)):
+    from app.services import jira_skill_candidates
+    return jira_skill_candidates.create(user, job_id, body.proposal_ids)
+
+
+@router.get('/candidates/{candidate_id}')
+def candidate(candidate_id: str, user: dict = Depends(require_reviewer)):
+    from app.services import jira_skill_candidates
+    return jira_skill_candidates.get(candidate_id)
 
 
 @router.get('/proposals/{proposal_id}/compare/{other_id}')
@@ -73,7 +93,7 @@ def create_job(body: JobBody, user: dict = Depends(require_reviewer)) -> dict:
     return service.create_job(
         user,
         body.agent_group,
-        body.issue_keys, body.instructions, body.repository_only, body.title, body.request_id,
+        body.issue_keys, body.instructions, body.repository_only, body.title, body.request_id, body.upload_id, body.comparison_id, body.baseline_choice, body.parent_job_id,
     )
 
 
@@ -169,11 +189,6 @@ def cancel(job_id: str, user: dict = Depends(require_reviewer)) -> dict:
 @router.post("/jobs/{job_id}/retry")
 def retry(job_id: str, body: RetryBody, user: dict = Depends(require_reviewer)) -> dict:
     return service.retry(user, job_id, body.repository_only)
-
-
-@router.post("/jobs/{job_id}/refresh")
-def refresh(job_id: str, user: dict = Depends(require_reviewer)) -> dict:
-    return service.refresh(user, job_id)
 
 
 @router.post("/proposals/{proposal_id}/deployments")

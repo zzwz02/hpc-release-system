@@ -1,4 +1,4 @@
-import { apiFetch, apiGet, apiPost, apiPostNdjson } from "../../api/http";
+import { apiFetch, apiGet, apiGetBlob, apiPost, apiPostNdjson } from "../../api/http";
 
 export const JIRA_AGENT_KEY = ["jira-agent"] as const;
 export const JIRA_AGENT_CONVERSATIONS_KEY = ["jira-agent", "conversations"] as const;
@@ -559,12 +559,17 @@ export interface AgentConnection {
   editable: boolean; revision: number; updated_by: string; updated_at: string;
 }
 export interface AgentConnectionInput {
+  executor_backend?: "codex" | "opencode"; purpose?: "analysis" | "review";
   name: string; url: string; token: string; agent: string; workspace_root: string; ssh_key_path: string;
   ca_pem: string | null; revision: number;
 }
 export interface AgentConnectionCheck { agents: string[]; agent: string; workspace_root: string; catalog: AgentModelCatalog }
-export function listAgentConnections(group: string) {
-  return apiGet<{ connections: AgentConnection[] }>(`/api/jira-agent/connections/${encodeURIComponent(group)}`);
+export function listAgentConnections(group: string, purpose: "analysis" | "review" = "analysis") {
+  return apiGet<{ connections: AgentConnection[] }>(`/api/jira-agent/connections/${encodeURIComponent(group)}${purpose === "review" ? "?purpose=review" : ""}`);
+}
+export function downloadAgentSkill(group: string, connection: AgentConnection) {
+  const params = new URLSearchParams({ executor_backend: connection.executor_backend, connection_id: connection.connection_id });
+  return apiGetBlob(`/api/jira-agent/connections/${encodeURIComponent(group)}/skill.zip?${params}`);
 }
 export function checkAgentConnection(group: string, body: AgentConnectionInput, id = "") {
   return apiFetch<AgentConnectionCheck>(`/api/jira-agent/connections/${encodeURIComponent(group)}/check?connection_id=${encodeURIComponent(id)}`,
@@ -594,3 +599,20 @@ export function checkExecution(body: { agent_group: string; executor_backend?: s
   return apiPostNdjson("/api/jira-agent/execution-preflights", body, onItem, { signal });
 }
 export const executionRequestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+
+
+export interface ReviewSettings {
+  backend: string; connection_id: string; model_provider: string; model: string; effort: string;
+  timeout: number; revision: number; error: string;
+}
+export function getReviewSettings(group: string, purpose: string) {
+  return apiGet<ReviewSettings>(`/api/jira-agent/review-settings/${encodeURIComponent(group)}/${purpose}`);
+}
+export function saveReviewSettings(group: string, purpose: string, value: ReviewSettings) {
+  return apiFetch<ReviewSettings>(`/api/jira-agent/review-settings/${encodeURIComponent(group)}/${purpose}`, {
+    method: "PUT", body: JSON.stringify(value),
+  });
+}
+export function listReviewModels(group: string, connection: string) {
+  return apiGet<AgentModelCatalog>(`/api/jira-agent/review-settings/${encodeURIComponent(group)}/models?connection_id=${encodeURIComponent(connection)}`);
+}

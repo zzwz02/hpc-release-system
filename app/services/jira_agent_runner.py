@@ -230,6 +230,8 @@ class JiraAgentRunner:
         groups = load_groups()
         conn = open_db()
         try:
+            with transaction(conn):
+                conn.execute("UPDATE jira_skill_updates SET status='uncertain',error='网站重启，请核对更新结果' WHERE status='updating'")
             # Interrupted file transfers retain the completed analysis and can
             # be retried explicitly without resuming a model turn.
             for turn in repo.collecting_deliveries(conn):
@@ -362,7 +364,11 @@ class JiraAgentRunner:
                         continue
                     if conversation["source_kind"] == "test" and not jira_testing_repo.can_schedule(conn, conversation["id"]):
                         continue
-                    with transaction(conn):
+                    from app.services import jira_skill_updates
+                    with transaction(conn, immediate=True):
+                        endpoint = json.loads(conversation.get("executor_binding_json") or "{}").get("endpoint") or group.endpoint
+                        if jira_skill_updates.busy(conn, endpoint):
+                            continue
                         claimed = repo.claim_turn(conn, turn["id"])
                     if not claimed:
                         continue
@@ -953,6 +959,8 @@ class JiraAgentRunner:
                              + (domain.RESULT_TOOL_INSTRUCTIONS if active.result_schema is not None else ""),
             output_schema=None if active.result_schema is not None else (test["config"]["output_schema"] if test else domain.RESULT_SCHEMA), model=model,
             effort=effort,
+            **({'skill': ('hpc-jira-agent', conversation['workspace'] + '/.agents/skills/hpc-jira-agent/SKILL.md')}
+               if test and test['pack'].get('candidate_id') and group.executor_backend == 'codex' else {}),
         )
         active.codex_turn_id = codex_turn["id"]
         active.phase = "running"

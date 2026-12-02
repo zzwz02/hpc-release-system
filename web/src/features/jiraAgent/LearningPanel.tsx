@@ -11,10 +11,15 @@ import {
 } from "./jiraLearningApi";
 import { LearningHandoff } from "./LearningHandoff";
 import { MaterialList } from "./LearningMaterials";
+import { LearningChanges } from "./LearningChanges";
 import { LearningRelations, LearningOrigins } from "./LearningRelations";
+
+import { downloadSkillPackage } from "./skillPackagesApi";
+import { LearningStart } from "./LearningStart";
 
 const KIND_LABELS = { skill_update: "修改现有 skill", new_skill: "新 skill 候选" };
 const STATUS_LABELS = { pending: "待审核", approved: "审核通过，待更新", rejected: "已拒绝", needs_revision: "重新整理中", published: "已入库" };
+const isUpdated = (proposal: LearningProposal) => ["approved", "published"].includes(proposal.status) && proposal.service_updates?.some(update => update.current);
 const PHASE_LABELS: Record<string, string> = { collecting: "采集材料", connecting: "连接学习服务", starting: "启动学习轮次", running: "整理提案", reading: "正在补充相关材料", validating: "校验提案", recovering: "核对远端状态" };
 const REVIEW_LABELS: Record<string, string> = { approved: "审核通过", rejected: "拒绝", needs_revision: "退回整理", published: "登记入库" };
 function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
@@ -50,8 +55,9 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
   const proposals = current.filter((p) => p.kind === "skill_update" || p.kind === "new_skill");
   const notes = current.filter((p) => p.kind === "do_not_publish");
   const pending = proposals.filter((p) => p.status === "pending").length;
-  const approved = proposals.filter((p) => p.status === "approved").length;
-  const published = proposals.filter((p) => p.status === "published").length;
+  const approved = proposals.filter((p) => p.status === "approved" && !isUpdated(p)).length;
+  const updated = proposals.filter(isUpdated).length;
+  const published = proposals.filter((p) => p.status === "published" && !isUpdated(p)).length;
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "nearest" });
   }, [id, detail.data?.job.id, location.hash]);
@@ -62,9 +68,9 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
     setParams((previous) => { const next = new URLSearchParams(previous); next.set("view", "learning"); next.delete("issue"); next.set("learning_list", "jobs"); next.set("learning_job", job.id); next.delete("learning_tab"); return next; });
   }
   async function update() { await client.invalidateQueries({ queryKey: ["jira-learning"] }); }
-  async function operate(action: "cancel" | "retry" | "refresh") {
+  async function operate(action: "cancel" | "retry") {
     setBusy(true); setError("");
-    try { const result = await operateLearningJob(id, action, repositoryOnly); if (action === "refresh") selectJob(result.job); await update(); }
+    try { await operateLearningJob(id, action, repositoryOnly); await update(); }
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   }
@@ -89,18 +95,20 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
           <div className="learning-task-controls">
             {learningActive(job.status) && <button className="learning-quiet-action" disabled={busy || !["queued", "collecting", "running"].includes(job.status)} onClick={() => void operate("cancel")}>取消学习</button>}
             {!job.readonly && ["failed", "cancelled"].includes(job.status) && <button className="btn sm" disabled={busy} onClick={() => void operate("retry")}>重试整理</button>}
-            {!job.readonly && !learningActive(job.status) && <details className="learning-task-menu"><summary>更多</summary><div><button disabled={busy} onClick={() => void operate("refresh")}>{detail.data.combination?.length ? "按最新 skill 重新整理" : "重新采集并学习"}</button></div></details>}
           </div>
         </header>
+        {!job.readonly && !learningActive(job.status) && <LearningStart parentJobId={id} keys={job.issue_keys || [job.issue_key]} onCreated={() => void update()} />}
         <div className="learning-task-meta"><span>{job.requested_by} · {job.created_at}</span><span>{(job.issue_keys || [job.issue_key]).length} 张 Jira</span></div>
         {detail.data.progress && detail.data.progress.pending > 0 && <p className="muted" role="status">材料准备：{detail.data.progress.ready} / {detail.data.progress.total} 张已就绪，可边学习边读取。</p>}
         {detail.data.collection_gaps?.filter((gap) => gap.category === "blocking").map((gap, index) => <p key={index} className="jira-agent-warning">{gap.issue_key ? `${gap.issue_key}：` : ""}{gap.reason}</p>)}
-        {detail.data.knowledge?.repository?.commit && <details className="jira-learning-disclosure"><summary>学习使用的 skill 版本</summary><p>仓库基线：<code>{detail.data.knowledge.repository.commit.slice(0,12)}</code></p><p>分析服务参考：{detail.data.knowledge.repository_only ? "本次仅参考仓库" : detail.data.knowledge.analysis?.deployed_commit?.slice(0,12) || "已保存当时内容，未记录提交号"}</p></details>}
+        {detail.data.knowledge?.repository?.commit && <details className="jira-learning-disclosure"><summary>学习使用的 skill 版本</summary>
+          {detail.data.knowledge.repository.source && <p>{[detail.data.knowledge.repository.source.name, detail.data.knowledge.repository.source.branch, detail.data.knowledge.repository.source.directory || (job.baseline_kind === "upload" ? "上传包" : "仓库根目录")].filter(Boolean).join(" · ")}</p>}
+          <p>{job.baseline_kind === "upload" ? "上传基线：" : "仓库基线："}<code>{detail.data.knowledge.repository.commit.slice(0,12)}</code></p><p>分析服务参考：{detail.data.knowledge.repository_only ? "本次仅使用基线包" : detail.data.knowledge.analysis?.deployed_commit?.slice(0,12) || "已保存当时内容"}</p>{job.baseline_kind === "upload" && <button className="btn sm" onClick={() => void downloadSkillPackage("jobs", id).catch(failure => setError(String(failure)))}>下载学习基线</button>}</details>}
         {job.readonly && <p className="muted">材料已重新采集，继续整理请打开新任务。<button className="btn sm" onClick={() => setParams((previous) => { const next = new URLSearchParams(previous); next.set("learning_job", job.successor_id || ""); return next; })}>查看新任务</button></p>}
-        {job.status === "failed" && <label className="jira-learning-checkbox"><input type="checkbox" checked={repositoryOnly} onChange={(e) => setRepositoryOnly(e.target.checked)} />重试时仅参考仓库版本</label>}
+        {job.status === "failed" && job.baseline_kind !== "upload" && <label className="jira-learning-checkbox"><input type="checkbox" checked={repositoryOnly} onChange={(e) => setRepositoryOnly(e.target.checked)} />重试时仅参考仓库版本</label>}
         {job.error && <p className="jira-agent-warning">{job.phase ? `阶段：${PHASE_LABELS[job.phase] || job.phase}。` : ""}{job.error}</p>}
         <div className="jira-learning-results">
-          <div className="jira-learning-heading"><h3>学习结果</h3>{proposals.length > 0 && <span className="learning-review-summary" aria-label="提案进度">{[pending ? `${pending} 项待审核` : "", approved ? `${approved} 项待更新` : "", published ? `${published} 项已入库` : ""].filter(Boolean).join(" · ")}</span>}</div>
+          <div className="jira-learning-heading"><h3>学习结果</h3>{proposals.length > 0 && <span className="learning-review-summary" aria-label="提案进度">{[pending ? `${pending} 项待审核` : "", approved ? `${approved} 项待更新` : "", published ? `${published} 项已入库` : "", updated ? `${updated} 项已更新到服务` : ""].filter(Boolean).join(" · ")}</span>}</div>
           {learningActive(job.status) && proposals.length > 0 && <p className="muted">本轮正在整理，以下是已有提案，新结果会自动更新。</p>}
           {proposals.length > 0 && notes.length > 0 && <details className="jira-learning-disclosure"><summary>未形成修改的内容</summary>{notes.map((item) => <div key={item.id}><p>{item.summary || item.title}</p><MaterialGaps gaps={item.material_gaps} /></div>)}</details>}
           {unchanged && <NoUpdate key={id} jobId={id} proposals={notes} />}
@@ -108,7 +116,7 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
           {proposals.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} expanded={(expanded[id] ?? location.hash.slice(1)) === proposal.id} onToggle={() => openProposal(proposal.id)} canRevise={!job.readonly && job.can_message} onUpdate={update} />)}
         </div>
         {!!detail.data.combination?.length && <LearningOrigins sources={detail.data.combination} proposals={proposals} onUpdate={update} />}
-        {proposals.some((p) => ["approved", "published"].includes(p.status)) && <LearningHandoff key={`handoff-${id}`} jobId={id} proposals={proposals} onUpdate={update} />}
+        {proposals.some((p) => ["approved", "published"].includes(p.status)) && <LearningHandoff key={`handoff-${id}`} jobId={id} group={job.agent_group} proposals={proposals} onUpdate={update} />}
         <LearningConversation key={`conversation-${id}`} jobId={id} canMessage={job.can_message && !job.readonly} active={learningActive(job.status)} initialOpen={params.get("learning_tab") === "dialogue" || learningActive(job.status) || job.status === "failed"} readonly={Boolean(job.readonly)} turns={detail.data.turns} events={detail.data.events} text={drafts[id] ?? ""} onText={(text) => setDrafts((previous) => ({ ...previous, [id]: text }))} onUpdate={update} />
       </>}
     </div></section>
@@ -279,15 +287,20 @@ function LearningConversation({
 }
 
 
-function SourceEvidence({ jobId, refs }: { jobId: string; refs: string[] }) {
+function SourceEvidence({ jobId, refs, notes = [] }: { jobId: string; refs: string[]; notes?: LearningProposal["evidence_notes"] }) {
   const { user } = useAuth();
   const source = useQuery({ queryKey: ["jira-learning", user?.username, "evidence", jobId, refs], queryFn: () => listLearningMaterials(jobId, refs) });
   if (source.isError) return <p className="jira-agent-warning">读取来源失败：{errorText(source.error)}</p>;
   if (!source.data) return <p className="muted">读取来源…</p>;
+  const items = source.data.items.filter(item => refs.includes(item.id));
+  const issues = [...new Set(items.map(item => item.issue_key || ""))];
   return <div>
     {refs.some((ref) => !source.data.items.some((item) => item.id === ref)) && <p className="jira-agent-warning">部分引用未找到对应材料，请核对后审核。</p>}
     {refs.length === 0 && <p className="muted">未关联来源证据。</p>}
-    <MaterialList jobId={jobId} sources={source.data.items.filter((item) => refs.includes(item.id))} showIssue />
+    {issues.map(issue => <section key={issue} className="learning-evidence-group">
+      {issue && <h4>{issue}</h4>}
+      <MaterialList jobId={jobId} sources={items.filter(item => (item.issue_key || "") === issue)} notes={notes} />
+    </section>)}
   </div>;
 }
 
@@ -305,8 +318,8 @@ function NoUpdate({ jobId, proposals }: { jobId: string; proposals: LearningProp
     <MaterialGaps gaps={proposals.flatMap((p) => p.material_gaps || [])} />
     <p>{reasons.join(" ")}</p>
     {refs.length > 0 && <details className="jira-learning-disclosure" onToggle={(event) => setEvidence(event.currentTarget.open)}>
-      <summary>来源证据 <span className="muted">{refs.length} 条</span></summary>
-      {evidence && <SourceEvidence jobId={jobId} refs={refs} />}
+      <summary>来源依据 <span className="muted">{refs.length} 处引用</span></summary>
+      {evidence && <SourceEvidence jobId={jobId} refs={refs} notes={proposals.flatMap(p => p.evidence_notes || [])} />}
     </details>}
   </div>;
 }
@@ -326,39 +339,33 @@ function ProposalCard({ proposal, expanded, onToggle, canRevise, onUpdate }: {
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   }
-  function download() {
-    const header = `# jira_agent_skill\n# Base: ${proposal.base_commit || "unknown"} (${proposal.repository_ref || ""})\n`;
-    const url = URL.createObjectURL(new Blob([header, proposal.patch_text], { type: "text/x-diff;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `${proposal.id}.patch`; link.click(); URL.revokeObjectURL(url);
-  }
   if (proposal.kind === "case" || proposal.kind === "do_not_publish" || proposal.superseded_by) return null;
   return <article className="jira-learning-proposal" id={proposal.id} data-testid="jira-learning-proposal">
     <button className="jira-learning-proposal-toggle" aria-expanded={expanded} aria-controls={`${proposal.id}-body`} onClick={onToggle}>
-      <span className="jira-learning-proposal-top"><span className="jira-learning-kind">{KIND_LABELS[proposal.kind]}</span><span className={`pill ${proposal.status === "pending" || proposal.status === "approved" ? "warn" : proposal.status === "published" ? "ok" : ""}`}>{STATUS_LABELS[proposal.status]}</span></span>
+      <span className="jira-learning-proposal-top"><span className="jira-learning-kind">{KIND_LABELS[proposal.kind]}</span><span className={`pill ${isUpdated(proposal) ? "ok" : proposal.status === "pending" || proposal.status === "approved" ? "warn" : proposal.status === "published" ? "ok" : ""}`}>{isUpdated(proposal) ? "已更新到服务" : STATUS_LABELS[proposal.status]}</span></span>
       <strong className="jira-learning-proposal-title">{proposal.title}</strong>
       <span className="jira-learning-proposal-summary">{proposal.summary}</span>
       <span className="jira-learning-proposal-bottom"><span>第 {proposal.version ?? 1} 版{proposal.files?.length ? ` · ${proposal.files.length} 个文件` : ""} · {proposal.evidence_ids.length} 条来源{proposal.case_keys?.length ? ` · ${proposal.case_keys.length} 张 Jira` : ""}</span><span className="jira-learning-link">{expanded ? "收起详情 ↑" : proposal.status === "pending" ? "查看并审核 →" : "查看详情 →"}</span></span>
     </button>
     <div id={`${proposal.id}-body`} hidden={!expanded} className="jira-learning-proposal-body">
     <MaterialGaps gaps={proposal.material_gaps} />
-    {proposal.applicability && <div className="jira-learning-field"><strong>适用范围</strong><p>{proposal.applicability}</p></div>}
-    {proposal.proposed_text && proposal.proposed_text !== proposal.summary && <div className="jira-learning-field"><strong>整理内容</strong><p>{proposal.proposed_text}</p></div>}
-    {proposal.patch_text && <details className="jira-learning-disclosure"><summary>修改对比 <span className="muted">展开核对 patch</span></summary>
-      <div className="jira-learning-diff-meta"><span className="muted">基于 <code title={proposal.base_commit}>{proposal.base_commit?.slice(0, 12) || "未记录版本"}</code> · {proposal.repository_ref}</span><button className="btn sm" onClick={download}>下载 patch</button></div>
-      <pre className="jira-learning-diff">{proposal.patch_text.split("\n").map((line, index) => <span key={index} className={line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : line.startsWith("@@") ? "hunk" : ""}>{line}{"\n"}</span>)}</pre>
-      {proposal.files?.map((file) => <details key={file.path}><summary>修改后全文：<code>{file.path}</code></summary><pre className="jira-learning-text">{file.updated_text}</pre></details>)}
-    </details>}
-    <details className="jira-learning-disclosure" onToggle={(event) => { if (event.currentTarget.open) setEvidence(true); }}><summary>来源证据 <span className="muted">{proposal.evidence_ids.length} 条</span></summary>{evidence && expanded && <SourceEvidence jobId={proposal.job_id} refs={proposal.evidence_ids} />}</details>
-    {proposal.limitations && <div className="jira-learning-field"><strong>限制与缺口</strong><p>{proposal.limitations}</p></div>}
-    {proposal.validation && <div className="jira-learning-field"><strong>建议验证</strong><p>{proposal.validation}</p></div>}
+    {proposal.proposed_text.trim() && proposal.proposed_text.trim() !== proposal.summary.trim() && <p className="learning-proposal-explanation">{proposal.proposed_text}</p>}
+    {proposal.applicability && <p className="learning-proposal-scope"><strong>适用条件：</strong>{proposal.applicability}</p>}
+    {proposal.patch_text && expanded && <LearningChanges proposal={proposal} />}
+    <details className="jira-learning-disclosure learning-evidence" onToggle={(event) => setEvidence(event.currentTarget.open)}><summary>来源依据 <span className="muted">{proposal.case_keys?.length ? `${proposal.case_keys.length} 张 Jira · ` : ""}{proposal.evidence_ids.length} 处引用</span></summary>{evidence && expanded && <SourceEvidence jobId={proposal.job_id} refs={proposal.evidence_ids} notes={proposal.evidence_notes} />}</details>
+    {(proposal.limitations || proposal.validation) && <div className="learning-review-notes">
+      {proposal.limitations && <p><strong>需注意：</strong>{proposal.limitations}</p>}
+      {proposal.validation && <p><strong>验证说明：</strong>{proposal.validation}</p>}
+    </div>}
     <LearningRelations proposal={proposal} />
     {proposal.review_blocker && <p role="alert" className="jira-agent-warning">暂不能审核通过：{proposal.review_blocker}</p>}
-    {proposal.status === "pending" && <div className="jira-learning-actions">
-      <textarea aria-label="审核意见" value={note} onChange={(e) => setNote(e.target.value)} placeholder="填写审核意见；退回整理时请说明需要调整的内容" />
-      <div><button className="btn primary" disabled={busy || Boolean(proposal.review_blocker)} onClick={() => void act(() => reviewLearningProposal(proposal.id, "approved", note))}>审核通过</button><button className="btn" disabled={busy || !canRevise || !note.trim()} title={!canRevise ? "请在最新可对话的学习记录中重新整理" : "填写意见后重新整理此提案"} onClick={() => void act(() => reviewLearningProposal(proposal.id, "needs_revision", note))}>退回并重新整理</button><button className="btn" disabled={busy} onClick={() => void act(() => reviewLearningProposal(proposal.id, "rejected", note))}>拒绝</button></div>
+    {proposal.status === "pending" && <div className="jira-learning-actions learning-review-actions">
+      <label htmlFor={`${proposal.id}-note`}>审核意见</label>
+      <textarea id={`${proposal.id}-note`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="退回整理时，请说明需要调整的内容" />
+      <div className="actions"><button className="btn" disabled={busy} onClick={() => void act(() => reviewLearningProposal(proposal.id, "rejected", note))}>拒绝</button><button className="btn" disabled={busy || !canRevise || !note.trim()} title={!canRevise ? "请在最新可对话的学习记录中重新整理" : "填写意见后重新整理此提案"} onClick={() => void act(() => reviewLearningProposal(proposal.id, "needs_revision", note))}>退回并重新整理</button><button className="btn primary" disabled={busy || Boolean(proposal.review_blocker)} onClick={() => void act(() => reviewLearningProposal(proposal.id, "approved", note))}>审核通过</button></div>
     </div>}
-    {proposal.status === "approved" && <div className="jira-learning-actions">
-      <p className="muted">在“人工更新与验证”中登记提交。实际修改与提案不同时，在此重新审核。</p>
+    {proposal.status === "approved" && !proposal.base_commit?.startsWith("upload:") && <div className="jira-learning-actions">
+      <p className="muted">在“更新与验证”中登记提交。实际修改与提案不同时，在此重新审核。</p>
       <input aria-label="实际修改提交 SHA" value={commit} onChange={(e) => setCommit(e.target.value)} placeholder="需要重新审核的提交 SHA" />
       <textarea aria-label="实际修改说明" value={note} onChange={(e) => setNote(e.target.value)} placeholder="说明实际修改与原提案的差异" />
       <button className="btn" disabled={busy || !commit.trim() || !note.trim()} onClick={() => void act(() => reviseLearningPublication(proposal.id, commit, note))}>按实际提交重新审核</button>

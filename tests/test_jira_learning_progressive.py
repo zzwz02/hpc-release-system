@@ -15,6 +15,7 @@ from app.services.jira_learning_archive import LearningArchive
 from app.services.jira_learning_materials import MaterialStore, catalog
 from tests.test_jira_learning_sources import record, archive as tar
 from tests.test_jira_learning_workflow import env, RM
+from tests.learning_helpers import uploaded_baseline
 
 
 def read(directory, sid, *, offset=0, action='read', record=True):
@@ -38,7 +39,7 @@ def test_creation_and_start_do_not_wait_for_jira_or_attachment_parsing(env, monk
         turn=analysis.create_turn(conn,conversation_id=conversation['id'],trigger='handover',created_by='rm',input_text='')
         for index in range(600):
             analysis.add_event(conn,conversation_id=conversation['id'],turn_id=turn['id'],kind='user_message',payload={'author':'rm' if index%2 else 'owner','text':f'{index} correction '+'x'*20000})
-    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True)['job']
+    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True, **uploaded_baseline())['job']
     async def run():
         runner=execution.JiraLearningRunner()
         try:
@@ -104,7 +105,7 @@ def test_lazy_archives_cache_and_incremental_evidence_survive_original_removal(t
 
 def test_browser_preview_and_agent_batch_read_have_separate_evidence(env):
     _,_,conn=env
-    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True)['job']
+    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True, **uploaded_baseline())['job']
     directory=settings.jira_agent_data_dir/'learning'/job['id']
     archive=LearningArchive(directory);archive.initialize([{'key':'MC3-1'}])
     archive.put_case('MC3-1',{'sources':[{'id':str(i),'kind':'comment','text':'observation '+str(i),'independent':True} for i in range(3)]})
@@ -125,7 +126,7 @@ def test_browser_preview_and_agent_batch_read_have_separate_evidence(env):
 
 def test_job_poll_only_returns_new_events(env):
     _,_,conn=env
-    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True)['job']
+    job=service.create_job(RM,'HPC',['MC3-1'],repository_only=True, **uploaded_baseline())['job']
     turn=repo.list_turns(conn,job['id'])[0]
     with transaction(conn):
         repo.add_event(conn,job['id'],turn['id'],'status',{'text':'one'})

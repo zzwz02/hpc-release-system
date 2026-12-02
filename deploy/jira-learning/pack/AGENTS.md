@@ -9,8 +9,8 @@
 | 文件 | 用途 |
 | --- | --- |
 | `source.json` | 全部所选 Jira 的概览、材料准备状态和知识版本；正文按需读取 |
-| `skills-context.md` | 独立仓库的规则入口与文件索引；按固定快照读取修改基线 |
-| `analysis-skills.md` | 采集时的分析服务规则索引，未必是历史任务使用的版本；仅参考，不自动混入仓库修改 |
+| `skills-context.md` | 本次上传包的规则入口与文件索引；按固定快照读取修改基线（历史任务可能来自仓库） |
+| `analysis-skills.md` | 采集时的分析服务规则索引，未必是历史任务使用的版本；仅参考，不自动混入上传基线 |
 | `proposals.json` | 已有提案、版本及审核意见；用于修订和避免重复 |
 | `sources/`、`related/` | 索引指向的完整材料和相关提案，按需读取 |
 
@@ -26,10 +26,11 @@
 
 - `kind`：`skill_update`、`new_skill` 或 `do_not_publish`。
 - `title`、`summary`、`proposed_text`：知识点、目的和简要修改说明。
-- `files`：关联文件组，每项含 `path` 和修改后的完整 `updated_text`。路径相对独立仓库根目录，仅限 `.agents/skills/hpc-jira-agent/` 内的 Markdown。
+- `files`：关联文件组，每项含 `path` 和修改后的完整 `updated_text`。路径相对上传包根目录（历史仓库任务沿用仓库路径），遵守 `source.json` 中 `knowledge_snapshot.repository.source` 指定的包目录与修改范围，仅修改其中的 Markdown；未指定时沿用 `.agents/skills/hpc-jira-agent/`。
 - `dependencies`：规则或实现变化会影响本提案成立的已有知识文件路径；仅阅读过或用于导航的文件不列入。目标文件的基线由网站单独校验。
 - `previous_id`：修订的旧提案 ID；新提案留空。
 - `applicability`、`evidence_ids`、`limitations`、`validation`：适用范围、直接证据、限制和复核方法。
+- `evidence_notes`：每项包含 `source_id` 和 `reason`，对应本提案引用的来源，简述它支持哪项判断；说明不代替原文。
 - `material_gaps`：仅列实际请求读取失败、仍影响本条判断的材料，每项为 `source_id`、`impact`；没有则为空。
 
 网站根据全文生成 diff。`do_not_publish` 的 `files` 为空，说明无需更新的原因。不修改根目录身份、权限或输出契约；涉及脚本、账号或运行代码时列为人工维护事项。

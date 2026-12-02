@@ -3,30 +3,15 @@ import copy
 import json
 from pathlib import Path
 
-from app import runtime_config
 from app.domain.jira_testing import digest
 
 RULE = Path(__file__).resolve().parents[2] / 'deploy/jira-evaluation/pack/.agents/skills/jira-test-evaluator/SKILL.md'
 
 
-def config(name):
-    section = 'jira_evaluation:' + name
-    values = runtime_config.section(section)
-    if not values:
-        raise ValueError(f'未配置 AI 初评服务，请配置 [{section}] 后重试初评')
-    result = {key: runtime_config.required(section, values, option) for key, option in (
-        ('endpoint', 'CODEX_WS_URL'), ('token', 'CODEX_WS_TOKEN'), ('root', 'WORKSPACE_ROOT'), ('model', 'MODEL'))}
-    if not result['endpoint'].startswith(('ws://','wss://')) or not result['root'].startswith('/'):
-        raise ValueError('初评服务需要 ws/wss 地址和绝对工作目录')
-    analysis, executors = runtime_config.agent_execution_sections()
-    if any(result['endpoint'].rstrip('/') == value.get('CODEX_WS_URL', '').rstrip('/')
-           for value in [*analysis.values(), *executors.values()]):
-        raise ValueError('初评必须使用独立于分析服务的只读 app-server')
-    result['timeout'] = runtime_config.required_int(section, values, 'TURN_TIMEOUT_SECONDS')
-    result['effort'] = runtime_config.required(section, values, 'REASONING_EFFORT')
-    if result['timeout'] < 60 or result['effort'] not in ('low','medium','high','xhigh'):
-        raise ValueError('初评超时至少 60 秒，推理强度应为 low/medium/high/xhigh')
-    result['rule'] = RULE.read_text()
+def config(name, saved=None):
+    from app.services import jira_review_settings
+    profile, result = jira_review_settings.resolve(name, 'evaluation', saved)
+    result = {**result, 'token': profile.ws_token, 'rule': RULE.read_text()}
     result['rule_sha256'] = digest(result['rule'])
     return result
 

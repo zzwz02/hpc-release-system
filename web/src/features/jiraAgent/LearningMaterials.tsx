@@ -2,19 +2,22 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { Markdown } from "../../components/Markdown";
-import { readLearningMaterial, type LearningSource } from "./jiraLearningApi";
+import { readLearningMaterial, type LearningSource, type LearningProposal } from "./jiraLearningApi";
 
 const LABELS: Record<string, string> = { description: "Jira 正文", comment: "Jira 评论", custom_field: "补充字段", owner_message: "人工补充", agent_message: "Agent 过程说明", agent_tool: "命令与工具输出", jira_attachment: "Jira 附件", agent_artifact: "分析文件", agent_analysis_path: "分析路径", agent_comment: "分析评论", agent_result: "分析结果", owner_upload: "用户上传" };
 
-export function MaterialList({ sources, showIssue = false, jobId }: { sources: LearningSource[]; showIssue?: boolean; jobId: string }) {
+export function MaterialList({ sources, showIssue = false, jobId, notes }: { sources: LearningSource[]; showIssue?: boolean; jobId: string; notes?: LearningProposal["evidence_notes"] }) {
   const [expanded, setExpanded] = useState("");
   const [page, setPage] = useState(0);
   const current = Math.min(page, Math.max(0, Math.ceil(sources.length / 20) - 1));
   return <div className="learning-material-list">
     {sources.slice(current * 20, current * 20 + 20).map((source) => <details key={source.id} open={expanded === source.id}>
       <summary onClick={(event) => { event.preventDefault(); setExpanded(expanded === source.id ? "" : source.id); }}>
-        <span>{showIssue && source.issue_key && <strong>{source.issue_key} · </strong>}{source.name || LABELS[source.kind] || "材料"}</span>
-        {(source.author || source.name) && <span className="muted">{source.author || LABELS[source.kind] || "文件"}</span>}
+        <span className="learning-material-label"><span>{showIssue && source.issue_key && <strong>{source.issue_key} · </strong>}{source.name || LABELS[source.kind] || "材料"}</span>
+          {notes && <span className="learning-citation-meta muted">{[source.name && source.name !== LABELS[source.kind] ? LABELS[source.kind] : "", source.turn_seq ? `第 ${source.turn_seq} 轮` : "", source.author].filter(Boolean).join(" · ")}</span>}
+          {[...new Set(notes?.filter(note => note.source_id === source.id).map(note => note.reason))].map(reason => <span className="learning-citation-reason" key={reason}><span className="muted">引用说明：</span>{reason}</span>)}
+        </span>
+        {notes ? <span className="learning-source-toggle muted">{expanded === source.id ? "收起原文" : "查看原文"}</span> : (source.author || source.name) && <span className="muted">{source.author || LABELS[source.kind] || "文件"}</span>}
       </summary>
       {expanded === source.id && <div className="learning-material-content">
         {!!(source.author || source.created_at || source.turn_seq) && <p className="muted">{source.author} {source.created_at}{source.turn_seq ? ` · 第 ${source.turn_seq} 轮` : ""}{source.turn_status === "failed" ? " · 未完成" : ""}</p>}

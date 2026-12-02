@@ -207,6 +207,9 @@ class LearningArchive:
                 for path,text in knowledge.get(kind,{}).get('files',{}).items():
                     self.put(conn, {'id': 'skill:'+kind+':'+path, 'kind':'skill', 'name':path, 'text':text,
                                     'independent':False,'version':knowledge[kind].get('commit','')})
+                for path, digest in knowledge.get(kind, {}).get('binary_files', {}).items():
+                    self.put(conn, {'id': 'skill:'+kind+':'+path, 'kind':'skill', 'name':path, 'sha256':digest,
+                                    'independent':False, 'origin':{'skill_pack':knowledge[kind]['pack_id'], 'member':path}})
 
     def knowledge(self) -> dict:
         with self.connect() as conn:

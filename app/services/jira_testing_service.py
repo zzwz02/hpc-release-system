@@ -220,7 +220,7 @@ def enqueue(conn, user, version, group, pack, settings):
     if "execution" not in config:
         config["execution"] = jira_execution.normalize(machine=config.get("machine", ""))
         config["execution_snapshot"] = jira_execution.legacy_snapshot(config.get("machine", ""), config.get("machines", []))
-    config.update(skill_commit=pack.get('deployed_commit', ''), skill_source='analysis_service',
+    config.update(skill_commit=pack.get('deployed_commit', ''), skill_source=pack.get('skill_source', 'analysis_service'),
                   skill_sha256=domain.pack_digest(pack), input_sha256=version['input_sha256'],
                   output_schema=jira_agent.RESULT_SCHEMA,
                   instructions=jira_agent.developer_instructions(group, version['input']['issue'].get('key', 'TEST'), '/TEST_WORKSPACE'))
@@ -231,11 +231,18 @@ def enqueue(conn, user, version, group, pack, settings):
         uploaded=[item['path'] for item in version['input']['files'] if item['path'].startswith('uploads/')],
         machine_text=jira_execution.instructions(config['execution'], config['execution_snapshot']))
     bid, cid = new_id('jtb'), new_id('jtr')
+    from app.services import jira_skill_candidates
+    workspace = (jira_skill_candidates.workspace(group.workspace_root, cid) if pack.get('candidate_id')
+                 else f'{group.workspace_root}/tests/{cid}')
+    if pack.get('candidate_id'):
+        config['candidate_id'] = pack['candidate_id']
+        config['base_commit'] = pack['base_commit']
+        config['instructions'] += '\n本轮项目根目录就是工作目录。使用其中的 AGENTS.md 和 .agents/skills；不读取或修改其他项目的 skill。'
     conn.execute('INSERT INTO jira_test_batches VALUES(?,?,?,?,?,?)',
                  (bid, version['id'], dumps_json(config), dumps_json(pack), user['username'], beijing_timestamp()))
     agent.create_conversation(conn, conversation_id=cid, issue_key=cid, issue_summary=version['title'],
                               agent_group=group.name, owner=user['username'], created_by=user['username'],
-                              workspace=f'{group.workspace_root}/tests/{cid}', machine=config['machine'], source_kind='test',
+                              workspace=workspace, machine=config['machine'], source_kind='test',
                               model_provider=config.get('model_provider', ''),
                               execution_config=config.get('execution'), execution_snapshot=config.get('execution_snapshot'),
                               executor_binding=jira_executor.binding(group))

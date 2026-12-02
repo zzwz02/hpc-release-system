@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import json
 import posixpath
+import re
 import secrets
 import shlex
 import ssl
@@ -131,6 +132,7 @@ class OpenCodeClient:
         self._processes = {}
         self._seen = {}
         self._closed = False
+        self._requests = {}
 
     async def __aenter__(self):
         try:
@@ -428,19 +430,30 @@ class OpenCodeClient:
                 for p in response['all'] if p['id'] in response['connected']
                 for key, value in p['models'].items()]
 
+    async def reload_skills(self, directory):
+        await self._api('POST', '/instance/dispose', directory=directory)
+
+    async def list_skills(self, directory):
+        return await self._api('GET', '/skill', directory=directory)
+
     async def start_thread(self, *, cwd, developer_instructions='', model='', model_provider='', **kwargs):
-        if kwargs.get('tools'):
-            raise CodexAppServerError('OpenCode 暂不支持网站动态工具协议')
+        readonly = bool(kwargs.get('read_only'))
+        if kwargs.get('tools') and not readonly:
+            raise CodexAppServerError('网站材料工具仅用于只读审阅任务')
         self.directory = cwd
         self.file_root = cwd
         meta = {'instructions': developer_instructions, 'provider': model_provider or self.provider,
-                'model': model or self.model, 'turns': {}}
+                'model': model or self.model, 'turns': {},
+                **({'read_only': True, 'tools': kwargs.get('tools') or []} if readonly else {})}
         self._session = await self._api('POST', '/session', {'title': posixpath.basename(cwd),
             'agent': self.agent, 'metadata': {'jira_website': meta},
-            'permission': [{'permission': name, 'pattern': '*', 'action': action}
+            'permission': ([{'permission': '*', 'pattern': '*', 'action': 'deny'},
+                *[{'permission': name, 'pattern': cwd + '/*', 'action': 'allow'} for name in ('read', 'glob', 'grep', 'list')],
+                *[{'permission': name, 'pattern': '*', 'action': 'allow'} for name in [
+                    *[tool['name'] for tool in kwargs.get('tools', [])], 'submit_review']]] if readonly else [{'permission': name, 'pattern': '*', 'action': action}
                            for action, names in [('allow', ['bash', 'edit', 'read', 'glob', 'grep', 'list', 'skill']),
                                                  ('deny', ['external_directory', 'webfetch', 'websearch', 'question', 'task'])]
-                           for name in names]})
+                           for name in names])})
         return self._thread_view({})
 
     def _thread_view(self, statuses):
@@ -484,6 +497,20 @@ class OpenCodeClient:
         instruction = '\n\n本轮交付：将最终 JSON 结论写入 ' + result_path + '，同时更新 artifacts/result.json 供知识包校验器检查。必须是本轮新结果，不能只在聊天中回复。'
         if output_schema:
             instruction += '\n结果必须满足以下 schema：\n' + json.dumps(output_schema, ensure_ascii=False)
+        if meta.get('read_only'):
+            from app.integrations import opencode_review
+            tools = [*meta.get('tools', []), {'name': 'submit_review',
+                'description': '完成审阅后提交本轮 JSON 结论。', 'inputSchema': output_schema}]
+            for tool in tools:
+                await self.write_file(self.directory + '/.opencode/tools/' + tool['name'] + '.ts',
+                    opencode_review.source(tool, self.directory, result_path if tool['name'] == 'submit_review' else ''))
+            await self.create_directory(self.directory + '/.jira-tools/replies')
+            await self.create_directory(self.directory + '/artifacts/results')
+            await self.reload_skills(self.directory)
+            available = await self._api('GET', '/experimental/tool/ids')
+            if not all(tool['name'] in available for tool in tools):
+                raise CodexAppServerError('OpenCode 未加载本任务的材料读取或结论提交工具')
+            instruction = '\n\n通过材料工具按需读取证据，完成后调用 submit_review 提交结论。'
         await self._api('POST', f'/session/{thread_id}/prompt_async', {
             'messageID': mid, 'agent': self.agent,
             'model': {'providerID': meta['provider'], 'modelID': selected_model},
@@ -491,6 +518,24 @@ class OpenCodeClient:
             'system': meta['instructions'], 'parts': [{'type': 'text', 'text': text + instruction}]})
         self._watch(thread_id, mid)
         return {'id': mid, 'status': 'inProgress'}
+
+    async def respond_tool(self, request_id, response):
+        if request_id not in self._requests:
+            raise CodexAppServerError('材料请求不属于当前会话')
+        directory = self._requests[request_id]
+        content = []
+        for index, item in enumerate(response.get('contentItems', [])):
+            if item.get('type') == 'inputText':
+                content.append(item.get('text', ''))
+            elif item.get('type') == 'inputImage':
+                url = item.get('imageUrl') or item.get('image_url', '')
+                if not url.startswith('data:image/') or ';base64,' not in url:
+                    raise CodexAppServerError('材料图片格式不受支持')
+                name = '/.jira-materials/' + request_id + '-' + str(index) + '.png'
+                await self.write_file(directory + name, base64.b64decode(url.split(';base64,', 1)[1], validate=True))
+                content.append('图片材料：请用 read 工具读取 ' + directory + name)
+        await self.write_file(directory + '/.jira-tools/replies/' + request_id + '.json',
+            json.dumps({'success': response.get('success', False), 'content': content}, ensure_ascii=False).encode())
 
     async def steer_turn(self, *args):
         raise CodexAppServerError('OpenCode 当前不支持运行中追加，请等本轮结束后发送下一轮')
@@ -598,6 +643,15 @@ class OpenCodeClient:
                             if self._seen.get(item['id']) == digest:
                                 continue
                             self._seen[item['id']] = digest
+                            state = item.get('state') or {}
+                            request = (state.get('metadata') or {}).get('jira_request', '')
+                            tools = self._session['metadata']['jira_website'].get('tools', [])
+                            if (item['type'] in {tool['name'] for tool in tools} and state.get('status') == 'running'
+                                    and re.fullmatch(r'[a-f0-9-]{36}', request) and request not in self._requests):
+                                self._requests[request] = self.directory
+                                self._events.put_nowait({'id': request, 'method': 'item/tool/call', 'params': {
+                                    'threadId': thread_id, 'turnId': turn_id, 'callId': request,
+                                    'tool': item['type'], 'arguments': state.get('input')}})
                             method = 'item/started' if item.get('status') == 'inProgress' else 'item/completed'
                             self._events.put_nowait({'method': method, 'params': {'threadId': thread_id, 'turnId': turn_id, 'item': item}})
                         if target['status'] != 'inProgress':

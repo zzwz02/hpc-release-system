@@ -8,15 +8,15 @@ import posixpath
 import time
 from pathlib import Path
 
+from app import runtime_config
 from app.config import settings
 from app.db.connection import transaction
 from app.db.jira_agent_connection import connect_jira_agent
 from app.domain import jira_learning as domain
-from app.integrations import jira, knowledge_repository
-from app.integrations.codex_app_server import CodexAppServerClient
+from app.integrations import jira, knowledge_repository, jira_executor
 from app.repositories import jira_learning_repo as repo
 from app.timeutil import beijing_timestamp, beijing_now
-from app.services import jira_learning_knowledge, jira_learning_snapshots as snapshots
+from app.services import jira_learning_knowledge, jira_learning_snapshots as snapshots, jira_skill_sources
 from app.services.jira_learning_materials import TOOL
 from app.services.jira_learning_archive import LearningArchive
 from app.services import jira_learning_worker as worker
@@ -29,12 +29,13 @@ _DEVELOPER_INSTRUCTIONS = (
 )
 _INITIAL_PROMPT = (
     "$jira-knowledge-curator 综合 source.json 的全部 cases 和两个 skill 快照，按知识点返回最多 8 条提案，不逐张生成补丁。"
-    "skills-context.md 是独立 jira_agent_skill 仓库的 patch 基线；analysis-skills.md 是采集时的服务规则，未必是历史任务使用的版本。"
-    "files[].path 从独立仓库根起算，files[].updated_text 是修改后全文；同一知识点的关联文件一起交付。"
+    "skills-context.md 是本任务固定的修改基线（新任务使用上传包，历史任务沿用原快照）；analysis-skills.md 仅作部署参考。"
+    "files[].path 相对基线根目录，files[].updated_text 是修改后全文；同一知识点的关联文件一起交付。"
     "只提议可复用的 skill 改进，不生成案例资料；原始案例通过 evidence_ids 引用。"
+    "summary 简述问题与修改目的，proposed_text 只补充未涵盖的说明；evidence_notes 为引用材料简述支持的判断，不冒充原文或已验证事实。"
     "比较各案例支持的条件、反例及未验证之处；重复转述不算独立支持，不为凑齐共同结论消除差异。evidence_ids 引用材料中存在的来源。dependencies 列出修改依赖的已有知识文件。"
     "修订时 previous_id 引用 proposals.json 中的提案，新提案留空。"
-    "已被仓库覆盖的经验不重复提案；确认仓库改动未部署时说明需更新服务，不仅凭快照差异判定版本先后。"
+    "基线已覆盖的经验不重复提案；部署差异不自动并入提案，也不据此判定版本先后。"
     "尚未修复的工单仍可整理已验证的方法；根因和修复效果须有对应证据。"
     "source.json 是概览，不含全部正文。用 read_learning_material 的 list 按 Jira 查询材料，read case:<编号> 查看各轮结果与人工补充入口；原文和 skill 模块按需读取，可用 source_ids 批量读。准备中的材料不算缺失，先处理已就绪内容；未核对的案例不得声称已覆盖。"
     "材料缺失先尝试读取；只有仍影响本条判断的失败请求写入 material_gaps（source_id、impact），无缺失时为空。"
@@ -141,7 +142,14 @@ class JiraLearningRunner:
         uncertain = bool(codex_turn_id or job.get('phase') in ('starting', 'recovering'))
         phase = 'collecting'
         try:
-            group = domain.load_groups().get(job['agent_group'])
+            binding = json.loads(job.get('executor_binding_json') or '{}')
+            if not binding and thread_id:
+                # Legacy conversations remain on their configured service.
+                values = runtime_config.section('jira_learning:' + job['agent_group'])
+                binding = {'connection_id': 'configured-learning-codex', 'backend': 'codex',
+                    'model': values.get('MODEL', ''), 'model_provider': '', 'effort': '',
+                    'timeout': int(values.get('TURN_TIMEOUT_SECONDS', 3600))}
+            group = domain.execution_group(job['agent_group'], binding or None)
             if group is None:
                 raise ValueError('未配置对应学习服务')
             if job.get('cancel_requested') and not uncertain:
@@ -163,10 +171,11 @@ class JiraLearningRunner:
                         job_fields={'phase': 'recovering' if uncertain else 'connecting'})
             phase = 'connecting'
             directory = settings.jira_agent_data_dir / 'learning' / job['id']
-            client = CodexAppServerClient(group.ws_url, group.ws_token, client_name='jira_knowledge_learning',
-                                          dynamic_tools=True)
-            await client.connect()
             workspace = posixpath.join(group.workspace_root, job['id'])
+            client = jira_executor.create_client(group.execution, workspace=workspace,
+                client_name='jira_knowledge_learning', dynamic_tools=True)
+            self._write(job['id'], learning_turn['id'], job_fields={'executor_binding_json': json.dumps(group.binding)})
+            await client.connect()
             remote = None
             if thread_id:
                 await client.resume_thread(thread_id, model=group.model)
@@ -214,7 +223,12 @@ class JiraLearningRunner:
                     conn.close()
                 if cancelled:
                     raise LearningCancelled()
-                await client.create_directory(workspace)
+                await client.create_directory(workspace + '/.git')
+                pack = Path(__file__).resolve().parents[2] / 'deploy/jira-learning/pack'
+                for name in ('AGENTS.md', '.agents/skills/jira-knowledge-curator/SKILL.md'):
+                    path = posixpath.join(workspace, name)
+                    await client.create_directory(posixpath.dirname(path))
+                    await client.write_file(path, (pack / name).read_bytes())
                 for name, data in {
                     'source.json': model_content,
                     'skills-context.md': skills.encode(),
@@ -230,10 +244,9 @@ class JiraLearningRunner:
                 if restoring_history:
                     thread_id = ''
                 if not thread_id:
-                    thread = await client.start_thread(cwd=workspace, model=group.model,
-                        service_name='release-system-jira-learning', developer_instructions=_DEVELOPER_INSTRUCTIONS,
-                        tools=[TOOL])
-                    thread_id = thread['id']
+                    from app.services.jira_testing_runner import readonly_thread
+                    thread_id = await readonly_thread(client, workspace, group.model, _DEVELOPER_INSTRUCTIONS,
+                        tools=[TOOL], backend=group.execution.executor_backend, provider=group.execution.model_provider)
                     fields = {'thread_id': thread_id}
                     if source.pop('legacy_thread_without_tools', None):
                         fields.update(snapshots.write(job['id'], snapshots.metadata(source)))
@@ -250,8 +263,8 @@ class JiraLearningRunner:
                 if ids:
                     prompt += '\n本轮只修订这些提案，其他提案不变：' + ', '.join(ids)
                 turn = await client.start_turn(thread_id, prompt, output_schema=domain.PROPOSAL_SCHEMA,
-                    model=group.model, skill=('jira-knowledge-curator', posixpath.join(
-                        posixpath.dirname(group.workspace_root), '.agents/skills/jira-knowledge-curator/SKILL.md')))
+                    model=group.model, effort=group.effort, skill=('jira-knowledge-curator', posixpath.join(
+                        workspace, '.agents/skills/jira-knowledge-curator/SKILL.md')))
                 codex_turn_id = turn['id']
                 self._write(job['id'], learning_turn['id'], turn_fields={'codex_turn_id': codex_turn_id})
             phase = 'running'
@@ -391,14 +404,15 @@ class JiraLearningRunner:
         source.update(title=job.get('title',''),knowledge_pending=True,captured_at=beijing_timestamp())
         self._persist_source(job,source)
         self._collect(job,archive)
-        group=domain.load_groups()[job['agent_group']]
-        knowledge=await jira_learning_knowledge.collect(job['agent_group'],group.repository_ref,bool(job['repository_only']))
+        ref=runtime_config.section('jira_learning:' + job['agent_group']).get('REPOSITORY_REF', '')
+        knowledge=await jira_learning_knowledge.collect(job['agent_group'],ref,bool(job['repository_only']), jira_skill_sources.frozen(job))
         await asyncio.to_thread(archive.set_knowledge,knowledge)
         source=archive.bundle()
         source.update(title=job.get('title',''),knowledge_snapshot=knowledge,captured_at=beijing_timestamp())
         self._persist_source(job, source)
         snapshot=knowledge['repository']['files']
-        entry={p:text for p,text in snapshot.items() if p in ('AGENTS.md',knowledge_repository.PREFIX+'SKILL.md')}
+        start = knowledge_repository.prefix(knowledge['repository'].get('source'))
+        entry={p:text for p,text in snapshot.items() if p in (start+'AGENTS.md',start+knowledge_repository.PREFIX+'SKILL.md')}
         skills=domain.skill_context(entry)+'\n\n'+self._skill_index(snapshot,'repository')
         return source, snapshot, skills
 
@@ -411,6 +425,8 @@ class JiraLearningRunner:
             aliases = await worker.execute('inherit', archive.directory, source['imports'])
             for proposal in source.get('combination', []):
                 proposal['evidence_ids'] = list(dict.fromkeys(aliases.get(sid, sid) for sid in proposal['evidence_ids']))
+                for note in proposal.get('evidence_notes', []):
+                    note['source_id'] = aliases.get(note['source_id'], note['source_id'])
             source.pop('imports')
             self._persist_source(job, source)
         knowledge = await asyncio.to_thread(archive.knowledge)
@@ -418,8 +434,8 @@ class JiraLearningRunner:
             if saved.get('repository', {}).get('files'):
                 knowledge = saved
             elif source.get('knowledge_pending'):
-                group = domain.load_groups()[job['agent_group']]
-                knowledge = await jira_learning_knowledge.collect(job['agent_group'], group.repository_ref, bool(job['repository_only']))
+                ref = runtime_config.section('jira_learning:' + job['agent_group']).get('REPOSITORY_REF', '')
+                knowledge = await jira_learning_knowledge.collect(job['agent_group'], ref, bool(job['repository_only']), jira_skill_sources.frozen(job))
             else:
                 raise ValueError('旧任务没有独立知识仓库快照，请刷新材料重新整理')
             await asyncio.to_thread(archive.set_knowledge, knowledge)
@@ -427,7 +443,8 @@ class JiraLearningRunner:
             self._collect(job, archive)
         source = {**source, **archive.bundle(), 'knowledge_snapshot': knowledge}
         snapshot = knowledge['repository']['files']
-        entry = {p: text for p, text in snapshot.items() if p in ('AGENTS.md', knowledge_repository.PREFIX+'SKILL.md')}
+        start = knowledge_repository.prefix(knowledge['repository'].get('source'))
+        entry = {p: text for p, text in snapshot.items() if p in (start+'AGENTS.md', start+knowledge_repository.PREFIX+'SKILL.md')}
         return source, snapshot, domain.skill_context(entry)+'\n\n'+self._skill_index(snapshot, 'repository')
 
     def _fail(self, job: dict, learning_turn: dict, message: str) -> None:
@@ -452,7 +469,7 @@ class JiraLearningRunner:
 
     async def _consume(
         self,
-        client: CodexAppServerClient,
+        client,
         job_id: str,
         learning_turn_id: str,
         thread_id: str,

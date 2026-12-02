@@ -1,3 +1,4 @@
+from tests.learning_helpers import uploaded_baseline
 """Historical inputs and public workflows survive the unified learning pipeline."""
 import asyncio
 import hashlib
@@ -111,7 +112,7 @@ def test_http_creation_and_single_batch_publication_share_one_contract(env):
     app.include_router(router)
     app.dependency_overrides[require_login] = lambda: RM
     with TestClient(app) as client:
-        body = {'issue_keys': ['MC3-10', 'MC3-11'], 'agent_group': 'HPC', 'request_id': 'http-once', 'repository_only': True}
+        body = {'issue_keys': ['MC3-10', 'MC3-11'], 'agent_group': 'HPC', 'request_id': 'http-once', 'repository_only': True, **uploaded_baseline()}
         result = client.post('/api/jira-agent/learning/jobs', json=body)
         assert result.status_code == 200
         assert set(result.json()) == {'job', 'reused'}
@@ -128,16 +129,15 @@ def test_http_creation_and_single_batch_publication_share_one_contract(env):
         assert len({p['deployments'][0]['id'] for p in details['proposals']}) == 1
 
 
-def test_refresh_of_cancelled_import_retains_pending_snapshot_sources(env):
+def test_cancelled_import_retains_pending_snapshot_sources(env):
     from app.services import jira_learning_relations as relations
     _, _, conn = env
     first, a = stage(conn)
     _, b = stage(conn, key='MC3-2')
     combined = relations.combine(RM, [a['id'], b['id']], '', 'pending-import')['job']
     service.cancel(RM, combined['id'])
-    refreshed = service.refresh(RM, combined['id'])['job']
-    asyncio.run(execution.JiraLearningRunner()._reload(repo.get_job(conn, refreshed['id']), {}))
-    source = service.get_source(refreshed['id'])
+    asyncio.run(execution.JiraLearningRunner()._reload(repo.get_job(conn, combined['id']), {}))
+    source = service.get_source(combined['id'])
     assert len(source['sources']) == 2
     assert source['combination'][0]['evidence_ids'] == [first['id'] + ':' + sid for sid in a['evidence_ids']]
 
