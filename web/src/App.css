@@ -3359,11 +3359,15 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .mcp-token-notice ul { margin: 0; padding-left: 20px; }
 .mcp-token-notice li + li { margin-top: 6px; }
 .mcp-new-token { margin-top: 12px; padding: 10px 12px; background: var(--warn-bg); border: 1px solid var(--warn-bd); border-radius: var(--r); color: var(--warn-fg); }
-.mcp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-items: start; }
-.mcp-grid > .panel, .mcp-logs { min-width: 0; }
+.mcp-stats .panel-head { padding: 8px 14px; flex: 0 0 auto; }
+.mcp-stats .panel-head h3 { margin: 0; line-height: 1.35; }
+.mcp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-items: stretch; }
+.mcp-grid > .panel { display: flex; flex-direction: column; height: 440px; min-width: 0; overflow: hidden; }
+.mcp-logs { min-width: 0; }
 .mcp-grid .table { border: 0; border-radius: 0; }
 .mcp-stats-scroll { max-height: 440px; overflow: auto; scrollbar-gutter: stable; }
-.mcp-days { display: flex; flex-direction: column; gap: 3px; }
+.mcp-grid > .panel > .mcp-stats-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+.mcp-days { display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; }
 .mcp-days > * { flex-shrink: 0; }
 .mcp-day { display: grid; grid-template-columns: 48px minmax(0, 1fr) 110px; align-items: center; gap: 8px; font-size: 12px; }
 .mcp-day-label { color: var(--muted); font-variant-numeric: tabular-nums; }

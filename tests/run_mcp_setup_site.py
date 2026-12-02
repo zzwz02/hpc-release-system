@@ -18,13 +18,14 @@ def main():
                           JIRA_AGENT_DATA_DIR=str(folder / 'data'), JIRA_AGENT_RUNNER_ENABLED='false',
                           JIRA_LEARNING_RUNNER_ENABLED='false', JIRA_TESTING_RUNNER_ENABLED='false')
         (folder / "site.conf").write_text("[site]\nPUBLIC_BASE_URL = https://different.example\n")
+        import datetime as dt
         from app.config import settings
         from app.db.connection import connect
         from app.domain.authn import hash_password
         from app.main import create_app
         from app.repositories import mcp_repo
         from app.services import mcp_service
-        from app.timeutil import beijing_timestamp
+        from app.timeutil import beijing_now, beijing_timestamp
         import uvicorn
         conn = connect(settings.db_path)
         conn.execute('INSERT INTO users(username,password_hash,role,display_name) VALUES (?,?,?,?)',
@@ -36,14 +37,23 @@ def main():
         conn.execute('INSERT INTO users(username,password_hash,role,display_name) VALUES (?,?,?,?)',
                      ('zhawu', hash_password('test-password'), 'Owner', 'Zhawu usage test'))
         conn.commit()
-        for username, count, status in (('mcp_rm_test', 51, 'ok'), ('zhawu', 2, 'error')):
-            token = mcp_service.create_token(conn, {'username': username}, f'{username}-browser-usage')
+        now = beijing_now()
+        rm_token = mcp_service.create_token(conn, {'username': 'mcp_rm_test'}, 'mcp_rm_test-browser-usage')
+        for offset in (4, 2, 0):
+            ts = (now - dt.timedelta(days=offset)).strftime('%Y-%m-%d 10:00:00')
             entry = {
-                'created_at': beijing_timestamp(), 'username': username, 'token_id': token['id'],
-                'kind': 'tool', 'category': 'jira', 'tool': 'jira_search', 'status': status,
+                'created_at': ts, 'username': 'mcp_rm_test', 'token_id': rm_token['id'],
+                'kind': 'tool', 'category': 'jira', 'tool': 'jira_search', 'status': 'ok',
             }
-            for _ in range(count):
+            for _ in range(17):
                 mcp_repo.insert_log(conn, entry)
+        zhawu_token = mcp_service.create_token(conn, {'username': 'zhawu'}, 'zhawu-browser-usage')
+        zhawu_entry = {
+            'created_at': beijing_timestamp(), 'username': 'zhawu', 'token_id': zhawu_token['id'],
+            'kind': 'tool', 'category': 'jira', 'tool': 'jira_search', 'status': 'error',
+        }
+        for _ in range(2):
+            mcp_repo.insert_log(conn, zhawu_entry)
         conn.commit()
         conn.close()
         uvicorn.run(create_app(), host='127.0.0.1', port=args.port)

@@ -302,7 +302,7 @@ def stats(conn: sqlite3.Connection, filters: dict[str, str]) -> dict[str, Any]:
             SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS calls,
                    COALESCE(SUM(status = 'error'), 0) AS errors, COUNT(DISTINCT username) AS users
             FROM mcp_call_logs WHERE {where}
-            GROUP BY day ORDER BY day
+            GROUP BY day ORDER BY day DESC
             """
         ),
     }

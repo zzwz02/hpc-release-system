@@ -3,7 +3,8 @@
  *
  * 接入配置: personal tokens (shown once), Claude Code / Codex setup and the
  * tool list.  使用统计: totals, daily / tool / user counts and the call log.
- * Lists show up to ten rows with internal scrolling. RM sees everyone; others see only
+ * Summary panels share a uniform height with internal scrolling; the call log shows up to
+ * ten rows with internal scrolling. RM sees everyone; others see only
  * their own usage (the backend enforces this).
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -387,7 +388,7 @@ function StatsRows({ children, className = "table" }: { children: ReactNode; cla
     if (!element) return;
     function measure() {
       if (!element) return;
-      const rows = [...element.querySelectorAll<HTMLElement>("tbody > tr:not(.mcp-log-detail), .mcp-day")].slice(0, 10);
+      const rows = [...element.querySelectorAll<HTMLElement>("tbody > tr:not(.mcp-log-detail)")].slice(0, 10);
       if (!rows.length) return;
       const rowHeight = rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0);
       if (!rowHeight) return;
@@ -432,7 +433,8 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
     queryFn: () => getStats(days, username, tokenId, includeZhawu),
   });
   const stats = statsQuery.data;
-  const maxDay = Math.max(1, ...(stats?.by_day ?? []).map((day) => day.calls));
+  const byDay = [...(stats?.by_day ?? [])].sort((a, b) => (b.day > a.day ? 1 : b.day < a.day ? -1 : 0));
+  const maxDay = Math.max(1, ...byDay.map((day) => day.calls));
 
   function filterByUser(value: string) {
     setUsername(value);
@@ -512,9 +514,9 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
           <div className="mcp-grid">
             <div className="panel">
               <div className="panel-head"><h3>每日调用</h3></div>
-              <StatsRows className="panel-body mcp-days">
-                {stats.by_day.length === 0 && <div className="muted">暂无记录</div>}
-                {stats.by_day.map((day) => (
+              <div className="panel-body mcp-days mcp-stats-scroll">
+                {byDay.length === 0 && <div className="muted">暂无记录</div>}
+                {byDay.map((day) => (
                   <div key={day.day} className="mcp-day" title={`${day.day}：${day.calls} 次，失败 ${day.errors}，${day.users} 人`}>
                     <span className="mcp-day-label">{day.day.slice(5)}</span>
                     <span className="mcp-day-bar">
@@ -523,12 +525,12 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                     <span className="mcp-day-num">{day.calls}{day.errors ? <span className="mcp-err"> / {day.errors} 失败</span> : null}</span>
                   </div>
                 ))}
-              </StatsRows>
+              </div>
             </div>
 
             <div className="panel">
               <div className="panel-head"><h3>按工具</h3></div>
-              <StatsRows>
+              <div className="table mcp-stats-scroll">
                 <table>
                   <thead><tr><th>分类</th><th>工具</th><th>调用</th><th>失败</th><th>人数</th><th>平均耗时</th></tr></thead>
                   <tbody>
@@ -544,13 +546,13 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                     ))}
                   </tbody>
                 </table>
-              </StatsRows>
+              </div>
             </div>
 
             {canViewAll && (
               <div className="panel">
                 <div className="panel-head"><h3>按用户</h3></div>
-                <StatsRows>
+                <div className="table mcp-stats-scroll">
                   <table>
                     <thead><tr><th>用户</th><th>调用</th><th>工具调用</th><th>失败</th><th>最近使用</th></tr></thead>
                     <tbody>
@@ -570,7 +572,7 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                       ))}
                     </tbody>
                   </table>
-                </StatsRows>
+                </div>
               </div>
             )}
 

@@ -78,6 +78,51 @@ test("MCP usage includes zhawu only when checked, with matching statistics and l
   await expect(calls).toHaveText("51");
 });
 
+test("MCP usage daily calls sort descending and summary panels have uniform compact height", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect((await page.request.post(base + "/api/login", {
+    data: { username: "mcp_rm_test", password: "test-password" },
+  })).ok()).toBeTruthy();
+  await page.goto(base + "/mcp-console");
+  const statsResponsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/mcp/stats",
+  );
+  await page.getByRole("button", { name: "使用统计", exact: true }).click();
+  const statsPayload = await (await statsResponsePromise).json() as { by_day: { day: string }[] };
+  const expectedDays = statsPayload.by_day.map(row => row.day.slice(5));
+  expect(expectedDays.length).toBe(3);
+  expect([...expectedDays].sort().reverse()).toEqual(expectedDays);
+
+  const dayLabels = page.locator(".mcp-day-label");
+  await expect(dayLabels).toHaveCount(3);
+  expect(await dayLabels.allInnerTexts()).toEqual(expectedDays);
+
+  const panels = page.locator(".mcp-grid > .panel");
+  await expect(panels).toHaveCount(3);
+  const heights = await panels.evaluateAll(elements =>
+    elements.map(el => el.getBoundingClientRect().height),
+  );
+  expect(Math.abs(heights[0] - heights[1])).toBeLessThanOrEqual(1);
+  expect(Math.abs(heights[1] - heights[2])).toBeLessThanOrEqual(1);
+
+  const headMetrics = await panels.locator(":scope > .panel-head").evaluateAll(heads =>
+    heads.map(head => {
+      const h3 = head.querySelector("h3");
+      const h3Style = h3 ? getComputedStyle(h3) : null;
+      return {
+        height: head.getBoundingClientRect().height,
+        marginTop: h3Style?.marginTop ?? "",
+        marginBottom: h3Style?.marginBottom ?? "",
+      };
+    }),
+  );
+  for (const metric of headMetrics) {
+    expect(metric.height).toBeLessThanOrEqual(44);
+    expect(metric.marginTop).toBe("0px");
+    expect(metric.marginBottom).toBe("0px");
+  }
+});
+
 test("Guest MCP exposes only four tools and the MC3 project scope", async ({ page }) => {
   expect((await page.request.post(base + "/api/login", {
     data: { username: "mcp_guest_test", password: "test-password" },

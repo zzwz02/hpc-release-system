@@ -1540,3 +1540,32 @@ def test_attachment_reports_unread_binary_and_rejects_oversized_content(site, mo
         metadata = json.loads(result['content'][0]['text'])
         assert not result['isError'] and metadata['status'] == 'needs_user_action'
         assert metadata['content_returned'] is False and '保存本地文件' in metadata['suggested_question']
+
+
+def test_stats_by_day_ordered_descending(site):
+    import datetime as dt
+    from app.repositories import mcp_repo
+    from app.timeutil import beijing_now
+
+    client, current, token_for, _ = site
+    token_for("alice", "Owner")
+    now = beijing_now()
+    # Insert out of order across 3 distinct recent dates within the default 30-day window.
+    day_offsets = (3, 0, 5)
+    conn = connect(settings.db_path)
+    try:
+        token_id = conn.execute("SELECT id FROM mcp_tokens WHERE username = 'alice'").fetchone()["id"]
+        for offset in day_offsets:
+            ts = (now - dt.timedelta(days=offset)).strftime("%Y-%m-%d 10:00:00")
+            mcp_repo.insert_log(conn, {
+                "created_at": ts, "username": "alice", "token_id": token_id,
+                "kind": "tool", "category": "jira", "tool": "jira_search", "status": "ok",
+            })
+        conn.commit()
+    finally:
+        conn.close()
+
+    current.update(username="rm", role="RM")
+    stats = client.get("/api/mcp/stats").json()
+    expected = [(now - dt.timedelta(days=offset)).strftime("%Y-%m-%d") for offset in (0, 3, 5)]
+    assert [row["day"] for row in stats["by_day"]] == expected
