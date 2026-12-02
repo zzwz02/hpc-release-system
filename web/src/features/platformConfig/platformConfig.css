@@ -28,6 +28,7 @@
 .platform-badge.neutral { background: var(--surface-2); color: var(--muted); }
 .platform-badge.preview { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
 .platform-card-body { padding: 24px; }
+.platform-card-body .table { width: 100%; max-width: 100%; overflow-x: auto; }
 .platform-state-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 16px 0; background: var(--surface-2); border-radius: 8px; margin-bottom: 24px; }
 .platform-state-grid > div { display: grid; gap: 5px; padding: 0 20px; border-right: 1px solid var(--border); }
 .platform-state-grid > div:last-child { border-right: 0; }
@@ -74,9 +75,11 @@
   .platform-config-title h1 { font-size: 22px; }
   .platform-config-header-actions { width: 100%; justify-content: space-between; }
   .platform-config-layout { grid-template-columns: 1fr; gap: 18px; }
-  .platform-config-nav { position: static; display: grid; grid-template-columns: 1fr 1fr; padding: 6px; gap: 4px; }
+  .platform-config-nav { position: static; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px; gap: 4px; }
   .platform-config-nav-label, .platform-config-nav small { display: none; }
-  .platform-config-nav a { margin: 0; padding: 12px 10px; gap: 8px; }
+  .platform-config-nav a { margin: 0; padding: 10px 6px; gap: 6px; justify-content: center; min-width: 0; font-size: 13px; }
+  .platform-config-nav a > span { min-width: 0; }
+  .platform-config-nav strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .platform-card-header, .platform-card-body, .platform-card-footer { padding: 18px 16px; }
   .platform-card-title { align-items: flex-start; gap: 10px; }
   .platform-state-grid > div { padding: 0 10px; }

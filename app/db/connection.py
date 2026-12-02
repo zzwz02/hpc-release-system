@@ -353,6 +353,24 @@ def init_db(conn: sqlite3.Connection) -> None:
             updated_by TEXT NOT NULL DEFAULT ''
         );
 
+        -- Persistent state for Gerrit path-change monitors (e.g. hpc_jenkinslib/replacer).
+        CREATE TABLE IF NOT EXISTS notification_repo_watches (
+            watch_key TEXT PRIMARY KEY,
+            repo_head_commit TEXT NOT NULL DEFAULT '',
+            path_commit TEXT NOT NULL DEFAULT '',
+            last_checked_date TEXT NOT NULL DEFAULT '',
+            alert_start_date TEXT NOT NULL DEFAULT '',
+            alert_commit TEXT NOT NULL DEFAULT '',
+            last_notified_date TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+
+        -- Durable send receipts for non-JIRA scheduled notifications (Jenkins, release deadlines).
+        CREATE TABLE IF NOT EXISTS notification_receipts (
+            event_key TEXT PRIMARY KEY,
+            sent_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS artifacts (
             release_id TEXT NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
             kind TEXT NOT NULL,

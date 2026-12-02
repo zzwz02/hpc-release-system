@@ -5,7 +5,7 @@ import asyncio
 import logging
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -13,7 +13,7 @@ from app import runtime_config
 from app.config import settings
 from app.db.jira_agent_connection import connect_jira_agent
 from app.domain import jira_agent
-from app.integrations import dingtalk
+from app.integrations import dingtalk, gerrit
 from app.repositories import releases_repo, users_repo
 from app.timeutil import beijing_timestamp
 
@@ -33,7 +33,19 @@ RELEASE_MILESTONES = {
     "qa_deadline": "QA 截止",
     "release_date": "发布日",
 }
-POLLED_KINDS = ("jira_agent_turn", "jenkins_failures", "release_deadlines")
+# Daily Gerrit monitor for white-label keyword replacer rules (Beijing time).
+REPLACER_NOTIFICATION_KIND = "jenkinslib_replacer_changes"
+REPLACER_GERRIT_REPO = "hpc_jenkinslib"
+REPLACER_GERRIT_BRANCH = "master"
+REPLACER_GERRIT_PATH = "replacer"
+REPLACER_CHECK_HOUR = 9
+REPLACER_REMINDER_HOUR = 10
+REPLACER_REMINDER_DAYS = 3
+REPLACER_REMINDER_MESSAGE = (
+    "白牌关键字替换规则发生变化，请及时查看了解。"
+    "详见 Gerrit hpc_jenkinslib 仓库 master 分支 replacer 文件夹"
+)
+POLLED_KINDS = ("jira_agent_turn", "jenkins_failures", "release_deadlines", REPLACER_NOTIFICATION_KIND)
 
 
 def jira_message(turn, submitter_name: str = "") -> str:
@@ -184,6 +196,116 @@ class NotificationPoller:
         if failure is not None:
             raise failure
 
+    async def _replacer_changes(self, channel):
+        from app.db.connection import connect
+
+        now = datetime.strptime(beijing_timestamp(), "%Y-%m-%d %H:%M:%S")
+        today = now.date().isoformat()
+        with closing(connect(settings.db_path)) as main:
+            row = main.execute(
+                "SELECT watch_key, repo_head_commit, path_commit, last_checked_date, "
+                "alert_start_date, alert_commit, last_notified_date, updated_at "
+                "FROM notification_repo_watches WHERE watch_key = ?",
+                (REPLACER_NOTIFICATION_KIND,),
+            ).fetchone()
+        state = dict(row) if row else None
+        check_error = None
+        send_error = None
+
+        if now.hour >= REPLACER_CHECK_HOUR and (state is None or state["last_checked_date"] < today):
+            cache_dir = Path(settings.jira_agent_data_dir) / "gerrit_monitor" / REPLACER_NOTIFICATION_KIND
+            try:
+                repo_head, path_commit = await asyncio.to_thread(
+                    gerrit.latest_path_commit,
+                    REPLACER_GERRIT_REPO,
+                    REPLACER_GERRIT_BRANCH,
+                    REPLACER_GERRIT_PATH,
+                    cache_dir=cache_dir,
+                    project_root=settings.db_path.parent,
+                    known_head=state["repo_head_commit"] if state else "",
+                    known_path_commit=state["path_commit"] if state else "",
+                )
+            except Exception as exc:  # noqa: BLE001 - keep any active 10:00 reminder running
+                check_error = exc
+            else:
+                prev_commit = state["path_commit"] if state else ""
+                alert_start_date = state["alert_start_date"] if state else ""
+                alert_commit = state["alert_commit"] if state else ""
+                last_notified_date = state["last_notified_date"] if state else ""
+                if prev_commit and path_commit != prev_commit:
+                    alert_start_date = today
+                    alert_commit = path_commit
+                elif not prev_commit:
+                    alert_start_date = ""
+                    alert_commit = ""
+                updated_at = beijing_timestamp()
+                with closing(connect(settings.db_path)) as main:
+                    with main:
+                        main.execute(
+                            """
+                            INSERT INTO notification_repo_watches (
+                                watch_key, repo_head_commit, path_commit, last_checked_date,
+                                alert_start_date, alert_commit, last_notified_date, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(watch_key) DO UPDATE SET
+                                repo_head_commit = excluded.repo_head_commit,
+                                path_commit = excluded.path_commit,
+                                last_checked_date = excluded.last_checked_date,
+                                alert_start_date = excluded.alert_start_date,
+                                alert_commit = excluded.alert_commit,
+                                last_notified_date = excluded.last_notified_date,
+                                updated_at = excluded.updated_at
+                            """,
+                            (
+                                REPLACER_NOTIFICATION_KIND,
+                                repo_head,
+                                path_commit,
+                                today,
+                                alert_start_date,
+                                alert_commit,
+                                last_notified_date,
+                                updated_at,
+                            ),
+                        )
+                state = {
+                    "watch_key": REPLACER_NOTIFICATION_KIND,
+                    "repo_head_commit": repo_head,
+                    "path_commit": path_commit,
+                    "last_checked_date": today,
+                    "alert_start_date": alert_start_date,
+                    "alert_commit": alert_commit,
+                    "last_notified_date": last_notified_date,
+                    "updated_at": updated_at,
+                }
+
+        if (
+            now.hour >= REPLACER_REMINDER_HOUR
+            and state
+            and state["alert_start_date"]
+            and state["last_notified_date"] != today
+        ):
+            elapsed = (now.date() - date.fromisoformat(state["alert_start_date"])).days
+            if 0 <= elapsed < REPLACER_REMINDER_DAYS:
+                try:
+                    await dingtalk.send_text(channel, REPLACER_REMINDER_MESSAGE)
+                except Exception as exc:  # noqa: BLE001 - report error after check_error handling
+                    send_error = exc
+                else:
+                    notified_at = beijing_timestamp()
+                    with closing(connect(settings.db_path)) as main:
+                        with main:
+                            main.execute(
+                                "UPDATE notification_repo_watches "
+                                "SET last_notified_date = ?, updated_at = ? "
+                                "WHERE watch_key = ?",
+                                (today, notified_at, REPLACER_NOTIFICATION_KIND),
+                            )
+
+        if send_error is not None:
+            raise send_error
+        if check_error is not None:
+            raise check_error
+
     async def tick(self):
         conn = None
         try:
@@ -192,13 +314,24 @@ class NotificationPoller:
                 self.errors.clear()
                 self._next_jenkins = None
                 return
-            conn = connect_jira_agent(settings.jira_agent_database_url)
-            with conn:
-                conn.execute("CREATE TABLE IF NOT EXISTS notification_receipts "
-                             "(event_key TEXT PRIMARY KEY, sent_at TEXT NOT NULL)")
+            needs_jira_db = any(
+                channels[kind]
+                for kind in ("jira_agent_turn", "jenkins_failures", "release_deadlines")
+            )
+            if needs_jira_db:
+                conn = connect_jira_agent(settings.jira_agent_database_url)
+                with conn:
+                    conn.execute("CREATE TABLE IF NOT EXISTS notification_receipts "
+                                 "(event_key TEXT PRIMARY KEY, sent_at TEXT NOT NULL)")
             jobs = []
             if channels["release_deadlines"]:
                 jobs.append(("release_deadlines", self._release_deadlines, channels["release_deadlines"]))
+            if channels[REPLACER_NOTIFICATION_KIND]:
+                jobs.append((
+                    REPLACER_NOTIFICATION_KIND,
+                    lambda _conn, ch: self._replacer_changes(ch),
+                    channels[REPLACER_NOTIFICATION_KIND],
+                ))
             if channels["jira_agent_turn"]:
                 jobs.append(("jira", self._jira, channels["jira_agent_turn"]))
             now = datetime.strptime(beijing_timestamp(), "%Y-%m-%d %H:%M:%S")

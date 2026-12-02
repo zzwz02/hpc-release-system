@@ -4,7 +4,10 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import os
+import subprocess
 from contextlib import closing
+from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
@@ -30,6 +33,7 @@ def configured(tmp_path, monkeypatch):
     conf.write_text('[cicd_agent]\nBASE_URL = http://agent\nTIMEOUT_SECONDS = 5\n')
     monkeypatch.setattr(settings, 'runtime_conf_path', conf)
     monkeypatch.setattr(settings, 'jira_agent_database_url', f'sqlite:///{tmp_path}/jira.db')
+    monkeypatch.setattr(settings, 'jira_agent_data_dir', tmp_path / 'data')
     monkeypatch.setattr(settings, 'db_path', tmp_path / 'main.db')
     reset_init_state()
     conn = connect(settings.db_path)
@@ -138,6 +142,12 @@ def test_daily_thresholds_retry_restart_and_rollover(configured, monkeypatch):
         restarted._next_jenkins = None
         await restarted.tick()
         assert len(sent) == 2
+        with closing(connect(settings.db_path)) as conn:
+            keys = {r[0] for r in conn.execute("SELECT event_key FROM notification_receipts").fetchall()}
+            assert {'jenkins:2026-10-27', 'jenkins:2026-10-28'} <= keys
+        with closing(connect_jira_agent(settings.jira_agent_database_url)) as jconn:
+            jkeys = {r[0] for r in jconn.execute("SELECT event_key FROM notification_receipts").fetchall()}
+            assert not any(k.startswith('jenkins:') for k in jkeys)
     asyncio.run(scenario())
 
 
@@ -197,10 +207,12 @@ def test_release_reminders_at_10_beijing_for_all_three_milestones(release_remind
     monkeypatch.setattr(dingtalk, "send_text", send)
 
     async def scenario():
+        jira_db_file = Path(settings.jira_agent_database_url.removeprefix("sqlite:///"))
         poller = service.NotificationPoller()
         assert poller.status()["enabled"]
         await poller.tick()
         assert not sent
+        assert not jira_db_file.exists()
         for day, label, days, target in (
             ("2026-11-26", "报名截止", 5, "2026-12-01"),
             ("2026-11-30", "报名截止", 1, "2026-12-01"),
@@ -218,6 +230,12 @@ def test_release_reminders_at_10_beijing_for_all_three_milestones(release_remind
         clock[0] = "2026-12-31 10:00:00"
         await poller.tick()
         assert not sent
+        assert not jira_db_file.exists()
+        with closing(connect(settings.db_path)) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM notification_receipts WHERE event_key LIKE 'release_deadlines:%'"
+            ).fetchone()[0]
+            assert count == 6
 
     asyncio.run(scenario())
 
@@ -457,4 +475,239 @@ def test_jira_notices_use_each_turn_submitter_and_fallback_account(configured, m
         await service.NotificationPoller().tick()
         assert len(sent) == 5
         conn.close()
+    asyncio.run(scenario())
+
+
+@pytest.fixture
+def replacer_monitor(configured, tmp_path, monkeypatch):
+    disable_channel("jira_agent_turn")
+    disable_channel("jenkins_failures")
+    with closing(connect(settings.db_path)) as conn:
+        notification_channels.save_settings(
+            conn,
+            service.REPLACER_NOTIFICATION_KIND,
+            enabled=True,
+            access_token="replacer-token",
+            secret="replacer-secret",
+            at_user_ids=["replacer-rm"],
+            user="rm",
+            role="RM",
+        )
+
+    bare = tmp_path / "gerrit" / "PDE" / "HPC" / "hpc_jenkinslib"
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "--bare", "-b", "master", str(bare)], check=True, capture_output=True)
+
+    work = tmp_path / "work"
+    subprocess.run(["git", "clone", str(bare), str(work)], check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=work, check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=work, check=True)
+    subprocess.run(["git", "checkout", "-B", "master"], cwd=work, check=True, capture_output=True)
+    (work / "replacer").mkdir()
+    (work / "other").mkdir()
+    (work / "replacer" / "rules.txt").write_text("v1\n", encoding="utf-8")
+    (work / "other" / "file.txt").write_text("o1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=work, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=work, check=True, capture_output=True)
+    subprocess.run(["git", "push", "origin", "master"], cwd=work, check=True, capture_output=True)
+
+    monkeypatch.setattr(settings, "gerrit_ssh_base_url", f"file://{tmp_path / 'gerrit'}")
+
+    def commit_and_push(rel_path: str, content: str, message: str) -> None:
+        target = work / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", rel_path], cwd=work, check=True)
+        subprocess.run(["git", "commit", "-m", message], cwd=work, check=True, capture_output=True)
+        subprocess.run(["git", "push", "origin", "master"], cwd=work, check=True, capture_output=True)
+
+    return work, commit_and_push
+
+
+def test_replacer_monitor_baseline_non_replacer_change_and_three_day_window(replacer_monitor, monkeypatch):
+    _work, commit_and_push = replacer_monitor
+    clock = ["2026-12-01 08:59:59"]
+    monkeypatch.setattr(service, "beijing_timestamp", lambda: clock[0])
+    sent = []
+
+    async def send(channel, message):
+        assert channel["access_token"] == "replacer-token"
+        assert channel["at_user_ids"] == ["replacer-rm"]
+        sent.append(message)
+
+    monkeypatch.setattr(dingtalk, "send_text", send)
+
+    async def scenario():
+        jira_db_file = Path(settings.jira_agent_database_url.removeprefix("sqlite:///"))
+        poller = service.NotificationPoller()
+        await poller.tick()
+        assert not jira_db_file.exists()
+        with closing(connect(settings.db_path)) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM notification_repo_watches").fetchone()[0] == 0
+
+        clock[0] = "2026-12-01 09:00:00"
+        await poller.tick()
+        assert not jira_db_file.exists()
+        with closing(connect(settings.db_path)) as conn:
+            row = conn.execute(
+                "SELECT path_commit, alert_start_date, last_notified_date "
+                "FROM notification_repo_watches WHERE watch_key=?",
+                (service.REPLACER_NOTIFICATION_KIND,),
+            ).fetchone()
+            assert row is not None and row["path_commit"]
+            assert row["alert_start_date"] == "" and row["last_notified_date"] == ""
+
+        clock[0] = "2026-12-01 10:00:00"
+        await poller.tick()
+        assert sent == []
+
+        # Non-replacer commit must not trigger reminders.
+        commit_and_push("other/file.txt", "o2\n", "touch other")
+        clock[0] = "2026-12-02 09:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-02 10:00:00"
+        await poller.tick()
+        assert sent == []
+
+        # Replacer commit triggers 3 daily reminders at 10:00 (day 0, +1, +2).
+        commit_and_push("replacer/rules.txt", "v2\n", "update replacer")
+        clock[0] = "2026-12-03 09:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-03 09:59:59"
+        await poller.tick()
+        assert sent == []
+
+        for day in ("2026-12-03", "2026-12-04", "2026-12-05"):
+            clock[0] = f"{day} 10:00:00"
+            await poller.tick()
+            assert len(sent) == 1
+            assert sent[0] == service.REPLACER_REMINDER_MESSAGE
+            with closing(connect(settings.db_path)) as conn:
+                notified = conn.execute(
+                    "SELECT last_notified_date FROM notification_repo_watches WHERE watch_key=?",
+                    (service.REPLACER_NOTIFICATION_KIND,),
+                ).fetchone()[0]
+                assert notified == day
+            clock[0] = f"{day} 10:05:00"
+            await service.NotificationPoller().tick()
+            assert len(sent) == 1
+            sent.clear()
+
+        clock[0] = "2026-12-06 10:00:00"
+        await poller.tick()
+        assert sent == []
+        assert not jira_db_file.exists()
+
+    asyncio.run(scenario())
+
+
+def test_replacer_monitor_merge_commit_and_overlapping_window_reset(replacer_monitor, monkeypatch):
+    work, commit_and_push = replacer_monitor
+    clock = ["2026-12-01 09:00:00"]
+    monkeypatch.setattr(service, "beijing_timestamp", lambda: clock[0])
+    sent = []
+
+    async def send(_channel, message):
+        sent.append((clock[0][:10], message))
+
+    monkeypatch.setattr(dingtalk, "send_text", send)
+
+    async def scenario():
+        poller = service.NotificationPoller()
+        await poller.tick()
+
+        # Simulate merging a branch whose commit has an older timestamp than master HEAD.
+        subprocess.run(["git", "checkout", "-b", "feat"], cwd=work, check=True, capture_output=True)
+        (work / "replacer" / "rules.txt").write_text("v2-branch\n", encoding="utf-8")
+        subprocess.run(["git", "add", "replacer/rules.txt"], cwd=work, check=True)
+        old_env = {**os.environ, "GIT_AUTHOR_DATE": "2020-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"}
+        subprocess.run(["git", "commit", "-m", "old branch change"], cwd=work, env=old_env, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "master"], cwd=work, check=True, capture_output=True)
+        subprocess.run(["git", "merge", "--no-ff", "feat", "-m", "merge feat"], cwd=work, check=True, capture_output=True)
+        subprocess.run(["git", "push", "origin", "master"], cwd=work, check=True, capture_output=True)
+
+        clock[0] = "2026-12-02 09:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-02 10:00:00"
+        await poller.tick()
+        assert sent == [("2026-12-02", service.REPLACER_REMINDER_MESSAGE)]
+
+        # Second change on Day 2 resets the 3-day window to 2026-12-03..2026-12-05 without double-sending.
+        commit_and_push("replacer/rules.txt", "v3\n", "second change")
+        clock[0] = "2026-12-03 09:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-03 10:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-04 10:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-05 10:00:00"
+        await poller.tick()
+        clock[0] = "2026-12-06 10:00:00"
+        await poller.tick()
+
+        assert [day for day, _msg in sent] == ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]
+
+    asyncio.run(scenario())
+
+
+def test_replacer_monitor_resilience_retry_and_disable(replacer_monitor, monkeypatch):
+    _work, commit_and_push = replacer_monitor
+    clock = ["2026-12-01 09:00:00"]
+    monkeypatch.setattr(service, "beijing_timestamp", lambda: clock[0])
+    sent = []
+    fail_dingtalk = [False]
+
+    async def send(_channel, message):
+        if fail_dingtalk[0]:
+            raise dingtalk.DingTalkError("钉钉请求失败")
+        sent.append((clock[0][:10], message))
+
+    monkeypatch.setattr(dingtalk, "send_text", send)
+
+    async def scenario():
+        poller = service.NotificationPoller()
+        await poller.tick()
+
+        commit_and_push("replacer/rules.txt", "v2\n", "update replacer")
+        clock[0] = "2026-12-02 09:00:00"
+        await poller.tick()
+
+        fail_dingtalk[0] = True
+        clock[0] = "2026-12-02 10:00:00"
+        await poller.tick()
+        assert poller.status()["errors"] == {service.REPLACER_NOTIFICATION_KIND: "钉钉请求失败"}
+        assert sent == []
+
+        fail_dingtalk[0] = False
+        clock[0] = "2026-12-02 10:01:00"
+        await poller.tick()
+        assert not poller.status()["errors"]
+        assert sent == [("2026-12-02", service.REPLACER_REMINDER_MESSAGE)]
+
+        # Gerrit failure on Day 2 must not block Day 2's 10:00 reminder.
+        real_latest = service.gerrit.latest_path_commit
+
+        def broken_gerrit(*_args, **_kwargs):
+            raise RuntimeError("Gerrit 不可达")
+
+        monkeypatch.setattr(service.gerrit, "latest_path_commit", broken_gerrit)
+        clock[0] = "2026-12-03 10:00:00"
+        await poller.tick()
+        assert sent == [
+            ("2026-12-02", service.REPLACER_REMINDER_MESSAGE),
+            ("2026-12-03", service.REPLACER_REMINDER_MESSAGE),
+        ]
+        assert service.REPLACER_NOTIFICATION_KIND in poller.status()["errors"]
+
+        monkeypatch.setattr(service.gerrit, "latest_path_commit", real_latest)
+        clock[0] = "2026-12-03 10:01:00"
+        await poller.tick()
+        assert not poller.status()["errors"]
+        assert len(sent) == 2
+
+        disable_channel(service.REPLACER_NOTIFICATION_KIND)
+        clock[0] = "2026-12-04 10:00:00"
+        await poller.tick()
+        assert len(sent) == 2
+
     asyncio.run(scenario())

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import shlex
 import subprocess
 import tarfile
@@ -23,6 +24,8 @@ from app.config import settings
 from app.integrations.read_session import current_session
 
 GERRIT_FETCH_TIMEOUT_SECONDS = 10
+# Single-branch fetch into a local bare cache may transfer initial history on first run.
+GERRIT_MIRROR_TIMEOUT_SECONDS = 60
 # Two authenticated connections, each with at most eight channels, keep a
 # 16-read batch below OpenSSH's usual per-connection session limit.
 READ_CONNECTIONS = 2
@@ -167,12 +170,14 @@ def _run_git(
     *,
     cwd: str | Path,
     timeout: int = GERRIT_FETCH_TIMEOUT_SECONDS,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         args,
         cwd=cwd,
         capture_output=True,
         timeout=timeout,
+        env=env,
         check=True,
     )
 
@@ -180,6 +185,15 @@ def _run_git(
 def _git_prefix(control_path: Path) -> list[str]:
     ssh_command = (
         "ssh -o ControlMaster=auto -o ControlPersist=5s "
+        f"-o ControlPath={shlex.quote(str(control_path))}"
+    )
+    return ["git", "-c", f"core.sshCommand={ssh_command}"]
+
+
+def _noninteractive_git_prefix(control_path: Path) -> list[str]:
+    ssh_command = (
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 "
+        "-o ControlMaster=auto -o ControlPersist=5s "
         f"-o ControlPath={shlex.quote(str(control_path))}"
     )
     return ["git", "-c", f"core.sshCommand={ssh_command}"]
@@ -298,3 +312,84 @@ def fetch_app_info(
     with _read_prefix(remote_url) as git_prefix:
         commit_id = _ls_remote(git_prefix, remote_url, branch, project_root)
         return _archive_app_info(git_prefix, remote_url, commit_id, project_root), commit_id
+
+
+def latest_path_commit(
+    git_url: str,
+    branch: str,
+    path: str,
+    *,
+    cache_dir: str | Path,
+    project_root: str | Path,
+    known_head: str = "",
+    known_path_commit: str = "",
+) -> tuple[str, str]:
+    """Return ``(branch_head_commit, latest_path_commit)`` for *path* on *branch*."""
+    if not git_url or not branch:
+        raise RuntimeError("Gerrit URL 和 branch 不能为空")
+    clean_path = (path or "").strip().strip("/")
+    if not clean_path or clean_path.startswith("-") or any(
+        part in ("", ".", "..") for part in clean_path.split("/")
+    ):
+        raise ValueError("Gerrit 监控目录路径无效")
+
+    remote = gerrit_remote_url(git_url)
+    ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    cache_path = Path(cache_dir)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="release-system-gerrit-") as directory:
+            git_prefix = _noninteractive_git_prefix(Path(directory) / "control")
+            ls_result = _run_git(
+                [*git_prefix, "ls-remote", remote, ref],
+                cwd=project_root,
+                timeout=GERRIT_FETCH_TIMEOUT_SECONDS,
+                env=env,
+            )
+            head_sha = next(
+                (
+                    fields[0]
+                    for line in ls_result.stdout.decode("utf-8", errors="replace").splitlines()
+                    if len(fields := line.split()) == 2 and fields[1] == ref
+                ),
+                "",
+            )
+            if not head_sha:
+                raise RuntimeError(f"无法获取 Gerrit 分支 {branch} 的 commit id")
+            if known_head and known_path_commit and head_sha == known_head:
+                return head_sha, known_path_commit
+
+            if not (cache_path / "HEAD").exists():
+                cache_path.mkdir(parents=True, exist_ok=True)
+                _run_git(["git", "init", "--bare", "-q"], cwd=cache_path, env=env)
+
+            _run_git(
+                [*git_prefix, "fetch", "--no-tags", "--force", remote, f"+{ref}:{ref}"],
+                cwd=cache_path,
+                timeout=GERRIT_MIRROR_TIMEOUT_SECONDS,
+                env=env,
+            )
+            fetched_head = (
+                _run_git(["git", "rev-parse", ref], cwd=cache_path, env=env)
+                .stdout.decode("utf-8", errors="replace")
+                .strip()
+            )
+            path_sha = (
+                _run_git(
+                    ["git", "log", "-1", "--first-parent", "--format=%H", ref, "--", clean_path],
+                    cwd=cache_path,
+                    env=env,
+                )
+                .stdout.decode("utf-8", errors="replace")
+                .strip()
+            )
+            if not path_sha:
+                raise RuntimeError(f"Gerrit 分支 {branch} 中未找到目录 {clean_path} 的提交记录")
+            return fetched_head, path_sha
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"读取 Gerrit 目录 {clean_path} commit id 超时") from exc
+    except subprocess.CalledProcessError as exc:
+        lines = (exc.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+        summary = lines[-1][:200] if lines else f"exit {exc.returncode}"
+        raise RuntimeError(f"读取 Gerrit 目录 {clean_path} commit id 失败：{summary}") from exc

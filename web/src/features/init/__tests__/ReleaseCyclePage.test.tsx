@@ -1,6 +1,6 @@
 /**
  * 周期管理: new monthly version with default dates, environment editing,
- * publish/unlock, app_info sync status and notification settings.
+ * publish/unlock and app_info sync status.
  */
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -20,15 +20,6 @@ import { useAuth } from "../../../api/AuthContext";
 import { confirmDialog, promptDialog } from "../../../lib/confirm";
 import { useUiStore } from "../../../store/uiStore";
 
-const CHANNELS = {
-  channels: [
-    {
-      kind: "scope_request", label: "测试范围扩大申请", enabled: true, configured: true,
-      access_token_mask: "****abcd", secret_mask: "****wxyz", at_user_ids: ["u1"], updated_at: "", updated_by: "",
-    },
-  ],
-};
-
 function mockApi(state: StatePayload) {
   vi.mocked(apiGet).mockImplementation(async (url: string) => {
     if (url.startsWith("/api/state")) return state;
@@ -46,7 +37,6 @@ function mockApi(state: StatePayload) {
         job: { running: false, started_at: "", started_by: "", finished_at: "", summary: null },
       };
     }
-    if (url.startsWith("/api/notifications/channels")) return CHANNELS;
     throw new Error(`unexpected GET ${url}`);
   });
   vi.mocked(apiPost).mockResolvedValue({ release_id: "rel-new" });
@@ -215,16 +205,10 @@ describe("sub-panes", () => {
     expect(pane).not.toHaveTextContent("Beta");
   });
 
-  it("saves a notification channel without resending unchanged secrets", async () => {
+  it("no longer exposes notification settings inside release cycle management", async () => {
     renderPage(makeRelease([]));
-    fireEvent.click(await screen.findByTestId("subtab-notifications"));
-    const row = await screen.findByTestId("channel-scope_request");
-    expect(within(row).getByLabelText("ACCESS_TOKEN")).toHaveAttribute("placeholder", "****abcd");
-    fireEvent.click(within(row).getByText("保存"));
-    await waitFor(() =>
-      expect(apiPost).toHaveBeenCalledWith("/api/notifications/channels/save", {
-        kind: "scope_request", enabled: true, access_token: null, secret: null, at_user_ids: ["u1"],
-      }),
-    );
+    await screen.findByTestId("subtab-cycle");
+    expect(screen.queryByTestId("subtab-notifications")).toBeNull();
+    expect(screen.queryByTestId("notification-settings-pane")).toBeNull();
   });
 });
