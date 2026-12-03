@@ -35,6 +35,13 @@
       "confirm": "unknown",
       "checked": "2026-11-11",
       "evidence": "文档只说明项目级 MCP 服务器连接前需审批，未提及 elicitation；未实测"
+    },
+    {
+      "name": "Antigravity",
+      "url": "https://antigravity.google/docs/mcp?tab=ide",
+      "confirm": "unknown",
+      "checked": "2026-12-03",
+      "evidence": "官方文档说明支持 Streamable HTTP 和自定义请求头，评论确认表单待实测"
     }
   ]
 }

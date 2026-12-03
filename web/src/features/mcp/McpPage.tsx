@@ -314,6 +314,18 @@ function SetupPane({ viewer, tools, jiraWriteAll, accessWarnings }: {
             </details>
           </details>
           <details className="mt-12">
+            <summary>Antigravity</summary>
+            <p className="hint">
+              将 <code>release-system</code> 条目合并到 <code>~/.gemini/config/mcp_config.json</code> 的 <code>mcpServers</code> 中。
+              旧版 IDE 可通过「MCP Servers → Manage MCP Servers → View raw config」确认使用的文件。
+            </p>
+            <CodeBlock text={JSON.stringify({
+              mcpServers: {
+                "release-system": { serverUrl: url, headers: { Authorization: `Bearer ${tokenText}` } },
+              },
+            }, null, 2)} />
+          </details>
+          <details className="mt-12">
             <summary>其他 harness</summary>
             <p className="hint">
               各客户端配置格式不同，请按对应文档添加 HTTP（Streamable HTTP）MCP：

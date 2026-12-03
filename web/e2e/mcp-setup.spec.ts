@@ -230,10 +230,10 @@ test("MCP setup offers Bash and PowerShell installers plus direct manual configu
   expect(await powershellScript.text()).toContain("#Requires -Version 5.1");
   const section = (name: string) => panel.locator("details").filter({ has: page.locator(":scope > summary").filter({ hasText: new RegExp(`^${name}$`) }) });
   const config = (name: string) => section(name).locator(":scope > .mcp-code");
-  for (const name of ["Claude Code", "Codex", "其他 harness"]) {
+  for (const name of ["Claude Code", "Codex", "Antigravity", "其他 harness"]) {
     await expect(section(name)).toHaveJSProperty("open", false);
   }
-  for (const name of ["Claude Code", "Codex"]) {
+  for (const name of ["Claude Code", "Codex", "Antigravity"]) {
     const details = section(name);
     await details.locator(":scope > summary").click();
     const snippet = config(name).locator("pre");
@@ -254,6 +254,14 @@ test("MCP setup offers Bash and PowerShell installers plus direct manual configu
       },
     },
   });
+  expect(JSON.parse(await config("Antigravity").locator("pre").innerText())).toEqual({
+    mcpServers: {
+      "release-system": {
+        serverUrl: `${mcpBase}/mcp`,
+        headers: { Authorization: "Bearer <你的 token>" },
+      },
+    },
+  });
   await expect(config("Codex").locator("pre")).toContainText("[mcp_servers.release-system]");
   await expect(panel.locator("pre").filter({ hasText: /setup\.sh|setup\.ps1|MCP_CLIENTS=/ })).toHaveCount(0);
   await expect(panel.getByText("查看配置文件内容", { exact: true })).toHaveCount(0);
@@ -263,7 +271,7 @@ test("MCP setup offers Bash and PowerShell installers plus direct manual configu
   const response = page.waitForResponse(r => r.url().endsWith("/api/mcp/tokens") && r.request().method() === "POST");
   await page.getByRole("button", { name: "生成 token", exact: true }).click();
   const token = (await (await response).json()).token.token;
-  for (const name of ["Claude Code", "Codex"]) {
+  for (const name of ["Claude Code", "Codex", "Antigravity"]) {
     await expect(config(name).locator("pre")).toContainText(`Bearer ${token}`);
   }
   const permissions = section("Codex").locator(".mcp-codex-permissions");

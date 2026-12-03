@@ -234,8 +234,11 @@ bash <(curl -fsSL 'http://release.example/api/mcp/setup.sh')
 | OpenCode | `opencode` | 优先使用 `OPENCODE_CONFIG` 指定的文件，否则在全局目录下按 `opencode.jsonc` → `opencode.json` → `config.json` 选第一个现有文件，全部缺失时创建 `opencode.jsonc`。配置根目录可由 `XDG_CONFIG_HOME` 指定，默认是 `~/.config` |
 | CodeBuddy | `codebuddy` | CLI 按 `~/.codebuddy/.mcp.json` → `~/.codebuddy/mcp.json` → `~/.codebuddy.json` 选第一个现有文件，全部缺失时创建 `~/.codebuddy/.mcp.json`。编辑器扩展使用各自的 `codebuddy_mcp_settings.json` |
 | DeepSeek Harness | `dsh` 或 `deepseek-harness` | `~/.dsh/cordis.patch.yml`，可由 `DSH_HOME` 指定目录 |
+| Antigravity App、IDE 和 CLI | `antigravity` | 写入 `~/.gemini/config/mcp_config.json`。已有 `~/.gemini/antigravity/mcp_config.json` 时同时更新该文件 |
 
 OpenCode V1 的 `mcp.release-system` 使用静态 Bearer Token，并通过 `"oauth": false` 关闭自动 OAuth，将 `"timeout"` 设为 `30000` 毫秒。
+
+Antigravity 的 `mcpServers.release-system` 使用 `serverUrl` 和带 Bearer Token 的 `headers.Authorization`。脚本可检测 `agy`、`antigravity` 命令或已有的 Antigravity 用户数据。JIRA 评论确认表单的客户端支持尚未实测。 [Antigravity MCP 文档](https://antigravity.google/docs/mcp?tab=ide)
 
 OpenCode 和 CodeBuddy CLI 的查询和写入使用同一套优先级规则。卸载会从所有已存在的候选用户配置文件中移除 `release-system` 条目，包括 `OPENCODE_CONFIG` 指定的文件和已检测到的 CodeBuddy 编辑器扩展配置。脚本按 JSONC 读取配置，并局部编辑该条目，保留其余注释和配置格式。
 

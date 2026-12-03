@@ -9,7 +9,7 @@
     & ([scriptblock]::Create((irm __BASE_URL__/api/mcp/setup.ps1))) configure         # 或 status / regenerate / uninstall
 
     $env:MCP_CLIENTS='claude,cursor'; & ([scriptblock]::Create((irm __BASE_URL__/api/mcp/setup.ps1))) use-token
-    # 可选 MCP_CLIENTS：claude, codex, cursor, opencode, codebuddy, dsh (别名 deepseek-harness), all
+    # 可选 MCP_CLIENTS：claude, codex, cursor, opencode, codebuddy, dsh (别名 deepseek-harness), antigravity, all
     # use-token 会提示输入已有 Token，或直接读取 $env:MCP_TOKEN。
 
   也可以通过环境变量传入动作：
@@ -23,6 +23,7 @@
     OpenCode          ~/.config/opencode/opencode.jsonc (or existing)   mcp.release-system
     CodeBuddy         ~/.codebuddy/.mcp.json + VS Code globalStorage    mcpServers.release-system
     DeepSeek Harness  ~/.dsh/cordis.patch.yml                           @deepseek-ai/dsh-mcp-client
+    Antigravity       ~/.gemini/config/mcp_config.json                  mcpServers.release-system
 #>
 param(
     [Parameter(Position = 0)]
@@ -40,7 +41,7 @@ try {
 $BASE_URL      = "__BASE_URL__"
 $MCP_URL       = "$BASE_URL/mcp"
 $SERVER_NAME   = "release-system"
-$ALL_CLIENTS   = @("claude", "codex", "cursor", "opencode", "codebuddy", "dsh")
+$ALL_CLIENTS   = @("claude", "codex", "cursor", "opencode", "codebuddy", "dsh", "antigravity")
 
 $CLAUDE_JSON   = Join-Path $HOME ".claude.json"
 $CODEX_HOME    = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
@@ -58,6 +59,8 @@ $OPENCODE_JSON = if ($env:OPENCODE_CONFIG) {
 }
 $DSH_HOME_DIR  = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }
 $DSH_PATCH_YML = Join-Path $DSH_HOME_DIR "cordis.patch.yml"
+$ANTIGRAVITY_JSON = Join-Path $HOME ".gemini\config\mcp_config.json"
+$ANTIGRAVITY_LEGACY_JSON = Join-Path $HOME ".gemini\antigravity\mcp_config.json"
 
 $hostShort = try { [System.Net.Dns]::GetHostName() } catch { $env:COMPUTERNAME }
 $TOKEN_NAME = if ($env:MCP_TOKEN_NAME) { $env:MCP_TOKEN_NAME } else { "$hostShort 一键配置" }
@@ -699,6 +702,10 @@ function Invoke-Config {
             }
         }
 
+        foreach ($path in @($ANTIGRAVITY_JSON, $ANTIGRAVITY_LEGACY_JSON)) {
+            & $addResult (Find-JsonMcpServersToken "antigravity" $path)
+        }
+
         return $results.ToArray()
     }
 
@@ -778,6 +785,19 @@ function Invoke-Config {
         }
         foreach ($cbPath in (Get-CodeBuddyConfigPaths -AllCliFiles:($Op -eq 'remove'))) {
             Edit-McpJsonc $cbPath "mcpServers" "codebuddy" $entry
+        }
+    }
+
+    if ($clientSet.Contains("antigravity")) {
+        $entry = if ($Op -eq "write") {
+            [ordered]@{
+                serverUrl = $MCP_URL
+                headers   = [ordered]@{ Authorization = "Bearer $Token" }
+            }
+        }
+        Edit-McpJsonc $ANTIGRAVITY_JSON "mcpServers" "antigravity" $entry
+        if (Test-Path -LiteralPath $ANTIGRAVITY_LEGACY_JSON -PathType Leaf) {
+            Edit-McpJsonc $ANTIGRAVITY_LEGACY_JSON "mcpServers" "antigravity" $entry
         }
     }
 
@@ -884,6 +904,13 @@ function Get-DetectedClients {
         (Test-HasExtension "jager.dsh-vscode")) {
         $found.Add("dsh")
     }
+    if ((Get-Command agy -ErrorAction SilentlyContinue) -or
+        (Get-Command antigravity -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".gemini\antigravity") -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".gemini\antigravity-cli") -PathType Container) -or
+        (Test-Path -LiteralPath $ANTIGRAVITY_JSON -PathType Leaf)) {
+        $found.Add("antigravity")
+    }
     return $found.ToArray()
 }
 
@@ -908,6 +935,7 @@ function Get-ClientLabel {
         "opencode"  { return "OpenCode" }
         "codebuddy" { return "CodeBuddy" }
         "dsh"       { return "DeepSeek Harness" }
+        "antigravity" { return "Antigravity" }
         default     { return $Client }
     }
 }
@@ -998,6 +1026,14 @@ codebuddy mcp add-json --scope user $SERVER_NAME '{"type":"http","url":"$MCP_URL
         headers:
           Authorization: 'Bearer $displayToken'
 
+# ── 7. Antigravity ────────────────────────────────────────────────────
+# 将此条目合并到 ~/.gemini/config/mcp_config.json 的 "mcpServers" 中。
+# 旧版 IDE 可能使用 ~/.gemini/antigravity/mcp_config.json。
+"$SERVER_NAME": {
+  "serverUrl": "$MCP_URL",
+  "headers": { "Authorization": "Bearer $displayToken" }
+}
+
 "@
     Write-Output $snippet
     Write-OtherHarnesses $displayToken
@@ -1016,12 +1052,12 @@ function Write-LocalConfig {
         $clients = @(Get-DetectedClients)
     } catch {
         Show-Token $Token
-        Die "客户端列表无效或未能检测本机客户端（支持：claude, codex, cursor, opencode, codebuddy, dsh, all）。请保存上方 Token，之后可直接复用。"
+        Die "客户端列表无效或未能检测本机客户端（支持：$($ALL_CLIENTS -join ', '), all）。请保存上方 Token，之后可直接复用。"
     }
 
     if ($clients.Count -eq 0) {
-        Warn "未在本机检测到 Claude Code / Codex / Cursor / OpenCode / CodeBuddy / DeepSeek Harness。"
-        if (Confirm-YesNo "是否仍为全部 6 款工具预先写入配置文件？[y/N] " "n") {
+        Warn "未在本机检测到支持一键配置的客户端。"
+        if (Confirm-YesNo "是否为所有支持的客户端预先写入配置文件？[y/N] " "n") {
             $clients = $ALL_CLIENTS
         } else {
             Show-Config $Token
@@ -1083,7 +1119,7 @@ function Invoke-UseToken {
     }
     $resolved = Resolve-ClientList $env:MCP_CLIENTS
     if ($null -eq $resolved) {
-        Die "请通过环境变量指定有效目标客户端，例如：`$env:MCP_CLIENTS='claude,cursor'（支持：claude / codex / cursor / opencode / codebuddy / dsh / all）"
+        Die "请通过环境变量指定有效目标客户端，例如：`$env:MCP_CLIENTS='antigravity'（支持：$($ALL_CLIENTS -join ', '), all）"
     }
     if (-not (Test-TokenWorks $token)) {
         Die "Token 无效、已吊销，或无法连接到服务"
