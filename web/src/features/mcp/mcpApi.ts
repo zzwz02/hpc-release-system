@@ -29,7 +29,6 @@ export interface McpInfo {
   server_name: string;
   tools: McpToolInfo[];
   can_view_all: boolean;
-  default_jira_projects: string[];
   guest_jira_write_all: boolean;
   access_warnings?: string[];
 }
@@ -37,7 +36,6 @@ export interface McpInfo {
 export interface McpPermissions {
   revision: number;
   guests: { username: string; display_name: string; jira_write_all: boolean }[];
-  default_jira_projects: string[];
   columns: { id: string; label: string; kind: "role" | "group" }[];
   tools: {
     name: string;

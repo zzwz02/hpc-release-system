@@ -5,7 +5,7 @@ disk. ``jira_pull_issue`` returns issue information for answering questions.
 Only an explicit save_to_local request adds local save instructions and
 attachment download commands (short-lived /api/mcp/downloads/... tickets).
 
-Reads use the [jira] service account after checking the MCP session's Jira scope.
+Reads use the [jira] service account after checking the token owner's Jira scope.
 Comments are posted by that account too, so the body gets a footer naming
 the website user. Write access depends on the issue and the caller's grants. The JIRA
 agent cybersecurity risk lock does not restrict MCP comments or attachment uploads.
@@ -112,10 +112,10 @@ def _search(ctx: ToolContext, args: dict) -> ToolResult:
     lines += ["", "| Key | 类型 | 状态 | 优先级 | Assignee | 更新 | 标题 |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for item in issues:
-        if not ctx.jira_read.verified or issue_key:
-            ctx.jira_read.require_issue(item["key"])
         if project_key(item["key"]) not in projects:
             raise ApiError(502, "JIRA 返回的工单超出已授权的查询范围")
+        if issue_key:
+            ctx.jira_read.require_issue(item["key"])
         lines.append(
             f"| {item['key']} | {item['issue_type']} | {item['status']} | {item['priority']} | "
             f"{(item['assignee'] or {}).get('name', '')} | {item['updated'][:10]} | "
@@ -133,7 +133,7 @@ register(Tool(
     category=CATEGORY,
     title="搜索 JIRA",
     description=(
-        "Search JIRA issues. `query` may be empty (my open issues), one issue key such as MC3-7672, "
+        "Search JIRA issues within the token owner's browsable projects. `query` may be empty (my open issues), one issue key such as MC3-7672, "
         "or any JQL. Returns one page of up to 50 issues and the total number of matches. "
         "To see more results, send the same query with the next start_at shown in the response."
     ),
@@ -399,8 +399,9 @@ register(Tool(
         "The confirmation dialog shows only a bounded excerpt for long comments; the full body is posted. "
         "To cite an attachment, use the [name|url] link that jira_pull_issue or the upload output "
         "gives (it targets the attachment id); [^name] may hit a same-named file. "
-        "The session must be verified and the account must be able to browse the issue. Before posting, the user must check "
-        "the confirmation box and submit the MCP elicitation form. Decline, cancellation, timeout, "
+        "The token owner must have a domain account and be able to browse the issue. Before posting, the user must check "
+        "the confirmation box, enter their domain username, and submit the MCP elicitation form for every comment. "
+        "Decline, cancellation, timeout, "
         "and submission without explicit approval do not post. Clients without form elicitation cannot post. "
         "When confirmation fails, explain the returned reason to the user. Do not automatically retry "
         "or confirm on the user's behalf. Wait for the user to explicitly request another confirmation. "
@@ -419,6 +420,7 @@ register(Tool(
     read_only=False,
     destructive=True,          # a published comment cannot be withdrawn
     confirm=_confirm_comment,
+    requires_identity_verification=True,
 ))
 
 
@@ -468,8 +470,8 @@ register(Tool(
         "no prior jira_pull_issue is required. "
         "Do not pull merely to verify the issue exists or permission to upload; the server checks both. "
         "This tool checks permission and returns a one-time curl command; run it locally to send "
-        "the file (the MCP server cannot read local files). A verified session is required. No per-upload confirmation is required for "
-        "attachments. The JIRA agent cybersecurity risk lock does not block attachment uploads. "
+        "the file (the MCP server cannot read local files). A domain-account token and active MCP session are required. "
+        "The JIRA agent cybersecurity risk lock does not block attachment uploads. "
         "Permission is checked both when issuing the command and when receiving the upload."
     ),
     input_schema={

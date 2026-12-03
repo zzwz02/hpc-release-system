@@ -1,4 +1,4 @@
-"""Session identity and named Jira access through the MCP HTTP endpoints."""
+"""Per-comment domain identity and named Jira access through MCP."""
 
 import json
 from urllib.error import HTTPError
@@ -8,133 +8,61 @@ import pytest
 
 from app.integrations import jira
 from app.integrations.jira import account_can_browse, visible_project_keys
-from app.services import mcp_protocol
-from tests.test_mcp import ISSUE, call, confirmable_call, connect_confirming, rpc, sse_messages
+from tests.test_mcp import ISSUE, call, confirmable_call, connect_client, connect_confirming, rpc
 from tests.test_mcp import site as site
 from tests.test_mcp_guest import download_path
-from tests.test_mcp_jenkins_access import CICD, PDE, listed, membership, set_identity
+from tests.test_mcp_jenkins_access import set_identity
 
 
-def verify(client, token, session, response):
-    ask, result = confirmable_call(
-        client, token, session, "mcp_verify_identity", {}, {"result": response}
-    )
-    assert ask["params"]["requestedSchema"] == {
-        "type": "object",
-        "required": ["username"],
-        "properties": {"username": {"type": "string", "title": "本人域账号用户名"}},
-    }
-    return result["result"]
-
-
-@pytest.mark.parametrize(
-    ("response", "reason", "message"),
-    [
-        ({"action": "decline"}, "decline", "客户端返回拒绝"),
-        ({"action": "cancel"}, "cancel", "客户端返回取消"),
-        ({"action": "unexpected"}, "no_answer", "客户端未返回有效的域账号验证答复"),
-        ({"action": "accept"}, "username_mismatch", "用户名为空"),
-        ({"action": "accept", "content": {"username": " "}}, "username_mismatch", "用户名为空"),
-        ({"action": "accept", "content": {"username": "carol"}}, "username_mismatch", "不匹配"),
-    ],
-)
-def test_rejected_or_unmatched_identity_preserves_default_access_for_rm(
-    site, monkeypatch, response, reason, message
-):
+@pytest.mark.parametrize("second_answer", [{}, {"username": "carol"}, {"username": "  ALICE  "}])
+def test_each_comment_requires_matching_domain_username(site, second_answer):
     client, _, token_for, calls = site
-    token = token_for("rm", "RM")
-    session = connect_confirming(client, token)
-    monkeypatch.setattr(
-        jira, "account_can_browse", lambda *_a, **_kw: pytest.fail("unverified session")
-    )
-    result = verify(client, token, session, response)
-    assert result["isError"] and result["structuredContent"] == {
-        "identity_verified": False,
-        "reason": reason,
-    }
-    text = result["content"][0]["text"]
-    assert message in text
-    assert text.endswith("可继续使用默认只读权限，JIRA 限 MC3。")
-    if reason in ("decline", "cancel", "no_answer"):
-        assert "客户端审批策略也可能自动拒绝表单" in text
-        assert "Approve for me" not in text
-    assert not call(client, token, session, "jira_pull_issue", {"issue_key": "MC3-1"})["isError"]
-    assert call(client, token, session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
-    for name in ("jira_add_comment", "jira_upload_attachment"):
-        assert call(client, token, session, name, {})["structuredContent"] == {
-            "status": "identity_required"
-        }
-    assert calls["comments"] == []
-
-
-@pytest.mark.parametrize(("action", "label"), [("decline", "拒绝"), ("cancel", "取消")])
-def test_codex_verification_refusal_explains_full_access_and_default_scope(site, action, label):
-    client, _, token_for, _ = site
     token = token_for("alice", "Owner")
-    session = connect_confirming(client, token, "codex-mcp-client")
-    result = verify(client, token, session, {"action": action})
-    text = result["content"][0]["text"]
-    assert result["structuredContent"] == {"identity_verified": False, "reason": action}
-    assert text.startswith(f"客户端返回{label}，域账号验证未完成。")
-    assert "Full Access" in text and "Approve for me" in text
-    assert text.endswith("可继续使用默认只读权限，JIRA 限 MC3。")
-
-
-def test_verification_is_session_bound_and_preserves_jenkins_matrix(site, monkeypatch):
-    client, _, token_for, _ = site
-    membership(monkeypatch, ["dl.sw_runtime"])
-    token = token_for("guest", "Guest")
     session = connect_confirming(client, token)
-    denied = rpc(
-        client,
-        token,
-        "tools/call",
-        {
-            "name": "mcp_verify_identity",
-            "arguments": {"username": "guest"},
-        },
-        session=session,
-    ).json()
-    assert denied["error"]["code"] == -32602
-    updated = verify(
-        client, token, session, {"action": "accept", "content": {"username": "  GUEST  "}}
-    )
-    assert updated["structuredContent"]["identity_verified"] is True
-    assert not call(client, token, session, "mcp_verify_identity", {})["isError"]
-    assert listed(client, token, session) & (PDE | CICD) == CICD
+
+    def comment(body, answer):
+        ask, reply = confirmable_call(
+            client, token, session, "jira_add_comment",
+            {"issue_key": "MC3-1", "body": body, "username": "alice"},
+            {"result": {"action": "accept", "content": {"confirm": True, **answer}}},
+        )
+        schema = ask["params"]["requestedSchema"]
+        assert "username" in schema["required"]
+        assert schema["properties"]["username"] == {"type": "string", "title": "本人域账号用户名"}
+        return reply["result"]
+
+    assert not comment("first", {"username": "alice"})["isError"]
+    second = comment("second", second_answer)
+    if second_answer.get("username", "").strip().casefold() == "alice":
+        assert not second["isError"]
+        assert len(calls["comments"]) == 2
+    else:
+        assert second["isError"] and second["structuredContent"]["reason"] == "username_mismatch"
+        assert len(calls["comments"]) == 1
+
     assert not call(client, token, session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
-
-    second_session = connect_confirming(client, token)
-    assert call(client, token, second_session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
-    set_identity("guest", "Guest", "local")
-    assert (
-        call(client, token, session, "mcp_verify_identity", {})["structuredContent"]["reason"]
-        == "domain_account_required"
-    )
-    assert call(client, token, session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
+    standalone = rpc(client, token, "tools/call", {"name": "mcp_verify_identity"}, session=session)
+    assert standalone.headers["content-type"].startswith("application/json")
+    assert standalone.json()["error"]["code"] == -32602
 
 
-def test_waiting_for_identity_times_out_with_default_permissions(site, monkeypatch):
+def test_local_account_cannot_trigger_comment_form_or_use_same_named_jira_account(site, monkeypatch):
+    client, _, token_for, calls = site
+    token = token_for("alice", "Owner")
+    set_identity("alice", "Owner", "local")
+    session = connect_confirming(client, token)
+    monkeypatch.setattr(jira, "account_can_browse", lambda *_a, **_kw: pytest.fail("local account has no Jira identity"))
+    comment = call(client, token, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "hi"})
+    assert comment["isError"] and comment["structuredContent"]["reason"] == "domain_account_required"
+    assert call(client, token, session, "jira_pull_issue", {"issue_key": "MC3-1"})["isError"]
+    assert not call(client, token, session, "skill_load", {"skill": "jira-format"})["isError"]
+    assert not calls["comments"]
+
+
+def test_search_without_elicitation_scopes_jql_to_projects_for_exact_jira_account(site, monkeypatch):
     client, _, token_for, _ = site
     token = token_for("alice", "Owner")
-    session = connect_confirming(client, token)
-    monkeypatch.setattr(mcp_protocol, "CONFIRM_TIMEOUT_SECONDS", 0.02)
-    response = rpc(client, token, "tools/call", {"name": "mcp_verify_identity"}, session=session)
-    ask, reply = sse_messages(response)
-    assert ask["method"] == "elicitation/create"
-    assert reply["result"]["structuredContent"] == {"identity_verified": False, "reason": "timeout"}
-    assert reply["result"]["content"][0]["text"].startswith("等待域账号验证超时")
-    assert not call(client, token, session, "jira_pull_issue", {"issue_key": "MC3-1"})["isError"]
-    assert call(client, token, session, "jira_upload_attachment", {})["isError"]
-
-
-def test_verified_search_scopes_jql_to_projects_for_exact_jira_account(site, monkeypatch):
-    client, _, token_for, _ = site
-    token = token_for("alice", "Owner")
-    session = connect_confirming(client, token)
-    assert not verify(
-        client, token, session, {"action": "accept", "content": {"username": "alice"}}
-    )["isError"]
+    session, _ = connect_client(client, token)
     monkeypatch.setattr(jira, "account_can_browse", account_can_browse)
     monkeypatch.setattr(jira, "visible_project_keys", visible_project_keys)
     monkeypatch.setattr(
@@ -155,7 +83,7 @@ def test_verified_search_scopes_jql_to_projects_for_exact_jira_account(site, mon
         assert query["username"] == ["alice"]
         key = (query.get("projectKey") or query["issueKey"])[0]
         checks.append(key)
-        if key == "SECRET":
+        if key in {"MC3", "SECRET"}:
             return [{"name": "alice-other", "active": True}, {"name": "alice", "active": False}]
         if key == "PHS-77":
             return []
@@ -181,7 +109,7 @@ def test_verified_search_scopes_jql_to_projects_for_exact_jira_account(site, mon
     assert set(checks) == {"MC3", "PHS", "SECRET"}
     assert searched == [
         (
-            "project in ('MC3', 'PHS') AND (status = Open OR project = SECRET) ORDER BY key ASC",
+            "project = PHS AND (status = Open OR project = SECRET) ORDER BY key ASC",
             {"max_results": 50, "start_at": 50},
         )
     ]
@@ -191,7 +119,7 @@ def test_verified_search_scopes_jql_to_projects_for_exact_jira_account(site, mon
         "get_issue_snapshot",
         lambda *_a: pytest.fail("must check visibility before reading Jira"),
     )
-    for key in ("SECRET-1", "PHS-77"):
+    for key in ("MC3-1", "SECRET-1", "PHS-77"):
         result = call(client, token, session, "jira_pull_issue", {"issue_key": key})
         assert result["isError"] and "无权浏览" in result["content"][0]["text"]
 
@@ -203,13 +131,10 @@ def test_verified_search_scopes_jql_to_projects_for_exact_jira_account(site, mon
     assert result["isError"] and "暂时无法核验" in result["content"][0]["text"]
 
 
-def test_download_from_verified_session_stops_when_session_ends(site):
+def test_download_stops_when_session_ends(site):
     client, _, token_for, _ = site
     token = token_for("alice", "Owner")
-    session = connect_confirming(client, token)
-    assert not verify(
-        client, token, session, {"action": "accept", "content": {"username": "alice"}}
-    )["isError"]
+    session, _ = connect_client(client, token)
     pull = call(
         client, token, session, "jira_pull_issue", {"issue_key": "PHS-1", "save_to_local": True}
     )
@@ -224,13 +149,10 @@ def test_download_from_verified_session_stops_when_session_ends(site):
     assert client.get(path).status_code == 403
 
 
-def test_verified_jira_details_omit_restricted_comments_and_their_references(site, monkeypatch):
+def test_jira_details_omit_restricted_comments_and_their_references(site, monkeypatch):
     client, _, token_for, _ = site
     token = token_for("alice", "Owner")
-    session = connect_confirming(client, token)
-    assert not verify(
-        client, token, session, {"action": "accept", "content": {"username": "alice"}}
-    )["isError"]
+    session, _ = connect_client(client, token)
     restricted = {
         "id": "10",
         "author": "Owner",

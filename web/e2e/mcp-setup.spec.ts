@@ -123,13 +123,13 @@ test("MCP usage daily calls sort descending and summary panels have uniform comp
   }
 });
 
-test("Guest MCP exposes only four tools and the MC3 project scope", async ({ page }) => {
+test("Guest MCP exposes only four tools and describes Jira browse permissions", async ({ page }) => {
   expect((await page.request.post(base + "/api/login", {
     data: { username: "mcp_guest_test", password: "test-password" },
   })).ok()).toBeTruthy();
   await page.goto(base + "/mcp-console");
   const tools = page.locator(".panel").filter({ has: page.getByRole("heading", { name: "可用工具", exact: true }) });
-  await expect(tools).toContainText("默认可使用已授权的只读工具，JIRA 查询限 MC3");
+  await expect(tools).toContainText("JIRA 查询和附件下载按个人 token 所属域账号的浏览权限执行");
   const names = ["jira_search", "jira_pull_issue", "jira_read_attachment", "skill_load"];
   for (const name of names) await expect(tools.locator("tbody").getByText(name, { exact: true })).toBeVisible();
   await expect(tools.locator("tbody tr")).toHaveCount(4);
@@ -137,7 +137,6 @@ test("Guest MCP exposes only four tools and the MC3 project scope", async ({ pag
   await expect(tools.locator("tbody").getByText("jenkins_search_failures", { exact: true })).toHaveCount(0);
   await expect(tools).not.toContainText("把这个结论评论到");
   const info = await (await page.request.get(base + "/api/mcp/info")).json();
-  expect(info.default_jira_projects).toEqual(["MC3"]);
   expect(info.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([...names].sort());
   const created = await (await page.request.post(base + "/api/mcp/tokens", { data: { name: "browser-guest" } })).json();
   const response = await page.request.post(rpcBase + "/mcp", {
@@ -164,7 +163,7 @@ test("RM grants and revokes JIRA writes for one Guest from MCP permissions", asy
   await search.fill("MCP Guest test");
   const grantAll = page.getByRole("checkbox", { name: `允许 ${username} 写入所有 JIRA` });
   await expect(page.getByRole("checkbox", { name: `允许 ${username} 写入 JIRA`, exact: true })).toHaveCount(0);
-  await expect(page.getByText("默认权限仅开放矩阵授权的只读工具", { exact: false })).toBeVisible();
+  await expect(page.getByText("JIRA 查询按个人 token 所属域账号的浏览权限执行", { exact: false })).toBeVisible();
   await expect(grantAll).not.toBeChecked();
   const save = page.getByRole("button", { name: "保存权限" });
   await grantAll.check();
@@ -197,7 +196,7 @@ test("RM grants and revokes JIRA writes for one Guest from MCP permissions", asy
     const tools = guestPage.locator("tbody");
     await expect(tools.getByText("jira_add_comment", { exact: true })).toBeVisible();
     await expect(tools.getByText("jira_upload_attachment", { exact: true })).toBeVisible();
-    await expect(guestPage.getByText("验证后可在本人有浏览权限的 JIRA 工单上评论和上传附件。")).toBeVisible();
+    await expect(guestPage.getByText("可在本人有浏览权限的 JIRA 工单上评论和上传附件。", { exact: true })).toBeVisible();
     await saveGrant(false);
     await guestPage.reload();
     await expect(tools.getByText("jira_pull_issue", { exact: true })).toBeVisible();
@@ -260,8 +259,7 @@ test("MCP setup offers Bash and PowerShell installers plus direct manual configu
   await expect(panel.getByText("查看配置文件内容", { exact: true })).toHaveCount(0);
   await section("其他 harness").locator(":scope > summary").click();
   await expect(section("其他 harness")).toContainText("各客户端配置格式不同");
-  await expect(section("其他 harness")).toContainText("验证对本次 MCP 会话生效");
-  await expect(section("其他 harness")).toContainText("发评论前请在确认表单中勾选「确认执行」并提交");
+  await expect(section("其他 harness")).toContainText("每次发评论时，请在表单中填写本人域账号用户名，勾选「确认执行」并提交");
   const response = page.waitForResponse(r => r.url().endsWith("/api/mcp/tokens") && r.request().method() === "POST");
   await page.getByRole("button", { name: "生成 token", exact: true }).click();
   const token = (await (await response).json()).token.token;

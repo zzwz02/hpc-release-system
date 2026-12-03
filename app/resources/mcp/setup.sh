@@ -603,7 +603,7 @@ other_harnesses() {  # other_harnesses TOKEN → doc links for clients this scri
 # 其他客户端（如 Windsurf / Cline 等）请按各自文档添加 HTTP MCP 服务器：
 #   地址：$MCP_URL
 #   请求头：Authorization: Bearer ${1:-<你的 token>}
-# 在客户端对话里要求「验证 MCP 域账号」，填写本人用户名。未验证时可使用已授权的只读工具，写入需要先验证。
+# 每次发 JIRA 评论时，请在表单中填写本人域账号用户名，勾选「确认执行」并提交。
 EOF
   cat <<'LINKS'
 __HARNESS_LINKS__

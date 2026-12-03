@@ -162,14 +162,6 @@ def end_session(conn: sqlite3.Connection, session_id: str, token_id: int, ended_
     )
 
 
-def verify_session(conn: sqlite3.Connection, session_id: str, token_id: int, username: str, verified_at: str) -> bool:
-    result = conn.execute(
-        "UPDATE mcp_sessions SET verified_at = ? WHERE id = ? AND token_id = ? AND username = ? AND ended_at = ''",
-        (verified_at, session_id, token_id, username),
-    )
-    return result.rowcount == 1
-
-
 # ---------------------------------------------------------------------------
 # Call logs
 # ---------------------------------------------------------------------------

@@ -91,7 +91,6 @@ beforeEach(() => {
     server_name: "release-system",
     tools: [],
     can_view_all: true,
-    default_jira_projects: ["MC3"],
     guest_jira_write_all: false,
   });
   vi.mocked(listTokens).mockResolvedValue({ tokens: [], active: null });
@@ -100,7 +99,6 @@ beforeEach(() => {
   vi.mocked(getPermissions).mockResolvedValue({
     revision: 1,
     guests: [],
-    default_jira_projects: ["MC3"],
     columns: [],
     tools: [],
   });
