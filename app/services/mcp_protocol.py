@@ -65,6 +65,8 @@ INSTRUCTIONS = (
     "可用 jenkins_search_failures 筛选 Jenkins 失败记录，再用 jenkins_get_failure 查询错误原因、错误片段和处理建议等详情；需要原始测试 case 报错或日志时调用 jenkins_get_build_errors，可指定 case_name 精确定位。返回的 correlations 带来源，只表示记录或引用，不代表同一根因。"
     "另外提供 MetaX HPC 专家方法：处理 cu-bridge、CUDA 迁移到 MACA 的任务前先调用 skill_load，"
     "按它返回的方法作答，不要凭记忆或公网文档回答这类问题。"
+    "查询 HPC MACA 白牌关键词替换规则（例如 mcblas）或编写 app_keyword.json 时，"
+    "调用 skill_load(skill=\"hpc-maca-keyword-replacer\") 获取 Gerrit 仓库地址和参考文件路径。"
 )
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 
