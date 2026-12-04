@@ -51,5 +51,35 @@ test("RM manages exact release admission; SPD reads only; compact desktop/mobile
   await expect(row.getByRole("checkbox")).toBeDisabled();
   await expect(panel.getByRole("button", { name: "新增", exact: true })).toHaveCount(0);
   await expect(row.getByRole("button")).toHaveCount(0);
+  await page.request.post(base + "/api/logout");
+  await login("gate_rm");
+  await page.reload();
+  await page.getByRole("button", { name: "Release 构建准入", exact: true }).click();
+  await row.getByRole("button", { name: "删除 3.10.2.12", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  const confirm = dialog.getByRole("button", { name: "确认删除", exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("textbox").fill("3.10.2");
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("textbox").press("Enter");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "删除 3.10.2.12", exact: true }).click();
+  await dialog.getByRole("textbox").fill("3.10.2.12");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(confirm).toBeInViewport();
+    await page.screenshot({path: info.outputPath(`release-gate-delete-${width}.png`)});
+  }
+  const deleted = page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/versions/3.10.2.12"));
+  await confirm.click();
+  expect((await deleted).ok()).toBeTruthy();
+  await expect(row).toHaveCount(0);
+  await expect(panel.getByRole("status")).toContainText("已删除 3.10.2.12");
+  await page.reload();
+  await page.getByRole("button", { name: "Release 构建准入", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(panel).toContainText("3.10.2.11");
   expect(errors).toEqual([]);
 });

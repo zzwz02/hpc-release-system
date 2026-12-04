@@ -9,7 +9,7 @@ from app.db.connection import connect
 from app.integrations import jira
 from app.repositories import mcp_repo, users_repo
 from app.services.mcp_tools import registered_tools
-from tests.test_mcp import ISSUE, call, confirmable_call, connect_client, connect_verified, rpc
+from tests.test_mcp import ISSUE, call, confirmable_call, connect_client, connect_confirming, rpc
 from tests.test_mcp import site as site
 from tests.test_mcp_guest import download_path
 from tests.test_mcp_jenkins_access import listed, membership, set_identity
@@ -85,7 +85,7 @@ def test_roles_and_groups_apply_to_an_existing_mcp_token(site, monkeypatch):
 def test_matrix_can_grant_a_write_and_revoke_outstanding_tickets(site, monkeypatch):
     client, current, token_for, _ = site
     token = token_for("guest", "Guest")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     monkeypatch.setattr(jira, "get_issue", lambda key: {**ISSUE, "key": key, "assignee": {"name": "guest"}})
     monkeypatch.setattr(jira, "account_can_browse",
                         lambda username, project_key="", issue_key="": project_key != "PHS")
@@ -149,14 +149,13 @@ def test_rm_guest_jira_write_grants_are_validated_and_audited(site):
     assert client.get(PATH).json()["guests"][0]["jira_write_all"] is False
 
 
-def test_guest_write_all_is_individual_requires_verification_and_rechecks_grants(site, monkeypatch):
+def test_guest_write_all_is_individual_and_rechecks_grants(site, monkeypatch):
     client, current, token_for, calls = site
     with closing(connect(settings.db_path)) as conn:
         users_repo.insert_user(conn, username="other_guest", password_hash="", role="Guest")
         conn.commit()
     token = token_for("guest", "Guest")
-    session = connect_verified(client, token)
-    unverified_session, _ = connect_client(client, token)
+    session = connect_confirming(client, token)
     other_token = token_for("other_guest", "Guest")
     other_session, _ = connect_client(client, other_token)
     original_tools = listed(client, token, session)
@@ -175,21 +174,19 @@ def test_guest_write_all_is_individual_requires_verification_and_rechecks_grants
     assert listed(client, other_token, other_session) == original_tools
     current.update(username="guest", role="Guest")
     info = client.get("/api/mcp/info").json()
-    assert info["guest_jira_write_all"] is True and info["default_jira_projects"] == ["MC3"]
+    assert info["guest_jira_write_all"] is True
     assert info["can_view_all"] is False
     assert not call(client, token, session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
-    assert call(client, token, unverified_session, "jira_pull_issue", {"issue_key": "PHS-1"})["isError"]
 
-    def upload(key, session_id=session):
-        return call(client, token, session_id, "jira_upload_attachment",
+    def upload(key):
+        return call(client, token, session, "jira_upload_attachment",
                     {"issue_key": key, "file_path": "test.txt"})
 
-    assert upload("PHS-1", unverified_session)["structuredContent"]["status"] == "identity_required"
     inaccessible = upload("SECRET-1")
     assert inaccessible["isError"] and "无权浏览 JIRA 项目 SECRET" in inaccessible["content"][0]["text"]
     comments = confirmable_call(client, token, session, "jira_add_comment",
                                 {"issue_key": "PHS-1", "body": "guest comment"},
-                                {"result": {"action": "accept", "content": {"confirm": True}}})
+                                {"result": {"action": "accept", "content": {"confirm": True, "username": "guest"}}})
     assert not comments[-1]["result"]["isError"]
     assert [key for key, _ in calls["comments"]] == ["PHS-1"]
 

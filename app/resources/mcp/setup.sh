@@ -5,7 +5,7 @@
 #   bash <(curl -fsSL __BASE_URL__/api/mcp/setup.sh) configure  # or status / regenerate / uninstall
 #
 #   MCP_CLIENTS=claude,cursor bash <(curl -fsSL __BASE_URL__/api/mcp/setup.sh) use-token
-#   Valid MCP_CLIENTS: claude, codex, cursor, opencode, codebuddy, dsh (alias: deepseek-harness), all
+#   Valid MCP_CLIENTS: claude, codex, cursor, opencode, codebuddy, dsh (alias: deepseek-harness), antigravity, all
 #   use-token prompts for an existing token, or accepts MCP_TOKEN.
 #
 # Each user has ONE active token. Configuring another machine reuses it
@@ -20,6 +20,7 @@
 #   OpenCode          ~/.config/opencode/opencode.jsonc (or existing)   mcp.release-system
 #   CodeBuddy         ~/.codebuddy/.mcp.json + VS Code globalStorage    mcpServers.release-system
 #   DeepSeek Harness  ~/.dsh/cordis.patch.yml                           @deepseek-ai/dsh-mcp-client
+#   Antigravity       ~/.gemini/config/mcp_config.json                  mcpServers.release-system
 # The password goes to curl on stdin, never on a command line.
 set -euo pipefail
 
@@ -33,7 +34,7 @@ OPENCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 OPENCODE_JSON="${OPENCODE_CONFIG:-$OPENCODE_DIR/opencode.jsonc}"
 DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
 DSH_PATCH_YML="$DSH_HOME_DIR/cordis.patch.yml"
-ALL_CLIENTS="claude codex cursor opencode codebuddy dsh"
+ALL_CLIENTS="claude codex cursor opencode codebuddy dsh antigravity"
 TOKEN_NAME="${MCP_TOKEN_NAME:-$(hostname -s 2>/dev/null || hostname) 一键配置}"
 
 if { : </dev/tty; } 2>/dev/null; then tty_in=/dev/tty; else tty_in=/dev/stdin; fi
@@ -140,6 +141,8 @@ codex_path = os.environ["CODEX_TOML"]
 cursor_path = os.environ["CURSOR_JSON"]
 opencode_path = os.environ["OPENCODE_JSON"]
 dsh_path = os.environ["DSH_PATCH_YML"]
+antigravity_path = os.path.join(home, ".gemini", "config", "mcp_config.json")
+antigravity_legacy_path = os.path.join(home, ".gemini", "antigravity", "mcp_config.json")
 op = sys.argv[1]
 token = sys.argv[2] if len(sys.argv) > 2 else ""
 clients = set(sys.argv[3:])
@@ -456,6 +459,11 @@ if op == "find":
         if found:
             emit("dsh", found)
 
+    for path in (antigravity_path, antigravity_legacy_path):
+        res = find_json_mcp_servers("antigravity", path, jsonc=True)
+        if res:
+            emit(*res)
+
 elif op in ("write", "remove"):
     if "claude" in clients:
         if op == "write" or os.path.exists(claude_path):
@@ -509,6 +517,12 @@ elif op in ("write", "remove"):
         for cb_path in codebuddy_config_paths(all_cli_files=op == "remove"):
             edit_mcp_jsonc(cb_path, "mcpServers", "codebuddy", entry if op == "write" else None)
 
+    if "antigravity" in clients:
+        entry = {"serverUrl": url, "headers": {"Authorization": f"Bearer {token}"}} if op == "write" else None
+        edit_mcp_jsonc(antigravity_path, "mcpServers", "antigravity", entry)
+        if os.path.isfile(antigravity_legacy_path):
+            edit_mcp_jsonc(antigravity_legacy_path, "mcpServers", "antigravity", entry)
+
     if "dsh" in clients:
         if op == "write" or os.path.exists(dsh_path):
             text = open(dsh_path, encoding="utf-8").read() if os.path.exists(dsh_path) else ""
@@ -561,7 +575,7 @@ normalize_clients() {  # normalize_clients "claude,deepseek-harness" → space-s
         printf '%s\n' $ALL_CLIENTS
         return 0 ;;
       deepseek-harness) canon="dsh" ;;
-      claude|codex|cursor|opencode|codebuddy|dsh) ;;
+      claude|codex|cursor|opencode|codebuddy|dsh|antigravity) ;;
       *) return 1 ;;
     esac
     case " $out " in
@@ -573,7 +587,7 @@ normalize_clients() {  # normalize_clients "claude,deepseek-harness" → space-s
   printf '%s\n' $out
 }
 
-detect_clients() {  # MCP_CLIENTS=claude,codex,cursor,opencode,codebuddy,dsh overrides detection
+detect_clients() {  # MCP_CLIENTS overrides detection
   if [ -n "${MCP_CLIENTS:-}" ]; then
     normalize_clients "$MCP_CLIENTS"
     return $?
@@ -592,10 +606,13 @@ detect_clients() {  # MCP_CLIENTS=claude,codex,cursor,opencode,codebuddy,dsh ove
      || has_codebuddy_storage; then echo codebuddy; fi
   if command -v dsh >/dev/null 2>&1 || [ -d "$DSH_HOME_DIR" ] \
      || has_extension jager.dsh-vscode; then echo dsh; fi
+  if command -v agy >/dev/null 2>&1 || command -v antigravity >/dev/null 2>&1 \
+     || [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-cli" ] \
+     || [ -f "$HOME/.gemini/config/mcp_config.json" ]; then echo antigravity; fi
 }
 
 local_token() {  # first token found in this machine's config files
-  config find | awk '$1=="claude"||$1=="codex"||$1=="cursor"||$1=="opencode"||$1=="codebuddy"||$1=="dsh"{print $2; exit}'
+  config find | awk '$2 ~ /^rsmcp_/ {print $2; exit}'
 }
 
 other_harnesses() {  # other_harnesses TOKEN → doc links for clients this script does not configure
@@ -603,7 +620,7 @@ other_harnesses() {  # other_harnesses TOKEN → doc links for clients this scri
 # 其他客户端（如 Windsurf / Cline 等）请按各自文档添加 HTTP MCP 服务器：
 #   地址：$MCP_URL
 #   请求头：Authorization: Bearer ${1:-<你的 token>}
-# 在客户端对话里要求「验证 MCP 域账号」，填写本人用户名。未验证时可使用已授权的只读工具，写入需要先验证。
+# 每次发 JIRA 评论时，请在表单中填写本人域账号用户名，勾选「确认执行」并提交。
 EOF
   cat <<'LINKS'
 __HARNESS_LINKS__
@@ -618,6 +635,7 @@ label() {
     opencode)  echo "OpenCode" ;;
     codebuddy) echo "CodeBuddy" ;;
     dsh)       echo "DeepSeek Harness" ;;
+    antigravity) echo "Antigravity" ;;
     *)         echo "$1" ;;
   esac
 }
@@ -636,11 +654,11 @@ write_local() {  # write_local TOKEN
   local clients written_files
   if ! clients="$(detect_clients | tr '\n' ' ')"; then
     show_token "$1"
-    die "客户端列表无效或未能检测本机客户端（支持：claude, codex, cursor, opencode, codebuddy, dsh, all）。请保存上方 Token，之后可直接复用。"
+    die "客户端列表无效或未能检测本机客户端（支持：${ALL_CLIENTS// /, }, all）。请保存上方 Token，之后可直接复用。"
   fi
   if [ -z "${clients// /}" ]; then
-    warn "未在本机检测到 Claude Code / Codex / Cursor / OpenCode / CodeBuddy / DeepSeek Harness。"
-    if yes_no "是否仍为全部 6 款工具预先写入配置文件？[y/N] " n; then
+    warn "未在本机检测到支持一键配置的客户端。"
+    if yes_no "是否为所有支持的客户端预先写入配置文件？[y/N] " n; then
       clients="$ALL_CLIENTS"
     else
       print_config "$1"
@@ -742,6 +760,14 @@ codebuddy mcp add-json --scope user $SERVER_NAME '{"type":"http","url":"$MCP_URL
         headers:
           Authorization: 'Bearer $token'
 
+# ── 7. Antigravity ────────────────────────────────────────────────────
+# 将此条目合并到 ~/.gemini/config/mcp_config.json 的 "mcpServers" 中。
+# 旧版 IDE 可能使用 ~/.gemini/antigravity/mcp_config.json。
+"$SERVER_NAME": {
+  "serverUrl": "$MCP_URL",
+  "headers": { "Authorization": "Bearer $token" }
+}
+
 EOF
   other_harnesses "$token"
 }
@@ -756,7 +782,7 @@ do_use_token() {
   if [ -z "$token" ]; then token="$(ask_secret '请粘贴你的 MCP Token（输入时不显示）: ')"; fi
   [[ "$token" =~ ^rsmcp_[A-Za-z0-9_-]+$ ]] || die "Token 格式不正确（应以 rsmcp_ 开头）"
   normalize_clients "${MCP_CLIENTS:-}" >/dev/null 2>&1 \
-    || die "请通过环境变量指定有效目标客户端，例如：MCP_CLIENTS=claude,cursor（支持：claude / codex / cursor / opencode / codebuddy / dsh / all）"
+    || die "请通过环境变量指定有效目标客户端，例如：MCP_CLIENTS=antigravity（支持：${ALL_CLIENTS// /, }, all）"
   token_works "$token" || die "Token 无效、已吊销，或无法连接到服务"
   say "服务地址：$MCP_URL"
   write_local "$token"

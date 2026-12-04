@@ -37,7 +37,6 @@ from app.api.errors import ApiError, AuthzError
 from app.config import settings
 from app.db.connection import connect
 from app.deps import get_db, require_capability, require_tab_access
-from app.domain.mcp_access import DEFAULT_JIRA_PROJECT
 from app.integrations import jira
 from app.services import mcp_access_service, mcp_protocol, mcp_service
 from app.services.mcp_jira_access import JiraReadAccess
@@ -139,11 +138,10 @@ async def mcp_delete(request: Request) -> Response:
 def mcp_download(ticket: str) -> Response:
     entry = mcp_service.redeem_ticket(ticket)
     caller, session = mcp_service.refresh_session(entry.caller, entry.session.get("session_id", ""))
-    verified = bool(entry.session.get("identity_verified"))
-    if verified and not session["identity_verified"]:
-        raise ApiError(403, "签发下载链接的已验证 MCP 会话已失效")
-    mcp_access_service.require_tool_access(caller.user, "jira_pull_issue", identity_verified=verified)
-    access = JiraReadAccess(caller.user["username"], verified)
+    if entry.session.get("session_id") and not session["session_id"]:
+        raise ApiError(403, "签发下载链接的 MCP 会话已失效")
+    mcp_access_service.require_tool_access(caller.user, "jira_pull_issue")
+    access = JiraReadAccess(caller.user)
     access.require_issue(entry.issue_key)
     try:
         issue = jira.get_issue(entry.issue_key)
@@ -196,8 +194,8 @@ async def mcp_upload(ticket: str, request: Request) -> Response:
         caller, session = await run_in_threadpool(
             mcp_service.refresh_session, entry.caller, entry.session["session_id"],
         )
-        if not session["identity_verified"]:
-            raise ApiError(403, "签发上传链接的已验证 MCP 会话已失效")
+        if not session["session_id"]:
+            raise ApiError(403, "签发上传链接的 MCP 会话已失效")
         log["caller"] = caller
         chunks, size = [], 0
         async for chunk in request.stream():
@@ -212,13 +210,14 @@ async def mcp_upload(ticket: str, request: Request) -> Response:
         caller, session = await run_in_threadpool(
             mcp_service.refresh_session, entry.caller, entry.session["session_id"],
         )
+        if not session["session_id"]:
+            raise ApiError(403, "签发上传链接的 MCP 会话已失效")
         log["caller"] = caller
         scope = await run_in_threadpool(
             mcp_access_service.require_tool_access, caller.user, "jira_upload_attachment",
-            identity_verified=session["identity_verified"],
         )
         issue = await run_in_threadpool(
-            check_can_write, caller.user, JiraReadAccess(caller.user["username"], True),
+            check_can_write, caller.user, JiraReadAccess(caller.user),
             entry.issue_key, "上传附件", all_issues=scope,
         )
         attachment_id = await run_in_threadpool(jira.upload_agent_attachment, issue["key"], entry.filename, data)
@@ -292,7 +291,7 @@ def powershell_setup_script(request: Request) -> Response:
 
 
 def _setup_script_response(request: Request, path: Path, media_type: str) -> Response:
-    marks = {"form": "", "none": "（仅可使用默认只读权限）",
+    marks = {"form": "", "none": "（不支持 JIRA 评论确认）",
              "unknown": "（谨慎使用：未核实是否支持发布前确认）"}
     harnesses = json.loads(HARNESSES_FILE.read_text(encoding="utf-8"))["harnesses"]
     links = "\n".join(f"#   - {item['name']}：{item['url']}{marks.get(item.get('confirm'), '')}"
@@ -405,7 +404,6 @@ def info(request: Request, user: dict = Depends(require_view),
                    "description": t.description} for t in tools],
         "access_warnings": [warning] if warning else [],
         "can_view_all": mcp_service.can_view_all(user["role"]),
-        "default_jira_projects": [DEFAULT_JIRA_PROJECT],
         "guest_jira_write_all": access.guest_can_write_all_jira,
     }
 

@@ -452,12 +452,14 @@ def test_installers_write_find_and_remove_all_supported_clients(
     }}).encode()
     global_opencode.parent.mkdir(parents=True)
     global_opencode.write_bytes(global_opencode_original)
+    antigravity = profile / '.gemini/config/mcp_config.json'
     json_configs = {
         profile / '.claude.json': ('mcpServers', {'type': 'http'}),
         profile / '.cursor/mcp.json': ('mcpServers', {}),
         opencode: ('mcp', {'type': 'remote', 'enabled': True, 'oauth': False, 'timeout': 30000}),
         profile / '.codebuddy/.mcp.json': ('mcpServers', {'type': 'http'}),
         codebuddy_storage / 'codebuddy_mcp_settings.json': ('mcpServers', {'type': 'http'}),
+        antigravity: ('mcpServers', {'serverUrl': endpoint}),
     }
     codex = profile / '.codex/config.toml'
     dsh = profile / '.dsh/cordis.patch.yml'
@@ -469,6 +471,7 @@ def test_installers_write_find_and_remove_all_supported_clients(
         ('CodeBuddy', profile / '.codebuddy/.mcp.json'),
         ('CodeBuddy', codebuddy_storage / 'codebuddy_mcp_settings.json'),
         ('DeepSeek Harness', dsh),
+        ('Antigravity', antigravity),
     }
     initial = {
         path: json.dumps({section: {'other': {'command': 'other'}}})
@@ -494,9 +497,10 @@ def test_installers_write_find_and_remove_all_supported_clients(
         assert 'Codex：若发评论时没有用户名弹窗' not in output
         assert TOKEN in output
         for path, (section, values) in json_configs.items():
+            address = {} if path == antigravity else {'url': endpoint}
             assert json.loads(path.read_bytes())[section] == {
                 'other': {'command': 'other'},
-                'release-system': {'url': endpoint, 'headers': headers, **values},
+                'release-system': {**address, 'headers': headers, **values},
             }
         settings = tomllib.loads(codex.read_text(encoding='utf-8'))
         assert settings['model'] == 'test'
@@ -525,7 +529,7 @@ def test_installers_write_find_and_remove_all_supported_clients(
     result = run_installer('status')
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    assert output.count('（有效）') == 6, output
+    assert output.count('（有效）') == 7, output
     assert TOKEN in output
     assert all(path.read_bytes() == content for path, content in configured.items())
     assert global_opencode.read_bytes() == global_opencode_original
@@ -714,7 +718,7 @@ def test_installers_reuse_token_and_update_existing_opencode_file(
 
 
 def test_installers_create_preferred_config_when_none_exists(run_installer, installer_profile):
-    result = run_installer('use-token', clients='opencode,codebuddy')
+    result = run_installer('use-token', clients='opencode,codebuddy,antigravity')
     assert result.returncode == 0, result.stdout + result.stderr
     opencode = installer_profile / '.config/opencode/opencode.jsonc'
     codebuddy = installer_profile / '.codebuddy/.mcp.json'
@@ -722,6 +726,45 @@ def test_installers_create_preferred_config_when_none_exists(run_installer, inst
     assert config['$schema'] == 'https://opencode.ai/config.json'
     assert config['mcp']['release-system']['oauth'] is False
     assert json.loads(codebuddy.read_bytes())['mcpServers']['release-system']['type'] == 'http'
+    antigravity = installer_profile / '.gemini/config/mcp_config.json'
+    assert json.loads(antigravity.read_bytes()) == {'mcpServers': {'release-system': {
+        'serverUrl': ORIGIN + '/mcp', 'headers': {'Authorization': f'Bearer {TOKEN}'},
+    }}}
+    assert not (installer_profile / '.gemini/antigravity/mcp_config.json').exists()
+
+
+def test_installers_detect_antigravity_and_reuse_token_from_legacy_config(run_installer, installer_profile):
+    legacy = installer_profile / '.gemini/antigravity/mcp_config.json'
+    current = installer_profile / '.gemini/config/mcp_config.json'
+    header = {'Authorization': f'Bearer {TOKEN}'}
+    other_server = {'command': 'other'}
+    original = json.dumps({'mcpServers': {
+        'release-system': {'serverUrl': ORIGIN + '/old', 'headers': header},
+        'other': other_server,
+    }}).encode()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(original)
+
+    result = run_installer('configure', clients='')
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert '检测到本机已有有效 Token' in output
+    assert 'Antigravity' in output
+    for path in (current, legacy):
+        entry = json.loads(path.read_bytes())['mcpServers']['release-system']
+        assert entry == {'serverUrl': ORIGIN + '/mcp', 'headers': header}
+    assert json.loads(legacy.read_bytes())['mcpServers']['other'] == other_server
+    assert legacy.with_name('mcp_config.json.bak-release-mcp').read_bytes() == original
+
+    status = run_installer('status')
+    output = status.stdout + status.stderr
+    assert status.returncode == 0, output
+    assert output.count('Antigravity：（有效）') == 1, output
+
+    removed = run_installer('uninstall')
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert json.loads(current.read_bytes()) == {'mcpServers': {}}
+    assert json.loads(legacy.read_bytes()) == {'mcpServers': {'other': other_server}}
 
 
 @pytest.mark.parametrize('run_installer', ['powershell'], indirect=True)

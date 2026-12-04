@@ -97,7 +97,7 @@ export function McpPermissionsPane({ viewer, active }: { viewer: string; active:
         {matrix && (
           <section className="mcp-guest-jira-permissions">
             <h4>Guest JIRA 写入权限</h4>
-            <p className="hint">「允许写入所有 JIRA」授权已验证的 Guest 在有浏览权限的工单上评论和上传附件，涵盖其他经办人及未分配工单。</p>
+            <p className="hint">「允许写入所有 JIRA」授权域账号 Guest 在有浏览权限的工单上评论和上传附件，涵盖其他经办人及未分配工单。</p>
             {matrix.guests.length > 0 && (
               <input type="search" aria-label="搜索 Guest 账号" placeholder="搜索用户名或姓名"
                 value={guestSearch} onChange={(event) => setGuestSearch(event.target.value)} />
@@ -133,7 +133,7 @@ export function McpPermissionsPane({ viewer, active }: { viewer: string; active:
         )}
         <h4>工具权限矩阵</h4>
         <p className="hint">授权按角色或所属域组匹配。域组列按名称前缀匹配。</p>
-        {matrix && <p className="hint">默认权限仅开放矩阵授权的只读工具，JIRA 查询限 {matrix.default_jira_projects.join("、")}。验证域账号后，写入仍须满足工具授权及工单权限，JIRA 查询按该账号的浏览权限执行。</p>}
+        {matrix && <p className="hint">JIRA 查询按个人 token 所属域账号的浏览权限执行。评论和上传附件还需满足工单写入权限，发评论时需要表单确认。</p>}
         {matrix && (
           <div className="table mcp-permission-table">
             <table aria-label="MCP 工具权限矩阵">

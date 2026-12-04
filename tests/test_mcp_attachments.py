@@ -163,4 +163,4 @@ def test_guest_image_read_preserves_jira_project_scope(site, monkeypatch):
     assert not allowed['isError'] and allowed['content'][1]['type'] == 'image'
     monkeypatch.setattr(jira, 'get_issue', lambda *a: pytest.fail('must check scope before Jira access'))
     denied = call(client, token, session, 'jira_read_attachment', {'issue_key': 'PHS-1', 'attachment_id': '77'})
-    assert denied['isError'] and 'MC3' in denied['content'][0]['text']
+    assert denied['isError'] and '无权浏览 JIRA 项目 PHS' in denied['content'][0]['text']

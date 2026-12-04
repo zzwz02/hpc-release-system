@@ -6,9 +6,6 @@ import re
 from app.api.errors import ApiError
 from app.domain.permissions import CAPABILITY_PERMISSIONS, LDAP_GROUP_GRANTS, has_capability, roles_for_tab
 
-# Default JIRA scope for an MCP session without domain identity confirmation.
-DEFAULT_JIRA_PROJECT = "MC3"
-MCP_VERIFY_IDENTITY_TOOL = "mcp_verify_identity"
 GUEST_JIRA_WRITE_TOOLS = frozenset({"jira_add_comment", "jira_upload_attachment"})
 MCP_ROLES = roles_for_tab("mcp")
 MCP_LDAP_PATTERNS = tuple(dict.fromkeys(

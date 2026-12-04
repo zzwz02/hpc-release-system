@@ -21,7 +21,6 @@ from collections.abc import Generator, Iterator
 from typing import Any
 
 from app.api.errors import ApiError
-from app.domain.mcp_access import DEFAULT_JIRA_PROJECT, MCP_VERIFY_IDENTITY_TOOL
 from app.services import mcp_access_service, mcp_service
 from app.services.mcp_service import McpCaller
 from app.services.mcp_tools import ToolContext, ToolError, ToolResult, get_tool
@@ -43,15 +42,12 @@ INSTRUCTIONS = (
     "评论和上传附件均不要求先调用 jira_pull_issue。已知工单编号且评论所需信息齐全时，直接调用 jira_add_comment；"
     "已知工单编号和本地文件路径时，直接调用 jira_upload_attachment 并执行返回的上传命令。"
     "不要为了验证工单存在或操作权限而先拉取工单，服务端会实时检查；仅在任务需要补充工单上下文、历史评论或查找已有附件时才拉取。"
-    f"连接时通过个人 token 识别账号。会话默认只开放矩阵允许的只读工具，JIRA 只可读取 {DEFAULT_JIRA_PROJECT}。"
-    f"需要写入、查询其他 JIRA 项目或用户要求验证时，调用 {MCP_VERIFY_IDENTITY_TOOL}，由用户填写本人域账号。"
-    "每个 MCP 会话只需成功验证一次。未验证、失败或客户端不支持表单时保留默认只读权限。"
-    "不要自动重试或替用户填写域账号。验证后仍适用工具权限矩阵及域账号的 JIRA 浏览权限。"
-    "发评论前由用户在 elicitation 表单中勾选「确认执行」并提交。"
+    "连接时通过个人 token 识别账号，JIRA 查询、读取附件和下载均按该域账号的浏览权限执行。"
+    "每次发评论都会弹窗，用户须填写本人域账号用户名、勾选「确认执行」并提交。不要替用户填写域账号。"
     "未勾选、拒绝、取消或确认超时均表示未获确认，应告知用户原因，不要自动重试或替用户确认。"
     "客户端返回拒绝或取消不能证明用户看到了弹窗；也可能是客户端审批策略自动拒绝。"
     "域账号验证或评论确认失败时，向用户原样展示工具返回的提示。不要另行建议修改配置文件。"
-    "客户端不支持表单时只能使用默认权限。附件上传在验证后直接检查上传权限。"
+    "附件上传直接检查域账号和工单写入权限。"
     "MCP 评论和附件上传实时检查工单经办人或 RM 权限。"
     "被 RM 授予「允许写入所有 JIRA」的 Guest 可向本人有浏览权限的 JIRA 工单评论和上传附件。"
     "这两项操作不受 JIRA agent 的 cybersecurity risk 锁限制。"
@@ -69,6 +65,8 @@ INSTRUCTIONS = (
     "可用 jenkins_search_failures 筛选 Jenkins 失败记录，再用 jenkins_get_failure 查询错误原因、错误片段和处理建议等详情；需要原始测试 case 报错或日志时调用 jenkins_get_build_errors，可指定 case_name 精确定位。返回的 correlations 带来源，只表示记录或引用，不代表同一根因。"
     "另外提供 MetaX HPC 专家方法：处理 cu-bridge、CUDA 迁移到 MACA 的任务前先调用 skill_load，"
     "按它返回的方法作答，不要凭记忆或公网文档回答这类问题。"
+    "查询 HPC MACA 白牌关键词替换规则（例如 mcblas）或编写 app_keyword.json 时，"
+    "调用 skill_load(skill=\"hpc-maca-keyword-replacer\") 获取 Gerrit 仓库地址和参考文件路径。"
 )
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 
@@ -86,18 +84,6 @@ _CODEX_FORM_REFUSAL = (
 )
 _PENDING: dict[str, dict[str, Any]] = {}
 _PENDING_LOCK = threading.Lock()
-_IDENTITY_TOOL = {
-    "name": MCP_VERIFY_IDENTITY_TOOL,
-    "title": "验证 MCP 域账号",
-    "description": (
-        "Ask the user to enter their own domain username in a form to verify this MCP session. "
-        "Call when the user requests verification or an operation needs verified identity. "
-        "The user completes the form. The tool accepts no username argument. A failed verification "
-        "leaves the default read-only access in place. Show the returned failure message verbatim."
-    ),
-    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    "annotations": {"readOnlyHint": True},
-}
 
 
 class _Stream:
@@ -107,9 +93,7 @@ class _Stream:
         self.exchange, self.msg_id, self.tool, self.arguments = exchange, msg_id, tool, arguments
 
     def events(self) -> Iterator[bytes]:
-        messages = (self.exchange.call_with_confirmation(self.msg_id, self.tool, self.arguments)
-                    if self.tool else self.exchange.verify_identity(self.msg_id))
-        for message in messages:
+        for message in self.exchange.call_with_confirmation(self.msg_id, self.tool, self.arguments):
             if message is None:
                 yield b": keep-alive\n\n"
             else:
@@ -169,18 +153,9 @@ class Exchange:
             return _result(msg_id, {})
         if method == "tools/list":
             tools, warning = self.access.list_tools()
-            verified = self.session["identity_verified"]
-            definitions = [_IDENTITY_TOOL]
-            for tool in tools:
-                definition = tool.definition()
-                if not tool.read_only and not verified:
-                    definition["description"] += (
-                        f" Locked until this MCP session is verified via {MCP_VERIFY_IDENTITY_TOOL}."
-                    )
-                definitions.append(definition)
-            result = {"tools": definitions, "_meta": {"identity_verified": verified}}
+            result = {"tools": [tool.definition() for tool in tools]}
             if warning:
-                result["_meta"]["access_warnings"] = [warning]
+                result["_meta"] = {"access_warnings": [warning]}
             return _result(msg_id, result)
         if method == "tools/call":
             return self._call(msg_id, params)
@@ -209,10 +184,6 @@ class Exchange:
     def _call(self, msg_id: Any, params: dict) -> dict | _Stream:
         name = params.get("name")
         arguments = params.get("arguments", {})
-        if name == MCP_VERIFY_IDENTITY_TOOL:
-            if arguments or not isinstance(arguments, dict):
-                return _error(msg_id, INVALID_PARAMS, "验证工具不接受参数，请在弹窗内输入域账号")
-            return self._start_identity_verification(msg_id)
         tool = get_tool(name) if isinstance(name, str) else None
         allowed, warning = self.access.check(tool) if tool else (False, "")
         if not allowed:
@@ -225,11 +196,12 @@ class Exchange:
             return _error(msg_id, INVALID_PARAMS, "写操作需要有效的 MCP 会话，请重新 initialize")
         if not tool.read_only and not self.allow_stream:
             return _error(msg_id, INVALID_PARAMS, "写操作不支持批量请求，请单独调用")
-        if not tool.read_only and not self.session["identity_verified"]:
+        if tool.requires_identity_verification and self.caller.user.get("auth_source") != "ldap":
             return _result(msg_id, {
-                "content": [{"type": "text", "text": f"请先调用 {MCP_VERIFY_IDENTITY_TOOL} 验证域账号。"}],
+                "content": [{"type": "text", "text": "发评论需要域账号，请配置对应的个人 token。"}],
                 "isError": True,
-                "structuredContent": {"status": "identity_required"},
+                "structuredContent": {"status": "not_executed", "reason": "domain_account_required",
+                                      "retryable": False},
             })
         if tool.requires_confirmation and not self.session.get("can_confirm"):
             ctx = ToolContext(self.caller, self.session, self.base_url)
@@ -238,7 +210,9 @@ class Exchange:
             result.is_error = True
             self._record(tool, arguments, result, ctx, error=message,
                          confirmed="client_cannot_confirm", started=time.monotonic())
-            return _result(msg_id, {"content": result.content, "isError": True})
+            return _result(msg_id, {"content": result.content, "isError": True,
+                                    "structuredContent": {"status": "not_executed",
+                                                          "reason": "client_cannot_confirm", "retryable": False}})
         if tool.requires_confirmation and self.session.get("can_confirm") and self.allow_stream:
             return _Stream(self, msg_id, tool, arguments)
         return self._run(msg_id, tool, arguments, confirmed="")
@@ -251,9 +225,13 @@ class Exchange:
             if not tool.read_only:
                 self.caller, ctx.session = mcp_service.refresh_session(self.caller, self.session["session_id"])
                 ctx.caller = self.caller
-                ctx.jira_write_all = mcp_access_service.require_tool_access(
-                    ctx.user, tool.name, identity_verified=ctx.session["identity_verified"],
-                )
+                if not ctx.session["session_id"]:
+                    raise ApiError(403, "MCP 会话已失效，请重新连接")
+                if tool.requires_identity_verification and (
+                    confirmed != "approved" or ctx.user.get("auth_source") != "ldap"
+                ):
+                    raise ApiError(403, "发评论需要验证个人 token 所属的域账号")
+                ctx.jira_write_all = mcp_access_service.require_tool_access(ctx.user, tool.name)
             result = tool.handler(ctx, arguments)
         except (ToolError, ApiError) as exc:
             error = str(exc)
@@ -298,6 +276,10 @@ class Exchange:
             "properties": {"confirm": {"type": "boolean", "title": "确认执行", "default": False}},
             "required": ["confirm"],
         }
+        if tool.requires_identity_verification:
+            schema["properties"]["username"] = {"type": "string", "title": "本人域账号用户名"}
+            schema["required"].append("username")
+            message = "请填写本人域账号用户名以验证本次评论操作。\n" + message
         action, content = yield from self._ask(message, schema)
         if action == "timeout":
             outcome, text = "timeout", "等待用户确认超时，未执行。"
@@ -311,6 +293,8 @@ class Exchange:
                 text += _FORM_DISPLAY_UNCERTAIN
         elif content.get("confirm") is not True:
             outcome, text = "not_confirmed", "没有收到明确的执行确认，未执行。"
+        elif tool.requires_identity_verification and not self._matches_domain_username(content.get("username")):
+            outcome, text = "username_mismatch", "用户名为空或与个人 token 所属域账号不匹配，评论未发送。"
         else:
             yield self._run(msg_id, tool, arguments, confirmed="approved")
             return
@@ -324,61 +308,11 @@ class Exchange:
                               "structuredContent": {"status": "not_executed", "reason": outcome,
                                                     "retryable": False}})
 
-    def _start_identity_verification(self, msg_id: Any) -> dict | _Stream:
-        if not self.session["session_id"] or not self.allow_stream:
-            return _error(msg_id, INVALID_PARAMS, "域账号验证需要有效的 MCP 会话，且须单独调用")
-        if self.session["identity_verified"]:
-            return self._identity_result(msg_id, "verified", "本 MCP 会话已验证域账号")
-        if self.caller.user.get("auth_source") != "ldap":
-            return self._identity_result(msg_id, "domain_account_required", "请用域账号配置个人 token")
-        if not self.session["can_confirm"]:
-            return self._identity_result(
-                msg_id, "client_cannot_confirm", f"域账号验证需要表单确认，未执行。{_FORM_UNSUPPORTED}",
-            )
-        return _Stream(self, msg_id, None, {})
-
     def _is_codex_client(self) -> bool:
         return "codex" in self.session["client_name"].casefold()
 
-    def verify_identity(self, msg_id: Any) -> Iterator[dict | None]:
-        schema = {
-            "type": "object", "required": ["username"],
-            "properties": {"username": {"type": "string", "title": "本人域账号用户名"}},
-        }
-        action, content = yield from self._ask("请输入本人域账号用户名，验证当前 MCP 会话。", schema)
-        if action != "accept":
-            if action == "timeout":
-                text = "等待域账号验证超时"
-            elif action in ("decline", "cancel"):
-                response = "拒绝" if action == "decline" else "取消"
-                guidance = (
-                    f"{_CODEX_FORM_REFUSAL}，再重新发起验证。"
-                    if self._is_codex_client() else _FORM_DISPLAY_UNCERTAIN
-                )
-                text = f"客户端返回{response}，域账号验证未完成。{guidance}"
-            else:
-                text = f"客户端未返回有效的域账号验证答复。{_FORM_DISPLAY_UNCERTAIN}"
-            yield self._identity_result(msg_id, action or "no_answer", text)
-            return
-        username = content.get("username")
-        if not isinstance(username, str) or username.strip().casefold() != self.caller.user["username"].casefold():
-            yield self._identity_result(msg_id, "username_mismatch", "用户名为空或与个人 token 所属账号不匹配")
-            return
-        try:
-            mcp_service.verify_session_identity(self.caller, self.session["session_id"])
-        except ApiError as exc:
-            yield self._identity_result(msg_id, "session_invalid", str(exc))
-            return
-        yield self._identity_result(msg_id, "verified", "当前 MCP 会话已验证域账号，工具和资源权限仍按实时授权执行")
-
-    def _identity_result(self, msg_id: Any, outcome: str, text: str) -> dict:
-        verified = outcome == "verified"
-        mcp_service.record(caller=self.caller, session=self.session, kind="tool", tool=MCP_VERIFY_IDENTITY_TOOL,
-                           category="account", status="ok" if verified else "error", extra={"outcome": outcome})
-        if not verified:
-            text = f"{text.removesuffix('。')}。可继续使用默认只读权限，JIRA 限 {DEFAULT_JIRA_PROJECT}。"
-        return _result(msg_id, {"content": [{"type": "text", "text": text}], "isError": not verified,
-                                "structuredContent": {"identity_verified": verified, "reason": outcome}})
+    def _matches_domain_username(self, username: Any) -> bool:
+        return isinstance(username, str) and username.strip().casefold() == self.caller.user["username"].casefold()
 
     def _ask(self, message: str, schema: dict) -> Generator[dict | None, None, tuple[str, dict]]:
         request_id = f"confirm-{uuid.uuid4().hex}"

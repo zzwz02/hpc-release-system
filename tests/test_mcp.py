@@ -48,7 +48,8 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, list] = {"comments": []}
     monkeypatch.setattr(ldap, "groups_for_user", lambda *_a, **_kw: ())
     monkeypatch.setattr(jira, "visible_project_keys", lambda: ("MC3", "PHS"))
-    monkeypatch.setattr(jira, "account_can_browse", lambda *_a, **_kw: True)
+    monkeypatch.setattr(jira, "account_can_browse", lambda username, project_key="", issue_key="":
+                        username != "guest" or (project_key or issue_key.split("-")[0]) == "MC3")
     monkeypatch.setattr(jira, "get_issue_snapshot", lambda key, **_: {**ISSUE, "key": key})
     monkeypatch.setattr(jira, "get_issue", lambda key: {**ISSUE, "key": key})
     monkeypatch.setattr(jira, "download_attachment", lambda url, **_: b"abc")
@@ -148,7 +149,7 @@ def test_initialize_session_and_tool_list(site):
     assert rpc(client, token, "notifications/initialized", msg_id=None, session=session).status_code == 202
 
     tools = rpc(client, token, "tools/list", session=session).json()["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"mcp_verify_identity", "jira_search", "jira_pull_issue", "jira_add_comment",
+    assert {tool["name"] for tool in tools} == {"jira_search", "jira_pull_issue", "jira_add_comment",
                                                 "jira_upload_attachment", "skill_load",
                                                 "jenkins_search_failures", "jenkins_get_failure", "jenkins_get_build_errors", "jenkins_list_jobs", "jenkins_list_builds", "jira_read_attachment"}
     assert rpc(client, token, "nope", session=session).json()["error"]["code"] == -32601
@@ -234,25 +235,25 @@ def test_local_save_requires_a_boolean_option(site, value):
 def test_comment_limited_to_assignee_or_rm_and_attributed(site):
     client, _, token_for, calls = site
     carol = token_for("carol", "Owner")
-    session = connect_verified(client, carol)
+    session = connect_confirming(client, carol)
     denied = confirmable_call(client, carol, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "hi"},
-                              {"result": {"action": "accept", "content": {"confirm": True}}})[-1]["result"]
+                              {"result": {"action": "accept", "content": {"confirm": True, "username": "carol"}}})[-1]["result"]
     assert denied["isError"] and "assignee" in denied["content"][0]["text"]
     assert calls["comments"] == []
 
     alice = token_for("alice", "Owner")
-    session = connect_verified(client, alice, "claude-code")
+    session = connect_confirming(client, alice, "claude-code")
     posted = confirmable_call(client, alice, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "root cause: X"},
-                              {"result": {"action": "accept", "content": {"confirm": True}}})[-1]["result"]
+                              {"result": {"action": "accept", "content": {"confirm": True, "username": "alice"}}})[-1]["result"]
     assert not posted["isError"] and "focusedCommentId=1001" in posted["content"][0]["text"]
     [(key, body)] = calls["comments"]
     assert key == "MC3-1"
     assert body == "root cause: X\n\n----\n_由 Alice（alice） 通过发布系统 MCP 发布_"
 
     rm = token_for("rm", "RM")
-    session = connect_verified(client, rm)
+    session = connect_confirming(client, rm)
     assert not confirmable_call(client, rm, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "rm"},
-                              {"result": {"action": "accept", "content": {"confirm": True}}})[-1]["result"]["isError"]
+                              {"result": {"action": "accept", "content": {"confirm": True, "username": "rm"}}})[-1]["result"]["isError"]
 
 
 @pytest.fixture()
@@ -280,10 +281,10 @@ def test_confirmed_mcp_comment_is_independent_of_agent_risk_lock(locked_issue, u
 
     client, _, token_for, calls = locked_issue
     token = token_for(username, role)
-    session = connect_verified(client, token, "codex-mcp-client")
+    session = connect_confirming(client, token, "codex-mcp-client")
     result = confirmable_call(client, token, session, "jira_add_comment",
                               {"issue_key": "MC3-1", "body": "UMD 和编译器同事正在跟进该问题。"},
-                              {"result": {"action": action, "content": {"confirm": checked}}})[-1]["result"]
+                              {"result": {"action": action, "content": {"confirm": checked, "username": username}}})[-1]["result"]
     assert result["isError"] is not posted
     assert len(calls["comments"]) == int(posted)
     if posted:
@@ -308,7 +309,7 @@ def test_mcp_upload_is_independent_of_agent_risk_lock(locked_issue, monkeypatch,
     monkeypatch.setattr(jira, "upload_agent_attachment", lambda *args: uploads.append(args) or "5001")
     monkeypatch.setattr(jira, "browse_url", lambda: "https://jira.example/browse/")
     token = token_for(username, role)
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     ticket = call(client, token, session, "jira_upload_attachment", {
         "issue_key": "MC3-1", "file_path": "/tmp/log.txt",
     })
@@ -332,7 +333,7 @@ def test_mcp_upload_allows_warning_recorded_after_ticket(locked_issue, monkeypat
     monkeypatch.setattr(jira, "upload_agent_attachment", lambda *args: uploads.append(args) or "5001")
     monkeypatch.setattr(jira, "browse_url", lambda: "https://jira.example/browse/")
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     args = {"issue_key": "MC3-1", "file_path": "/tmp/log.txt"}
     # A new warning after the ticket was issued must not block the upload either.
     conn = connect_jira_agent(settings.jira_agent_database_url)
@@ -448,7 +449,7 @@ def test_jira_search_returns_one_page_and_next_offset(
 @pytest.mark.parametrize(("page", "error"), [
     ({"startAt": 0, "total": 2, "issues": [{"key": "MC3-2"}]}, "分页信息无效"),
     ({"startAt": 1, "total": 2, "issues": []}, "空页"),
-    ({"startAt": 1, "total": 2, "issues": [{"key": "PHS-1"}]}, "仅允许读取 MC3"),
+    ({"startAt": 1, "total": 2, "issues": [{"key": "PHS-1"}]}, "超出已授权的查询范围"),
 ])
 def test_jira_search_rejects_invalid_pages(site, monkeypatch, page, error):
     client, _, token_for, _ = site
@@ -769,7 +770,7 @@ def test_upload_attachment_via_one_time_link(site, monkeypatch):
     monkeypatch.setattr(jira, "upload_agent_attachment", upload)
     monkeypatch.setattr(jira, "browse_url", lambda: "https://jira.example/browse/")
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     result = call(client, token, session, "jira_upload_attachment",
                   {"issue_key": "MC3-1", "file_path": "/home/a/run dir/fix.patch"})
     assert not result["isError"]
@@ -799,12 +800,12 @@ def test_upload_attachment_requires_assignee_at_link_and_upload_time(site, monke
     client, _, token_for, _ = site
     monkeypatch.setattr(jira, "upload_agent_attachment", lambda *args: pytest.fail("must not upload"))
     carol = token_for("carol", "Owner")
-    session = connect_verified(client, carol)
+    session = connect_confirming(client, carol)
     denied = call(client, carol, session, "jira_upload_attachment", {"issue_key": "MC3-1", "file_path": "a.log"})
     assert denied["isError"] and "上传附件" in denied["content"][0]["text"]
 
     alice = token_for("alice", "Owner")
-    session = connect_verified(client, alice)
+    session = connect_confirming(client, alice)
     url = _upload_url(call(client, alice, session, "jira_upload_attachment",
                            {"issue_key": "MC3-1", "file_path": "a.log"})["content"][0]["text"])
     reassigned = {**ISSUE, "assignee": {"name": "carol", "display_name": "Carol"}}
@@ -825,7 +826,7 @@ def test_image_attachment_reference_offers_embed():
 def test_attachment_tickets_recheck_current_identity(site, monkeypatch, change, expected):
     client, _, token_for, _ = site
     token = token_for('rm', 'RM')
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     upload = call(client, token, session, 'jira_upload_attachment',
                   {'issue_key': 'MC3-1', 'file_path': 'a.log'})
     upload_url = _upload_url(upload['content'][0]['text'])
@@ -904,18 +905,6 @@ def connect_confirming(client, token, name="claude-code"):
     return response.headers["mcp-session-id"]
 
 
-def connect_verified(client, token, name="claude-code"):
-    """Prepare a verified session for tests focused on permissions or later tool calls."""
-    from contextlib import closing
-    from app.services import mcp_service
-
-    session = connect_confirming(client, token, name)
-    with closing(connect(settings.db_path)) as conn:
-        caller = mcp_service.authenticate(conn, f"Bearer {token}")
-    mcp_service.verify_session_identity(caller, session)
-    return session
-
-
 def sse_messages(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
@@ -967,17 +956,20 @@ def confirmable_call(site_client, token, session, name, arguments, payload):
 def test_comment_asks_the_user_to_confirm_and_posts_on_accept(site):
     client, _, token_for, calls = site
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     messages = confirmable_call(client, token, session, "jira_add_comment",
                                {"issue_key": "MC3-1", "body": "root cause: X"},
-                               {"result": {"action": "accept", "content": {"confirm": True}}})
+                               {"result": {"action": "accept", "content": {"confirm": True, "username": "alice"}}})
     ask, result = messages
     assert ask["method"] == "elicitation/create"
     assert "MC3-1" in ask["params"]["message"] and "root cause: X" in ask["params"]["message"]
     assert "alice" not in json.dumps(ask["params"], ensure_ascii=False).casefold()
     schema = ask["params"]["requestedSchema"]
-    assert schema["required"] == ["confirm"]
-    assert schema["properties"] == {"confirm": {"type": "boolean", "title": "确认执行", "default": False}}
+    assert schema["required"] == ["confirm", "username"]
+    assert schema["properties"] == {
+        "confirm": {"type": "boolean", "title": "确认执行", "default": False},
+        "username": {"type": "string", "title": "本人域账号用户名"},
+    }
     assert result["id"] == 90 and result["result"]["isError"] is False
     assert [key for key, _ in calls["comments"]] == ["MC3-1"]
     assert json.loads(logs(client, tool="jira_add_comment")[0]["extra_json"])["confirm"] == "approved"
@@ -996,7 +988,7 @@ def test_comment_asks_the_user_to_confirm_and_posts_on_accept(site):
 def test_comment_is_not_posted_when_the_user_does_not_confirm(site, payload, outcome):
     client, _, token_for, calls = site
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     _, result = confirmable_call(client, token, session, "jira_add_comment",
                                  {"issue_key": "MC3-1", "body": "x"}, payload)
     assert result["result"]["isError"] is True
@@ -1014,7 +1006,7 @@ def test_comment_is_not_posted_when_the_user_does_not_confirm(site, payload, out
 def test_codex_rejected_confirmation_suggests_approve_for_me_or_manual_comment(site, action):
     client, _, token_for, calls = site
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token, "codex-mcp-client")
+    session = connect_confirming(client, token, "codex-mcp-client")
     result = confirmable_call(client, token, session, "jira_add_comment",
                               {"issue_key": "MC3-1", "body": "test comment"},
                               {"result": {"action": action}})[-1]["result"]
@@ -1027,13 +1019,13 @@ def test_codex_rejected_confirmation_suggests_approve_for_me_or_manual_comment(s
     assert result["structuredContent"] == {"status": "not_executed", "reason": action, "retryable": False}
 
 
-def test_verified_upload_does_not_prompt_for_per_operation_confirmation(site, monkeypatch):
+def test_upload_does_not_prompt_for_confirmation(site, monkeypatch):
     client, _, token_for, _ = site
     uploaded = []
     monkeypatch.setattr(jira, "upload_agent_attachment", lambda *args: uploaded.append(args) or "5001")
     monkeypatch.setattr(jira, "browse_url", lambda: "https://jira.example/browse/")
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session, _ = connect_client(client, token)
     response = rpc(client, token, "tools/call", {"name": "jira_upload_attachment", "arguments": {
         "issue_key": "MC3-1", "file_path": "/tmp/build.log"}}, session=session)
     assert response.headers["content-type"].startswith("application/json")
@@ -1052,15 +1044,14 @@ def test_client_without_elicitation_cannot_publish_comment(site):
     client, _, token_for, calls = site
     token = token_for("alice", "Owner")
     session, _ = connect_client(client, token, "deepseek-harness")
-    verification = call(client, token, session, "mcp_verify_identity", {})
-    assert verification["structuredContent"]["reason"] == "client_cannot_confirm"
-    message = verification["content"][0]["text"]
+    result = call(client, token, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "直接发布"})
+    assert result["structuredContent"]["reason"] == "client_cannot_confirm"
+    message = result["content"][0]["text"]
     assert "当前客户端声明不支持 MCP elicitation 表单" in message
     assert "请使用支持该表单的客户端并重新连接" in message
-    result = call(client, token, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "直接发布"})
     assert result["isError"] and calls["comments"] == []
-    assert result["structuredContent"]["status"] == "identity_required"
-    assert call(client, token, session, "jira_upload_attachment",
+    assert result["structuredContent"]["status"] == "not_executed"
+    assert not call(client, token, session, "jira_upload_attachment",
                 {"issue_key": "MC3-1", "file_path": "test.log"})["isError"]
     assert not call(client, token, session, "jira_pull_issue", {"issue_key": "MC3-1"})["isError"]
     connection = initialization_log(session)
@@ -1079,7 +1070,7 @@ def test_confirmation_times_out_without_posting(site, monkeypatch):
     client, _, token_for, calls = site
     monkeypatch.setattr(mcp_protocol, "CONFIRM_TIMEOUT_SECONDS", 0.2)
     token = token_for("alice", "Owner")
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     response = client.post("/mcp", json={"jsonrpc": "2.0", "id": 91, "method": "tools/call",
                                          "params": {"name": "jira_add_comment",
                                                     "arguments": {"issue_key": "MC3-1", "body": "x"}}},
@@ -1090,7 +1081,8 @@ def test_confirmation_times_out_without_posting(site, monkeypatch):
     assert json.loads(logs(client, tool="jira_add_comment")[0]["extra_json"])["confirm"] == "timeout"
 
 
-@pytest.mark.parametrize('change', ['revoke', 'demote', 'permission', 'guest_permission', 'jira_access', 'session'])
+@pytest.mark.parametrize('change', ['revoke', 'demote', 'permission', 'guest_permission', 'jira_access', 'session',
+                                    'auth_source'])
 def test_confirmation_revalidates_before_publish(site, change, monkeypatch):
     from app.services import mcp_service
     client, current, token_for, calls = site
@@ -1107,7 +1099,7 @@ def test_confirmation_revalidates_before_publish(site, change, monkeypatch):
         monkeypatch.setattr(
             jira, 'get_issue', lambda key: {**ISSUE, 'key': key, 'assignee': {'name': 'guest'}},
         )
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     conn = connect(settings.db_path)
     try:
         caller = mcp_service.authenticate(conn, f'Bearer {token}')
@@ -1120,6 +1112,8 @@ def test_confirmation_revalidates_before_publish(site, change, monkeypatch):
             conn.execute("UPDATE mcp_tokens SET revoked_at='revoked' WHERE username='rm'")
         elif change == 'demote':
             conn.execute("UPDATE users SET role='Owner' WHERE username='rm'")
+        elif change == 'auth_source':
+            conn.execute("UPDATE users SET auth_source='local' WHERE username='rm'")
         elif change == 'session':
             mcp_service.end_session(conn, caller, session)
         elif change == 'jira_access':
@@ -1135,7 +1129,7 @@ def test_confirmation_revalidates_before_publish(site, change, monkeypatch):
         conn.commit()
         confirmation = {
             'id': ask['id'],
-            'result': {'action': 'accept', 'content': {'confirm': True}},
+            'result': {'action': 'accept', 'content': {'confirm': True, 'username': username}},
         }
         assert mcp_protocol._settle(confirmation, caller, {'session_id': session})
         result = next(events)['result']
@@ -1153,7 +1147,7 @@ def test_confirmation_response_is_bound_to_token_and_session(site):
     from app.services import mcp_service
     client, _, token_for, calls = site
     token = token_for('alice', 'Owner')
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     other_token = token_for('carol', 'Owner')
     conn = connect(settings.db_path)
     try:
@@ -1163,7 +1157,7 @@ def test_confirmation_response_is_bound_to_token_and_session(site):
         events = exchange.call_with_confirmation(1, mcp_tools.get_tool('jira_add_comment'),
                                                  {'issue_key': 'MC3-1', 'body': 'approved'})
         ask = next(events)
-        reply = {'id': ask['id'], 'result': {'action': 'accept', 'content': {'confirm': True}}}
+        reply = {'id': ask['id'], 'result': {'action': 'accept', 'content': {'confirm': True, 'username': 'alice'}}}
         assert not mcp_protocol._settle(reply, other, {'session_id': session})
         assert not mcp_protocol._settle(reply, caller, {'session_id': 'another-session'})
         assert calls['comments'] == []
@@ -1186,14 +1180,9 @@ def test_initialize_uses_token_owner_for_comment_permissions_and_attribution(sit
     })
     assert initialized.status_code == 200
     session = initialized.headers["mcp-session-id"]
-    assert call(client, token, session, "jira_add_comment", {"issue_key": "MC3-1", "body": "test"})[
-        "structuredContent"]["status"] == "identity_required"
-    _, verification = confirmable_call(client, token, session, "mcp_verify_identity", {},
-                                        {"result": {"action": "accept", "content": {"username": username}}})
-    assert verification["result"]["structuredContent"]["identity_verified"] is True
     _, result = confirmable_call(client, token, session, "jira_add_comment",
                                   {"issue_key": "MC3-1", "body": "test"},
-                                  {"result": {"action": "accept", "content": {"confirm": True}}})
+                                  {"result": {"action": "accept", "content": {"confirm": True, "username": username}}})
     assert result["result"]["isError"] is not can_post
     if can_post:
         assert calls["comments"][0][1].endswith("_由 Alice（alice） 通过发布系统 MCP 发布_")
@@ -1210,9 +1199,8 @@ def test_url_only_elicitation_cannot_bypass_confirmation_form(site):
         'clientInfo': {'name': 'url-only', 'version': '1'},
     })
     session = response.headers['mcp-session-id']
-    verify = call(client, token, session, 'mcp_verify_identity', {})
-    assert verify['structuredContent']['reason'] == 'client_cannot_confirm'
     result = call(client, token, session, 'jira_add_comment', {'issue_key': 'MC3-1', 'body': 'no'})
+    assert result['structuredContent']['reason'] == 'client_cannot_confirm'
     assert result['isError'] and calls['comments'] == []
 
 
@@ -1233,7 +1221,7 @@ def test_confirmation_policy_comes_from_tool_flags(site, monkeypatch, read_only,
                 destructive=destructive, confirm=preview if custom_preview else None)
     monkeypatch.setitem(mcp_tools._REGISTRY, tool.name, tool)
     token = token_for('alice', 'Owner')
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     args = {'target': 'example'}
     if not read_only and destructive:
         # Even without a custom preview a destructive write must never bypass confirmation.
@@ -1307,7 +1295,7 @@ def test_proxy_https_used_for_account_config_and_attachment_commands(site, monke
     assert created['endpoint'] == origin + '/mcp'
     assert created['config']['claude_json']['mcpServers']['release-system']['url'] == origin + '/mcp'
     assert f'url = "{origin}/mcp"' in created['config']['codex_toml']
-    session = connect_verified(client, created['token'])
+    session = connect_confirming(client, created['token'])
     for name, args, path in (
         ('jira_pull_issue', {'issue_key': 'MC3-1', 'save_to_local': True}, 'downloads'),
         ('jira_upload_attachment', {'issue_key': 'MC3-1', 'file_path': 'test.log'}, 'uploads'),
@@ -1454,12 +1442,12 @@ def test_comment_preview_and_published_body_share_formatting(site, repetitions):
     from app.domain.jira_format import format_jira_comment
     client, _, token_for, calls = site
     token = token_for('alice', 'Owner')
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     body = '设置{{VALUE}}后重试。\n{noformat}\necho 中{{raw}}文\n{noformat}\n' + '说明。' * repetitions + '\n结束{{END}}标记'
     expected = format_jira_comment(body)
     ask, result = confirmable_call(client, token, session, 'jira_add_comment',
                                   {'issue_key': 'MC3-1', 'body': body},
-                                  {'result': {'action': 'accept', 'content': {'confirm': True}}})
+                                  {'result': {'action': 'accept', 'content': {'confirm': True, 'username': 'alice'}}})
     assert not result['result']['isError']
     message = ask['params']['message']
     if repetitions == 1:
@@ -1482,10 +1470,10 @@ def test_comment_preview_and_published_body_share_formatting(site, repetitions):
 def test_long_comment_confirmation_is_compact_without_truncating_publication(site, body, checked):
     client, _, token_for, calls = site
     token = token_for('alice', 'Owner')
-    session = connect_verified(client, token)
+    session = connect_confirming(client, token)
     ask, result = confirmable_call(client, token, session, 'jira_add_comment',
                                   {'issue_key': 'MC3-1', 'body': body},
-                                  {'result': {'action': 'accept', 'content': {'confirm': checked}}})
+                                  {'result': {'action': 'accept', 'content': {'confirm': checked, 'username': 'alice'}}})
     message = ask['params']['message']
     assert len(message) <= 500 and len(message.splitlines()) <= 13
     assert 'MC3-1' in message and '摘要已截断' in message
@@ -1540,3 +1528,32 @@ def test_attachment_reports_unread_binary_and_rejects_oversized_content(site, mo
         metadata = json.loads(result['content'][0]['text'])
         assert not result['isError'] and metadata['status'] == 'needs_user_action'
         assert metadata['content_returned'] is False and '保存本地文件' in metadata['suggested_question']
+
+
+def test_stats_by_day_ordered_descending(site):
+    import datetime as dt
+    from app.repositories import mcp_repo
+    from app.timeutil import beijing_now
+
+    client, current, token_for, _ = site
+    token_for("alice", "Owner")
+    now = beijing_now()
+    # Insert out of order across 3 distinct recent dates within the default 30-day window.
+    day_offsets = (3, 0, 5)
+    conn = connect(settings.db_path)
+    try:
+        token_id = conn.execute("SELECT id FROM mcp_tokens WHERE username = 'alice'").fetchone()["id"]
+        for offset in day_offsets:
+            ts = (now - dt.timedelta(days=offset)).strftime("%Y-%m-%d 10:00:00")
+            mcp_repo.insert_log(conn, {
+                "created_at": ts, "username": "alice", "token_id": token_id,
+                "kind": "tool", "category": "jira", "tool": "jira_search", "status": "ok",
+            })
+        conn.commit()
+    finally:
+        conn.close()
+
+    current.update(username="rm", role="RM")
+    stats = client.get("/api/mcp/stats").json()
+    expected = [(now - dt.timedelta(days=offset)).strftime("%Y-%m-%d") for offset in (0, 3, 5)]
+    assert [row["day"] for row in stats["by_day"]] == expected

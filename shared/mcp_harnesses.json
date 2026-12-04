@@ -1,5 +1,5 @@
 {
-  "note": "其他 harness 的 MCP 配置文档与「发评论前能否弹确认」的核实结果；AI助手 → MCP 页面与 /api/mcp/setup.sh 共用此列表。配置时使用同一个 MCP 地址与 Authorization: Bearer 请求头。confirm 取值：form=支持 MCP elicitation 表单，仍需客户端允许弹窗；none=无法通过表单验证，仅可使用默认只读权限；unknown=文档未说明、未实测。checked 为核实日期。",
+  "note": "AI助手 → MCP 页面与 /api/mcp/setup.sh 共用此列表，提供其他 harness 的接入文档和 JIRA 评论表单支持情况。各客户端使用同一 MCP 地址和 Authorization: Bearer 请求头。confirm 为 form 时支持表单，实际显示由客户端策略决定。none 表示缺少表单支持，unknown 表示尚未核实。checked 为核实日期。",
   "harnesses": [
     {
       "name": "Claude Code",
@@ -35,6 +35,13 @@
       "confirm": "unknown",
       "checked": "2026-11-11",
       "evidence": "文档只说明项目级 MCP 服务器连接前需审批，未提及 elicitation；未实测"
+    },
+    {
+      "name": "Antigravity",
+      "url": "https://antigravity.google/docs/mcp?tab=ide",
+      "confirm": "unknown",
+      "checked": "2026-12-03",
+      "evidence": "官方文档说明支持 Streamable HTTP 和自定义请求头，评论确认表单待实测"
     }
   ]
 }

@@ -3,7 +3,8 @@
  *
  * 接入配置: personal tokens (shown once), Claude Code / Codex setup and the
  * tool list.  使用统计: totals, daily / tool / user counts and the call log.
- * Lists show up to ten rows with internal scrolling. RM sees everyone; others see only
+ * Summary panels share a uniform height with internal scrolling; the call log shows up to
+ * ten rows with internal scrolling. RM sees everyone; others see only
  * their own usage (the backend enforces this).
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -33,7 +34,7 @@ const STATS_EXCLUDED_USERNAME = "zhawu";
 /** How each harness handles a server-requested confirmation (shared/mcp_harnesses.json). */
 const CONFIRM_MARKS: Record<string, { label: string; pill: string }> = {
   form: { label: "支持域账号验证表单", pill: "ok" },
-  none: { label: "仅可使用默认只读权限", pill: "bad" },
+  none: { label: "不支持 JIRA 评论确认", pill: "bad" },
   unknown: { label: "表单支持待核实", pill: "warn" },
 };
 const KIND_LABELS: Record<string, string> = { connection: "连接", tool: "工具", download: "下载" };
@@ -89,7 +90,6 @@ export function McpPage() {
       {infoQuery.error && pane !== "permissions" && <div className="pane-error">{errorMessage(infoQuery.error)}</div>}
       {(pane === "setup" || (pane === "permissions" && !canManagePermissions)) && (
         <SetupPane viewer={viewer} tools={infoQuery.data?.tools ?? []}
-          defaultJiraProjects={infoQuery.data?.default_jira_projects ?? []}
           jiraWriteAll={infoQuery.data?.guest_jira_write_all ?? false}
           accessWarnings={infoQuery.data?.access_warnings ?? []} />
       )}
@@ -107,10 +107,9 @@ export function McpPage() {
 // 接入配置
 // ─────────────────────────────────────────────────────────────
 
-function SetupPane({ viewer, tools, defaultJiraProjects, jiraWriteAll, accessWarnings }: {
+function SetupPane({ viewer, tools, jiraWriteAll, accessWarnings }: {
   viewer: string;
   tools: { name: string; title: string; category: string; read_only: boolean; description: string }[];
-  defaultJiraProjects: string[];
   jiraWriteAll: boolean;
   accessWarnings: string[];
 }) {
@@ -315,14 +314,25 @@ function SetupPane({ viewer, tools, defaultJiraProjects, jiraWriteAll, accessWar
             </details>
           </details>
           <details className="mt-12">
+            <summary>Antigravity</summary>
+            <p className="hint">
+              将 <code>release-system</code> 条目合并到 <code>~/.gemini/config/mcp_config.json</code> 的 <code>mcpServers</code> 中。
+              旧版 IDE 可通过「MCP Servers → Manage MCP Servers → View raw config」确认使用的文件。
+            </p>
+            <CodeBlock text={JSON.stringify({
+              mcpServers: {
+                "release-system": { serverUrl: url, headers: { Authorization: `Bearer ${tokenText}` } },
+              },
+            }, null, 2)} />
+          </details>
+          <details className="mt-12">
             <summary>其他 harness</summary>
             <p className="hint">
               各客户端配置格式不同，请按对应文档添加 HTTP（Streamable HTTP）MCP：
             </p>
             <CodeBlock text={`URL: ${url}\nAuthorization: Bearer ${tokenText}`} />
             <p className="hint">
-              在对话中要求「验证 MCP 域账号」，按表单提示填写本人用户名。验证对本次 MCP 会话生效。
-              发评论前请在确认表单中勾选「确认执行」并提交。
+              每次发评论时，请在表单中填写本人域账号用户名，勾选「确认执行」并提交。
             </p>
             <ul className="mcp-harnesses">
               {mcpHarnesses.harnesses.map((harness) => {
@@ -344,8 +354,8 @@ function SetupPane({ viewer, tools, defaultJiraProjects, jiraWriteAll, accessWar
       <div className="panel">
         <div className="panel-head"><h3>可用工具</h3></div>
         <div className="panel-body">
-          {defaultJiraProjects.length > 0 && <p className="hint mt-0">默认可使用已授权的只读工具，JIRA 查询限 {defaultJiraProjects.join("、")}。完成域账号验证后，JIRA 按账号的浏览权限查询，写入按工具和工单权限开放。</p>}
-          {jiraWriteAll && <p className="hint mt-0">验证后可在本人有浏览权限的 JIRA 工单上评论和上传附件。</p>}
+          <p className="hint mt-0">JIRA 查询和附件下载按个人 token 所属域账号的浏览权限执行。只有发评论时会弹出表单。</p>
+          {jiraWriteAll && <p className="hint mt-0">可在本人有浏览权限的 JIRA 工单上评论和上传附件。</p>}
           {accessWarnings.map(warning => <p className="hint" key={warning}>{warning}</p>)}
           <p className="hint mt-0">
             用自然语言即可，例如「MC3-7672 当前是什么状态」「把 MC3-7672 下载到本地」「搜索我名下未关闭的 JIRA」。
@@ -387,7 +397,7 @@ function StatsRows({ children, className = "table" }: { children: ReactNode; cla
     if (!element) return;
     function measure() {
       if (!element) return;
-      const rows = [...element.querySelectorAll<HTMLElement>("tbody > tr:not(.mcp-log-detail), .mcp-day")].slice(0, 10);
+      const rows = [...element.querySelectorAll<HTMLElement>("tbody > tr:not(.mcp-log-detail)")].slice(0, 10);
       if (!rows.length) return;
       const rowHeight = rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0);
       if (!rowHeight) return;
@@ -432,7 +442,8 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
     queryFn: () => getStats(days, username, tokenId, includeZhawu),
   });
   const stats = statsQuery.data;
-  const maxDay = Math.max(1, ...(stats?.by_day ?? []).map((day) => day.calls));
+  const byDay = [...(stats?.by_day ?? [])].sort((a, b) => (b.day > a.day ? 1 : b.day < a.day ? -1 : 0));
+  const maxDay = Math.max(1, ...byDay.map((day) => day.calls));
 
   function filterByUser(value: string) {
     setUsername(value);
@@ -512,9 +523,9 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
           <div className="mcp-grid">
             <div className="panel">
               <div className="panel-head"><h3>每日调用</h3></div>
-              <StatsRows className="panel-body mcp-days">
-                {stats.by_day.length === 0 && <div className="muted">暂无记录</div>}
-                {stats.by_day.map((day) => (
+              <div className="panel-body mcp-days mcp-stats-scroll">
+                {byDay.length === 0 && <div className="muted">暂无记录</div>}
+                {byDay.map((day) => (
                   <div key={day.day} className="mcp-day" title={`${day.day}：${day.calls} 次，失败 ${day.errors}，${day.users} 人`}>
                     <span className="mcp-day-label">{day.day.slice(5)}</span>
                     <span className="mcp-day-bar">
@@ -523,12 +534,12 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                     <span className="mcp-day-num">{day.calls}{day.errors ? <span className="mcp-err"> / {day.errors} 失败</span> : null}</span>
                   </div>
                 ))}
-              </StatsRows>
+              </div>
             </div>
 
             <div className="panel">
               <div className="panel-head"><h3>按工具</h3></div>
-              <StatsRows>
+              <div className="table mcp-stats-scroll">
                 <table>
                   <thead><tr><th>分类</th><th>工具</th><th>调用</th><th>失败</th><th>人数</th><th>平均耗时</th></tr></thead>
                   <tbody>
@@ -544,13 +555,13 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                     ))}
                   </tbody>
                 </table>
-              </StatsRows>
+              </div>
             </div>
 
             {canViewAll && (
               <div className="panel">
                 <div className="panel-head"><h3>按用户</h3></div>
-                <StatsRows>
+                <div className="table mcp-stats-scroll">
                   <table>
                     <thead><tr><th>用户</th><th>调用</th><th>工具调用</th><th>失败</th><th>最近使用</th></tr></thead>
                     <tbody>
@@ -570,7 +581,7 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
                       ))}
                     </tbody>
                   </table>
-                </StatsRows>
+                </div>
               </div>
             )}
 

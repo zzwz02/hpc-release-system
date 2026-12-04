@@ -83,7 +83,7 @@ class ToolContext:
 
     @cached_property
     def jira_read(self) -> JiraReadAccess:
-        return JiraReadAccess(self.user["username"], self.session.get("identity_verified", False))
+        return JiraReadAccess(self.user)
 
     @property
     def client_name(self) -> str:
@@ -112,6 +112,7 @@ class Tool:
     jenkins_site: str = ""
     available: Callable[[], bool] | None = None
     ldap_group_grant: str = ""
+    requires_identity_verification: bool = False
 
     @property
     def requires_confirmation(self) -> bool:

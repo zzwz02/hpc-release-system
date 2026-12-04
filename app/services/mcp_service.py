@@ -225,8 +225,7 @@ def session_client(conn: sqlite3.Connection, caller: McpCaller, session_id: str)
     session = mcp_repo.get_session(conn, session_id) if session_id else None
     if (not session or session["token_id"] != caller.token_id or session["ended_at"]
             or session["username"] != caller.user["username"]):
-        return {"session_id": "", "client_name": "", "client_version": "", "can_confirm": False,
-                "identity_verified": False}
+        return {"session_id": "", "client_name": "", "client_version": "", "can_confirm": False}
     try:
         capabilities = json.loads(session["client_capabilities"] or "{}")
     except ValueError:
@@ -234,7 +233,6 @@ def session_client(conn: sqlite3.Connection, caller: McpCaller, session_id: str)
     elicitation = capabilities.get("elicitation") if isinstance(capabilities, dict) else None
     return {"session_id": session_id, "client_name": session["client_name"],
             "client_version": session["client_version"],
-            "identity_verified": bool(session["verified_at"] and caller.user.get("auth_source") == "ldap"),
             # Empty capabilities are the older form-only declaration; URL-only
             # clients cannot show our requestedSchema form.
             "can_confirm": isinstance(elicitation, dict) and (
@@ -247,20 +245,6 @@ def refresh_session(caller: McpCaller, session_id: str) -> tuple[McpCaller, dict
     try:
         current = _current_caller(mcp_repo.find_active_token_user(conn, token_id=caller.token_id), caller)
         return current, session_client(conn, current, session_id)
-    finally:
-        conn.close()
-
-
-def verify_session_identity(caller: McpCaller, session_id: str) -> None:
-    conn = connect(settings.db_path)
-    try:
-        with transaction(conn, immediate=True):
-            current = _current_caller(mcp_repo.find_active_token_user(conn, token_id=caller.token_id), caller)
-            if current.user["auth_source"] != "ldap":
-                raise ApiError(403, "请使用域账号登录发布系统并配置对应的个人 token")
-            if not mcp_repo.verify_session(conn, session_id, current.token_id,
-                                           current.user["username"], beijing_timestamp()):
-                raise ApiError(403, "MCP 会话已失效，请重新连接")
     finally:
         conn.close()
 

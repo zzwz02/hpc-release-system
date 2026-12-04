@@ -5,7 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 from app.api.errors import ApiError
-from app.domain.mcp_access import DEFAULT_JIRA_PROJECT, MCP_VERIFY_IDENTITY_TOOL, project_key
+from app.domain.mcp_access import project_key
 from app.integrations import jira
 
 # Bound the number of permission requests to Jira during a cross-project search.
@@ -13,15 +13,18 @@ PROJECT_CHECK_WORKERS = 8
 
 
 class JiraReadAccess:
-    def __init__(self, username: str, identity_verified: bool):
-        self.username = username
-        self.verified = identity_verified
+    def __init__(self, user: dict):
+        self.user = user
         self._project_allowed: dict[str, bool] = {}
         self._issue_allowed: set[str] = set()
 
+    def _require_domain_account(self) -> None:
+        if self.user.get("auth_source") != "ldap":
+            raise ApiError(403, "请使用域账号配置个人 token，以核验 JIRA 浏览权限")
+
     def _browse(self, *, project: str = "", issue: str = "") -> bool:
         try:
-            return jira.account_can_browse(self.username, project_key=project, issue_key=issue)
+            return jira.account_can_browse(self.user["username"], project_key=project, issue_key=issue)
         except (RuntimeError, ValueError, OSError) as exc:
             raise ApiError(
                 502,
@@ -29,8 +32,7 @@ class JiraReadAccess:
             ) from exc
 
     def projects(self) -> tuple[str, ...]:
-        if not self.verified:
-            return (DEFAULT_JIRA_PROJECT,)
+        self._require_domain_account()
         try:
             candidates = jira.visible_project_keys()
         except (RuntimeError, ValueError, OSError) as exc:
@@ -45,15 +47,8 @@ class JiraReadAccess:
         return self._browse(project=key)
 
     def require_issue(self, key: str) -> None:
+        self._require_domain_account()
         project = project_key(key)
-        if not self.verified:
-            if project != DEFAULT_JIRA_PROJECT:
-                raise ApiError(
-                    403,
-                    f"默认权限仅允许读取 {DEFAULT_JIRA_PROJECT} 项目的 JIRA。"
-                    f"请先运行 {MCP_VERIFY_IDENTITY_TOOL} 验证域账号。",
-                )
-            return
         if project not in self._project_allowed:
             self._project_allowed[project] = self._can_browse_project(project)
         if not self._project_allowed[project]:

@@ -9,11 +9,8 @@ session only pays for what it reads.
 Skills are readable by every role that may use MCP. Entries may expose a
 whole skill or a focused reference page from an existing skill.
 
-The text is read from the knowledge pack shipped with the website
-(``deploy/jira-agent/hpc/``).  That is the packaging copy, not the formal
-release source (the separate ``jira_agent_skill`` repository), so what an
-agent gets here matches what this deployment delivers, not necessarily the
-newest knowledge commit.
+The website ships its MCP-specific skills in ``app/resources/mcp_skills/``
+and its bundled JIRA agent knowledge pack in ``deploy/jira-agent/hpc/``.
 """
 from __future__ import annotations
 
@@ -24,6 +21,7 @@ from app.services.mcp_tools import Tool, ToolContext, ToolError, ToolLog, ToolRe
 
 CATEGORY = "skill"
 _PACK_ROOT = Path(__file__).resolve().parents[2] / "deploy/jira-agent/hpc/.agents/skills/hpc-jira-agent"
+_MCP_SKILLS_ROOT = Path(__file__).resolve().parents[1] / "resources/mcp_skills"
 
 SKILLS: dict[str, dict[str, Any]] = {
     "cu-bridge": {
@@ -37,6 +35,11 @@ SKILLS: dict[str, dict[str, Any]] = {
         "folder": _PACK_ROOT / "modules/jira-evidence/skills/jira-issue-manager",
         "main": "references/jira-format.md",
         "summary": "JIRA wiki 评论格式：标题、列表、代码块、行内代码、链接和表格。",
+        "pages": {},
+    },
+    "hpc-maca-keyword-replacer": {
+        "folder": _MCP_SKILLS_ROOT / "hpc-maca-keyword-replacer",
+        "summary": "提供 HPC MACA 白牌关键词替换规则、工具和 app_keyword.json 样例的 Gerrit 路径。",
         "pages": {},
     },
 }
@@ -103,6 +106,8 @@ register(Tool(
         "Call it with skill=\"cu-bridge\" and no page for the main method, then again with "
         "page=\"build\" (environment and build system) or page=\"diagnosis\" (compile, link, API, "
         "MPI, PTX, warp, JIT and Python extension problems) when you need those details. "
+        "For HPC MACA keyword replacement rules (e.g. mcblas) or app_keyword.json, call "
+        "skill=\"hpc-maca-keyword-replacer\" without page to get the Gerrit repository and reference paths. "
         "Pretrained knowledge and public pages about these products are often outdated, so read "
         "this before answering, writing build commands or searching the web."
     ),

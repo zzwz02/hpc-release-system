@@ -8,7 +8,7 @@ from functools import cached_property
 from app.api.errors import ApiError
 from app.config import settings
 from app.db.connection import connect, transaction
-from app.domain.mcp_access import DEFAULT_JIRA_PROJECT, GUEST_JIRA_WRITE_TOOLS, MCP_LDAP_PATTERNS, MCP_ROLES
+from app.domain.mcp_access import GUEST_JIRA_WRITE_TOOLS, MCP_LDAP_PATTERNS, MCP_ROLES
 from app.integrations import ldap
 from app.repositories import audit_repo, mcp_repo
 from app.services.mcp_tools import Tool, get_tool, registered_tools
@@ -68,12 +68,10 @@ class ToolAccess:
         return tools, warning
 
 
-def require_tool_access(user: dict, name: str, *, identity_verified: bool) -> bool:
-    """Recheck the matrix and the verification requirement for deferred use."""
+def require_tool_access(user: dict, name: str) -> bool:
+    """Recheck the matrix for deferred use."""
     tool = get_tool(name)
     if tool:
-        if not tool.read_only and not identity_verified:
-            raise ApiError(403, "当前 MCP 会话尚未验证域账号，仅可使用只读工具")
         with closing(connect(settings.db_path)) as conn:
             access = ToolAccess(conn, user)
             allowed, warning = access.check(tool)
@@ -88,7 +86,6 @@ def _permission_matrix(revision: int, grants: dict[str, list[str]], guests: list
     return {
         "revision": revision,
         "guests": guests,
-        "default_jira_projects": [DEFAULT_JIRA_PROJECT],
         "columns": [
             *({"id": role, "label": role, "kind": "role"} for role in MCP_ROLES),
             *({"id": pattern, "label": pattern.removesuffix("*"), "kind": "group"}

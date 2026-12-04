@@ -1,3 +1,6 @@
+import json
+from unittest.mock import patch
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -128,3 +131,85 @@ def test_machine_check_requires_platform_token(temp_db, enrolled):
                                headers={"Authorization": authorization}).status_code == 401
         assert client.post("/api/cicd/release-gate/check", json=request().model_dump(),
                            headers={"Authorization": "Bearer " + created["token"]}).status_code == 200
+
+
+def delete_request(**updates):
+    return release_gate.VersionDelete(**{"confirm_version": "3.10.2.11", "expected_revision": 0, **updates})
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_delete_revokes_admission_and_keeps_release_entry_and_audit(temp_db, enrolled, sealed):
+    temp_db.execute("UPDATE releases SET released_locked=? WHERE id=?", (sealed, enrolled["release_id"]))
+    temp_db.commit()
+    release_before = tuple(temp_db.execute("SELECT * FROM releases WHERE id=?", (enrolled["release_id"],)).fetchone())
+    entry_before = tuple(temp_db.execute("SELECT * FROM entries WHERE id=?", (enrolled["id"],)).fetchone())
+    result = gate.delete_version(temp_db, "3.10.2.11", delete_request(), {"username": "rm", "role": "RM"})
+    assert result["versions"] == []
+    assert release_gate_repo.get_version(temp_db, "3.10.2.11") is None
+    assert gate.check(temp_db, request())["reason"] == "version_unauthorized"
+    deleted = release_gate_repo.get_version(temp_db, "3.10.2.11", include_deleted=True)
+    assert deleted["deleted_at"] and not deleted["enabled"] and deleted["revision"] == 1
+    assert tuple(temp_db.execute("SELECT * FROM releases WHERE id=?", (enrolled["release_id"],)).fetchone()) == release_before
+    assert tuple(temp_db.execute("SELECT * FROM entries WHERE id=?", (enrolled["id"],)).fetchone()) == entry_before
+    audit = temp_db.execute("SELECT * FROM audit WHERE event='release_build_admission' ORDER BY id DESC").fetchone()
+    assert audit["user"] == "rm" and audit["role"] == "RM"
+    detail = json.loads(audit["detail"])
+    assert detail["action"] == "deleted" and detail["before"]["maca_version"] == "3.10.2.11"
+    assert detail["after"]["deleted_at"]
+
+
+def test_delete_exact_confirmation_stale_revision_and_recreation(temp_db, enrolled):
+    user = {"username": "rm", "role": "RM"}
+    for wrong in ["3.10.2", "3.10.2.110", " 3.10.2.11"]:
+        with pytest.raises(ValueError):
+            gate.delete_version(temp_db, "3.10.2.11", delete_request(confirm_version=wrong), user)
+    write = release_gate.VersionWrite(maca_version="3.10.2.11", release_id=enrolled["release_id"], enabled=False, expected_revision=0)
+    gate.save_version(temp_db, write, user)
+    with pytest.raises(ApiError) as err:
+        gate.delete_version(temp_db, "3.10.2.11", delete_request(), user)
+    assert err.value.status_code == 409
+    gate.delete_version(temp_db, "3.10.2.11", delete_request(expected_revision=1), user)
+    with pytest.raises(ApiError) as err:
+        gate.delete_version(temp_db, "3.10.2.11", delete_request(expected_revision=1), user)
+    assert err.value.status_code == 404
+    # A stale editor cannot revive the deleted row; a new entry is explicit.
+    with pytest.raises(ApiError):
+        gate.save_version(temp_db, write.model_copy(update={"expected_revision": 2}), user)
+    gate.save_version(temp_db, write.model_copy(update={"expected_revision": -1, "enabled": True}), user)
+    assert release_gate_repo.get_version(temp_db, "3.10.2.11")["revision"] == 3
+    assert gate.check(temp_db, request())["decision"] == "allow"
+    with pytest.raises(ApiError):
+        gate.delete_version(temp_db, "3.10.2.11", delete_request(expected_revision=1), user)
+
+
+@pytest.mark.parametrize("role", ["Owner", "SPD", "QA"])
+def test_delete_api_requires_rm(temp_db, enrolled, role):
+    app = FastAPI(); register_error_handlers(app); app.include_router(release_gate.router)
+    app.dependency_overrides[get_db] = lambda: temp_db
+    with TestClient(app) as client:
+        url = "/api/cicd/release-gate/versions/3.10.2.11"
+        assert client.request("DELETE", url, json=delete_request().model_dump()).status_code == 401
+        app.dependency_overrides[require_login] = lambda: {"username": "owner_test", "role": role}
+        assert client.request("DELETE", url, json=delete_request().model_dump()).status_code == 403
+        assert release_gate_repo.get_version(temp_db, "3.10.2.11")["enabled"]
+        app.dependency_overrides[require_login] = lambda: {"username": "rm", "role": "RM"}
+        assert client.request("DELETE", url, json={"expected_revision": 0}).status_code == 422
+        assert client.request("DELETE", url, json=delete_request(confirm_version="3.10.2").model_dump()).status_code == 400
+        assert client.request("DELETE", url, json=delete_request().model_dump()).status_code == 200
+
+
+def test_delete_and_audit_are_atomic(temp_db, enrolled):
+    with patch.object(gate, "log_audit", side_effect=RuntimeError("audit unavailable")), pytest.raises(RuntimeError):
+        gate.delete_version(temp_db, "3.10.2.11", delete_request(), {"username": "rm", "role": "RM"})
+    assert release_gate_repo.get_version(temp_db, "3.10.2.11")["enabled"]
+
+
+def test_old_database_adds_deletion_column_without_changing_admission(temp_db, enrolled):
+    from app.db.connection import init_db
+    temp_db.execute("ALTER TABLE release_build_versions DROP COLUMN deleted_at")
+    temp_db.commit()
+    init_db(temp_db)
+    init_db(temp_db)
+    row = release_gate_repo.get_version(temp_db, "3.10.2.11")
+    assert row["deleted_at"] == "" and row["revision"] == 0 and row["enabled"]
+    assert gate.check(temp_db, request())["decision"] == "allow"

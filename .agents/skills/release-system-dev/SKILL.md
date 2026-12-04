@@ -58,6 +58,8 @@ MCP 的功能、权限规则和 skill 内容应由网站服务端统一提供和
 
 仓库根 `release_system.db` 可能是真实业务库：只读检查和测试隔离按 [verification.md](references/verification.md)，不读取认证密钥、口令哈希、会话 token。测试、迁移演练和故障复现用临时库或一致性备份；只有任务范围包含真实数据变更时才执行迁移、清理或恢复。
 
+只有 JIRA agent 相关数据（对话与轮次、知识学习、测试用例与评测，以及 `jira_agent_turn` 通知回执）放在 `jira_agent_tasks.db`（CICD 助手会话在 `assistant_conversations.db`）；其他业务数据以及非 JIRA agent 的定时通知状态与去重回执（如 `notification_channels`、`notification_receipts`、`notification_repo_watches`）默认放在主库 `release_system.db`。
+
 新增写操作把读取最新状态、检查权限/锁定、条件更新及审计放在同一事务边界。考虑 SQLite 写锁和冲突处理；整份 JSON 写回应有版本校验，不能只因套了 `transaction()` 就认定不会丢失更新。保存冲突必须可见，禁止静默覆盖。
 
 同步 Git、LDAP、HTTP 和重计算不要直接堵在 `async def` 的事件循环里；使用同步路由、线程池或异步客户端。网络请求不占用长时间数据库写事务。Jira 等不可回滚的外部副作用需考虑重试幂等、失败状态和补偿，不能仅凭本地事务宣称原子性。

@@ -1,4 +1,4 @@
-"""Guest MCP allowlist, MC3 read scope, and identity changes at ticket use."""
+"""Guest MCP allowlist, Jira project scope, and identity changes at ticket use."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -11,7 +11,7 @@ from app.config import settings
 from app.db.connection import connect
 from app.integrations import jira
 from app.services import mcp_tools
-from tests.test_mcp import ISSUE, call, connect_client, connect_verified, rpc, site  # noqa: F401
+from tests.test_mcp import ISSUE, call, connect_client, connect_confirming, rpc, site  # noqa: F401
 
 GUEST_TOOLS = {"jira_search", "jira_pull_issue", "jira_read_attachment", "skill_load"}
 
@@ -27,17 +27,17 @@ def download_path(result):
     return re.search(r"http://testserver(/api/mcp/downloads/[^\s\x27]+)", result["content"][0]["text"]).group(1)
 
 
-def test_guest_can_connect_with_default_read_tools_and_identity_verification(site):
+def test_guest_can_connect_with_granted_read_tools(site):
     client, _, token_for, _ = site
     token = token_for("guest", "Guest")
     session, initialized = connect_client(client, token)
     tools = rpc(client, token, "tools/list", session=session).json()["result"]["tools"]
-    assert {tool["name"] for tool in tools} == GUEST_TOOLS | {"mcp_verify_identity"}
+    assert {tool["name"] for tool in tools} == GUEST_TOOLS
     assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
-    assert "MC3" in initialized["instructions"] and "默认只开放" in initialized["instructions"]
+    assert "按该域账号的浏览权限执行" in initialized["instructions"]
     info = client.get("/api/mcp/info").json()
     assert {tool["name"] for tool in info["tools"]} == GUEST_TOOLS
-    assert info["default_jira_projects"] == ["MC3"] and not info["can_view_all"]
+    assert not info["can_view_all"]
     skill = call(client, token, session, "skill_load", {"skill": "jira-format"})
     assert not skill["isError"] and skill["content"]
 
@@ -71,7 +71,7 @@ def test_guest_other_project_reads_are_blocked_before_jira(site, monkeypatch, na
     for function in ("search_issues", "get_issue", "get_issue_snapshot", "download_attachment"):
         monkeypatch.setattr(jira, function, forbidden)
     result = call(client, token, session, name, {"query": key, "issue_key": key, "attachment_id": "77"} if name != "jira_read_attachment" else {"issue_key": key, "attachment_id": "77"})
-    assert result["isError"] and "仅允许读取 MC3" in result["content"][0]["text"]
+    assert result["isError"] and "无权浏览 JIRA 项目" in result["content"][0]["text"]
 
 
 def test_guest_can_read_mc3_details_and_text_attachment(site):
@@ -162,7 +162,7 @@ def test_guest_can_download_mc3_but_cannot_reuse_a_ticket_after_jira_access_revo
     pull = call(client, token, session, "jira_pull_issue", {"issue_key": "MC3-1", "save_to_local": True})
     assert client.get(download_path(pull)).content == b"abc"
     owner = token_for("alice", "Owner")
-    owner_session = connect_verified(client, owner)
+    owner_session = connect_confirming(client, owner)
     foreign = call(client, owner, owner_session, "jira_pull_issue", {"issue_key": "PHS-1", "save_to_local": True})
     path = download_path(foreign)
     change_role("alice", "Guest")
@@ -170,13 +170,13 @@ def test_guest_can_download_mc3_but_cannot_reuse_a_ticket_after_jira_access_revo
     monkeypatch.setattr(jira, "download_attachment", lambda *_a, **_kw: pytest.fail("ticket must recheck project scope"))
     assert client.get(path).status_code == 403
     listed = rpc(client, owner, "tools/list", session=owner_session).json()["result"]["tools"]
-    assert {tool["name"] for tool in listed} == GUEST_TOOLS | {"mcp_verify_identity"}
+    assert {tool["name"] for tool in listed} == GUEST_TOOLS
 
 
 def test_guest_assignee_cannot_reuse_previously_issued_upload_ticket(site, monkeypatch):
     client, _, token_for, _ = site
     owner = token_for("alice", "Owner")
-    session = connect_verified(client, owner)
+    session = connect_confirming(client, owner)
     upload = call(client, owner, session, "jira_upload_attachment", {"issue_key": "MC3-1", "file_path": "x.log"})
     path = re.search(r"http://testserver(/api/mcp/uploads/[^\s\x27]+)", upload["content"][0]["text"]).group(1)
     change_role("alice", "Guest")

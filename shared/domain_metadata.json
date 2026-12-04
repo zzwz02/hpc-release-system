@@ -352,6 +352,11 @@
       "label": "版本截止日期提醒",
       "description": "报名截止、QA 截止和发布日各提前 5 天、1 天，于北京时间 10:00 提醒。",
       "order": 5
+    },
+    "jenkinslib_replacer_changes": {
+      "label": "白牌关键字替换规则变更提醒",
+      "description": "每天北京时间 09:00 检查 Gerrit hpc_jenkinslib 仓库 master 分支 replacer 目录 commit id；如有变动，于当天及此后 2 天每日 10:00 提醒（共 3 次）。",
+      "order": 6
     }
   }
 }

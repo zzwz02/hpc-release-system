@@ -8,6 +8,15 @@ export type FailureRecordState = "active" | "trashed" | "deleted";
 export type FailureRecordView = Exclude<FailureRecordState, "deleted">;
 export type FailureLifecycleAction = "trash" | "restore" | "purge";
 
+export function jiraReportRestriction(record: FailureRecordListItem, username: string): string {
+  if (record.record_state && record.record_state !== "active") return "回收站记录不能上报 JIRA 故障";
+  if (record.record_source === "release_gate") return "Release 准入记录不支持上报 JIRA 故障";
+  if (!username || record.code_owner?.toLowerCase() !== username.toLowerCase()) return "仅当前记录的 Code Owner 可上报 JIRA 故障";
+  if (!record.official_name) return "记录缺少 APP 名称，请联系 RM 核实";
+  if (record.record_source !== "test_case_result" && !record.normalized_stage && !record.failed_stage) return "记录缺少失败阶段，请联系 RM 核实";
+  return "";
+}
+
 export interface FailureBatchLifecycleResponse {
   results: { id: number; success: boolean; status_code: number; error?: string | null }[];
   succeeded: number;
@@ -94,8 +103,8 @@ export interface FailureRecordListItem {
   responsibility_updated_at?: string | null;
   responsibility_note?: string | null;
   known_fault?: { state: string; name?: string; rule_id?: number; revision?: number; applied_at?: string;
-    config?: { root_team?: string; provisional?: boolean };
-    evidence?: { source: string; quotes: string[] }; rules?: { id: number; revision: number; name: string }[] } | null;
+    config?: { root_team?: string; provisional?: boolean; jira_id?: string; summary?: string };
+    evidence?: { source: string; quotes: string[]; coverage?: string; matched_count?: number; total_abnormal?: number; unmatched_quotes?: string[] }; rules?: { id: number; revision: number; name: string }[] } | null;
   pending_rm_review?: boolean;
   review_sources?: string[];
   repro_review_state?: "none" | "running" | "pending_review" | "reviewed" | "exception" | "stale" | "cancelled";
