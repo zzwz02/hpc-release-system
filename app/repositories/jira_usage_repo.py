@@ -18,10 +18,16 @@ def initialize(conn):
 def save(conn, conversation_id, thread_id, remote_turn_id, usage, *, finalized=False):
     if usage is None:
         return
+    # A rotated or incomplete ACP transcript must not replace a more complete
+    # cumulative snapshot. For equal totals prefer the fully reported one.
     conn.execute('''INSERT INTO jira_agent_usage VALUES(?,?,?,?,?,?)
         ON CONFLICT(conversation_id,thread_id) DO UPDATE SET
         remote_turn_id=excluded.remote_turn_id, usage_json=excluded.usage_json,
-        finalized=excluded.finalized, updated_at=excluded.updated_at''',
+        finalized=excluded.finalized, updated_at=excluded.updated_at
+        WHERE json_extract(excluded.usage_json,'$.source') IS NOT 'antigravity'
+           OR (json_extract(excluded.usage_json,'$.total_tokens'), NOT json_extract(excluded.usage_json,'$.partial'))
+           >= (json_extract(jira_agent_usage.usage_json,'$.total_tokens'),
+               NOT json_extract(jira_agent_usage.usage_json,'$.partial'))''',
         (conversation_id, thread_id, remote_turn_id, dumps_json(usage), int(finalized), beijing_timestamp()))
 
 

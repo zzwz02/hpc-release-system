@@ -227,8 +227,9 @@ def main():
         from contextlib import ExitStack
         with ExitStack() as stack:
             if args.antigravity:
-                from tests.test_antigravity_executor import local_peer
-                stack.enter_context(local_peer(folder, folder / 'runtime.conf'))
+                from tests.test_antigravity_executor import install_test_pack, local_peer
+                acp = stack.enter_context(local_peer(folder, folder / 'runtime.conf'))
+                install_test_pack(fake.pack_root, acp)
             uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
     finally:
         fake.stop()

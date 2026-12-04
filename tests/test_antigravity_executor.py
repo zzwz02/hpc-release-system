@@ -8,6 +8,7 @@ import shutil
 import sys
 import threading
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -18,10 +19,15 @@ from anyio.from_thread import start_blocking_portal
 from app.config import settings
 from app.domain import jira_agent
 from app.integrations import jira_executor, knowledge_service
-from app.integrations.antigravity import AntigravityClient, _ISSUE_LOADER, _final_json
-from app.services.jira_agent_runner import load_groups
+from app.integrations.antigravity import AntigravityClient, _ISSUE_LOADER, _USAGE_READER, _final_json
+from app.integrations.antigravity_usage import session_usage
+from app.repositories import jira_agent_repo, jira_testing_repo, jira_usage_repo
+from app.services.jira_agent_runner import load_groups, open_db, runner
+from app.db.connection import transaction
 from tests.test_jira_agent import PATCH, PUBKEY, RESULT, _done, _handover, _latest, _phase, _until, _wait, env
 from tests.test_jira_testing import forbid_jira, setup, start
+from tests.test_jira_testing_resume import resume
+from tests.test_jira_usage import metrics
 
 URL = '/api/jira-agent/connections/HPC'
 
@@ -77,12 +83,17 @@ def local_peer(tmp_path, conf):
         if not proc.command.endswith('exec agy acp'):
             cmd = shlex.split(proc.command)[4:]  # remove the remote timeout wrapper
             peer.commands.append(cmd)
-            if cmd[:3] == ['python3', '-c', knowledge_service._READ_PACK]:
+            if cmd[:2] == ['python3', '-c'] and (cmd[2] == knowledge_service._READ_PACK
+                    or 'hashlib.sha256((root/name).read_bytes())' in cmd[2]):
                 job = await asyncio.create_subprocess_exec(sys.executable, '-c', cmd[2],
-                    str(root / cmd[3].lstrip('/')), cmd[4], stdout=asyncio.subprocess.PIPE)
+                    str(root / cmd[3].lstrip('/')), *cmd[4:], stdout=asyncio.subprocess.PIPE)
                 out, _ = await job.communicate()
                 proc.stdout.write(out.decode())
                 proc.exit(job.returncode)
+            elif cmd[:4] == ['python3', '-I', '-c', _USAGE_READER]:
+                usage = session_usage(root / 'brain', cmd[4], float(cmd[5]))
+                proc.stdout.write(json.dumps(usage))
+                proc.exit(0)
             elif cmd[:2] == ['python3', '-c'] and 'os.chmod' in cmd[2]:
                 for path, mode in json.loads(cmd[4]).items():
                     (root / cmd[3].lstrip('/') / path).chmod(mode)
@@ -133,7 +144,18 @@ def local_peer(tmp_path, conf):
                 continue
             elif method == 'session/prompt':
                 peer.prompts.append(args)
+                attempt = sum(p['sessionId'] == session for p in peer.prompts)
+                logs = root / 'brain' / session / '.system_generated/logs'
+                logs.mkdir(parents=True, exist_ok=True)
+                index = 2 * (attempt - 1)
+                with (logs / 'transcript.jsonl').open('a') as log:
+                    log.write(json.dumps({'step_index': index, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT'}) + '\n')
+                    log.write(json.dumps({'step_index': index + 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE',
+                        'created_at': datetime.now(timezone.utc).isoformat(), 'status': 'DONE',
+                        'input_tokens': 15567 if attempt == 1 else 60, 'cache_read_tokens': 0 if attempt == 1 else 25,
+                        'output_tokens': 466 if attempt == 1 else 15}) + '\n')
                 if peer.hold:
+                    update(sessionUpdate='usage_update', used=123, size=64000)
                     waiting = msg['id']
                     continue
                 if peer.listing:
@@ -236,6 +258,11 @@ def test_cancel_or_restart_inflight_does_not_repeat_prompt(env, peer, restart):
     cid = _handover(env, executor_backend='antigravity')['conversation']['id']
     _wait(env, cid, _phase('running'))
     _until(lambda: len(peer.prompts) == 1)
+    def partial_usage():
+        with open_db() as conn:
+            return jira_usage_repo.metrics(conn, cid)['tokens']
+    _until(lambda: (partial_usage() or {}).get('status') == 'partial')
+    assert partial_usage()['total_tokens'] == 16033
     if restart:
         env.stop_site()
         env.start_site()
@@ -243,17 +270,22 @@ def test_cancel_or_restart_inflight_does_not_repeat_prompt(env, peer, restart):
         assert env.client.post(f'/api/jira-agent/conversations/{cid}/cancel').status_code == 200
     turn = _latest(_wait(env, cid, _done))
     assert turn['status'] == ('interrupted' if restart else 'cancelled'), turn
+    assert partial_usage()['status'] == 'partial'
     if restart:
         assert '无法确认本轮完成' in turn['error']
     assert bool(peer.cancels) is (not restart)
     assert len(peer.prompts) == 1 and not env.jira.comments
 
 
-def test_frozen_test_uses_its_own_pack_and_input(setup, peer, monkeypatch):
-    env, knowledge, _, case = setup
-    peer.listing = 'ls -la {workspace}/ && ls -la {workspace}/attachments/ {workspace}/uploads/ 2>/dev/null || true'
+def install_test_pack(knowledge, peer):
     shutil.copyfile(knowledge / 'AGENTS.md', peer.root / 'project/AGENTS.md')
     shutil.copytree(knowledge / '.agents', peer.root / 'project/.agents')
+
+
+def test_frozen_test_uses_its_own_pack_and_input(setup, peer, monkeypatch):
+    env, knowledge, _, case = setup
+    install_test_pack(knowledge, peer)
+    peer.listing = 'ls -la {workspace}/ && ls -la {workspace}/attachments/ {workspace}/uploads/ 2>/dev/null || true'
     calls = forbid_jira(monkeypatch)
     batch = start(env, case, executor_backend='antigravity', model_provider='google', model='gemini', effort='low')
     result = _wait(env, batch['runs'][0]['conversation_id'], _done)
@@ -264,6 +296,83 @@ def test_frozen_test_uses_its_own_pack_and_input(setup, peer, monkeypatch):
     assert (peer.root / workspace.lstrip('/') / 'uploads/input.txt').read_bytes() == b'original input'
     assert workspace + '/.agents/skills/hpc-jira-agent/SKILL.md' in peer.prompts[0]['prompt'][0]['text']
     assert not calls
+
+
+def test_usage_across_failure_queued_resume_and_historical_backfill(setup, peer, monkeypatch):
+    env, knowledge, _, case = setup
+    install_test_pack(knowledge, peer)
+    peer.invalid = True
+    batch = start(env, case, executor_backend='antigravity', model_provider='google', model='gemini', effort='low')
+    cid = batch['runs'][0]['conversation_id']
+    failed = _latest(_wait(env, cid, _done))
+    assert failed['status'] == 'failed'
+    tokens = metrics(env, case)['tokens']
+    assert (tokens['input_tokens'], tokens['output_tokens'], tokens['total_tokens']) == (15567, 466, 16033)
+    assert tokens['status'] == 'reported' and tokens['sources'] == ['antigravity']
+    assert tokens['cache_read_tokens'] == 0 and tokens['reasoning_tokens'] is None
+    url = f'/api/jira-agent/testing/runs/{cid}/usage/refresh'
+    with open_db() as conn, transaction(conn):
+        conn.execute('DELETE FROM jira_agent_usage WHERE conversation_id=?', (cid,))
+    peer.invalid = False
+    with monkeypatch.context() as paused:
+        allow_resume = threading.Event()
+        can_schedule = jira_testing_repo.can_schedule
+        paused.setattr(jira_testing_repo, 'can_schedule', lambda *args: allow_resume.is_set() and can_schedule(*args))
+        assert resume(env, cid, failed).status_code == 200
+        for _ in range(2):
+            res = env.client.post(url)
+            assert res.status_code == 200, res.text
+            assert res.json()['tokens']['total_tokens'] == 16033 and res.json()['tokens']['status'] == 'partial'
+        assert len(peer.prompts) == 1
+        original_read = AntigravityClient.read_session_usage
+
+        async def resume_during_read(client, thread_id):
+            snapshot = await original_read(client, thread_id)
+            allow_resume.set()
+            runner.wake()
+            async with asyncio.timeout(10):
+                with open_db() as conn:
+                    while jira_agent_repo.latest_turn(conn, cid)['status'] == 'queued':
+                        await asyncio.sleep(.01)
+            return snapshot
+
+        paused.setattr(AntigravityClient, 'read_session_usage', resume_during_read)
+        changed = env.client.post(url)
+        assert changed.status_code == 409 and '测试状态已改变' in changed.text
+    done = _wait(env, cid, lambda d: _done(d) and _latest(d)['seq'] == 2)
+    assert _latest(done)['status'] == 'completed'
+    tokens = metrics(env, case)['tokens']
+    assert (tokens['input_tokens'], tokens['output_tokens'], tokens['total_tokens']) == (15652, 481, 16133)
+    assert tokens['cache_read_tokens'] == 25 and tokens['cache_write_tokens'] is None and tokens['status'] == 'reported'
+    assert env.client.post(url).json()['tokens']['total_tokens'] == 16133
+    transcript = peer.root / 'brain' / done['conversation']['thread_id'] / '.system_generated/logs/transcript.jsonl'
+    rows = transcript.read_text().splitlines()
+    transcript.write_text('\n'.join(rows[2:]) + '\n')
+    assert env.client.post(url).json()['tokens']['total_tokens'] == 16133
+    transcript.unlink()
+    assert env.client.post(url).status_code == 409
+    assert metrics(env, case)['tokens']['total_tokens'] == 16133
+    env.as_user('alice')
+    assert env.client.post(url).status_code == 403
+    assert len(peer.prompts) == 2
+
+
+def test_backfill_after_website_disconnect_keeps_unconfirmed_counts_partial(setup, peer):
+    env, knowledge, _, case = setup
+    install_test_pack(knowledge, peer)
+    peer.hold = True
+    batch = start(env, case, executor_backend='antigravity', model_provider='google', model='gemini', effort='low')
+    cid = batch['runs'][0]['conversation_id']
+    _until(lambda: (metrics(env, case)['tokens'] or {}).get('status') == 'partial')
+    env.stop_site()
+    env.start_site()
+    assert _latest(_wait(env, cid, _done))['status'] == 'interrupted'
+    with open_db() as conn, transaction(conn):
+        conn.execute('DELETE FROM jira_agent_usage WHERE conversation_id=?', (cid,))
+    result = env.client.post(f'/api/jira-agent/testing/runs/{cid}/usage/refresh')
+    assert result.status_code == 200, result.text
+    assert result.json()['tokens']['total_tokens'] == 16033 and result.json()['tokens']['status'] == 'partial'
+    assert len(peer.prompts) == 1
 
 
 def test_empty_turn_after_denied_tool_explains_the_failure(env, peer):

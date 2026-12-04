@@ -1,8 +1,12 @@
 """Usage correctness through real queue/SQLite/protocol, with no remote model calls."""
+import json
+from uuid import uuid4
+
 import pytest
 
 from app.domain.jira_usage import codex_usage, opencode_usage, execution_time
 from app.db.connection import transaction
+from app.integrations.antigravity_usage import session_usage
 from app.services import jira_agent_runner
 from tests.test_jira_agent import env, _wait, _done
 from tests.test_jira_testing import setup, start, BASE
@@ -69,6 +73,41 @@ def test_native_usage_counts_tool_steps_once_and_excludes_unbound_messages():
     zero = opencode_usage([message('z', 'user', {**raw, 'input': 0, 'output': 0, 'reasoning': 0,
                           'cache': {'read': 0, 'write': 0}})], {'user'})
     assert zero['total_tokens'] == 0
+
+
+def test_antigravity_counts_overlapping_chunks_and_checks_snapshot_coverage(tmp_path):
+    sid = str(uuid4())
+    logs = tmp_path / sid / '.system_generated/logs'
+    chunks = logs / 'chunks/transcript'
+    chunks.mkdir(parents=True)
+    user = {'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT'}
+    model = {'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE',
+             'created_at': '2026-12-04T08:37:12Z', 'input_tokens': 10, 'output_tokens': 7,
+             'cache_read_tokens': 120, 'thinking_tokens': 5}
+    def write(path, *rows):
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+    write(chunks / '00000000.jsonl', user, model)
+    # Tool payloads can contain arbitrary numbers. The canonical view overlaps the chunks.
+    tool = {'step_index': 2, 'type': 'GENERIC', 'source': 'MODEL', 'content': {'input_tokens': 90000}}
+    final = {**model, 'step_index': 3, 'input_tokens': 0, 'output_tokens': 0, 'cache_read_tokens': 0, 'thinking_tokens': 0}
+    write(logs / 'transcript.jsonl', {**model, 'thinking_tokens': None}, tool, final)
+    write(logs / 'transcript_full.jsonl', {**model, 'input_tokens': 70000})
+    totals = session_usage(tmp_path, sid, 0)
+    assert totals == {'input_tokens': 130, 'output_tokens': 7, 'total_tokens': 137, 'cache_read_tokens': 120,
+                      'cache_write_tokens': None, 'reasoning_tokens': 5, 'source': 'antigravity', 'partial': False}
+    assert session_usage(tmp_path, sid, 2_000_000_000)['partial']
+    write(logs / 'transcript.jsonl', {**model, 'input_tokens': None, 'status': 'RUNNING'}, tool, final)
+    assert session_usage(tmp_path, sid, 0) == totals
+    write(logs / 'transcript.jsonl', tool, {**final, 'cache_read_tokens': True})
+    assert session_usage(tmp_path, sid, 0)['partial']
+    write(logs / 'transcript.jsonl', {**user, 'step_index': 4})
+    assert session_usage(tmp_path, sid, 0)['partial']
+    assert session_usage(tmp_path, str(uuid4()), 0) is None
+    with pytest.raises(ValueError):
+        session_usage(tmp_path, '../' + sid, 0)
+    (chunks / '00000001.jsonl').symlink_to(tmp_path / 'other-session.jsonl')
+    with pytest.raises(ValueError, match='transcript file'):
+        session_usage(tmp_path, sid, 0)
 
 
 @pytest.mark.parametrize('bad', [None, -1, True, '100', 1.5])

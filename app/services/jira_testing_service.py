@@ -49,28 +49,37 @@ async def refresh_usage(cid):
         if not conversation or conversation['source_kind'] != 'test':
             raise ApiError(404, '测试运行不存在')
         turn = agent.latest_turn(conn, cid)
-        if turn['status'] in ('queued', 'running'):
-            raise ApiError(409, '测试正在执行，用量会自动更新')
         group = execution.load_groups().get(conversation['agent_group'])
         if not group:
             raise ApiError(409, '原执行服务尚未配置')
         group = jira_executor.for_conversation(group, conversation)
-        if group.executor_backend != 'opencode' or not conversation['thread_id']:
-            raise ApiError(409, '仅支持从已绑定的 OpenCode 会话补录历史用量')
-    async with jira_executor.create_client(group, workspace=conversation['workspace']) as client:
+        backend = group.executor_backend
+        # A queued ACP continuation has not started writing to the previous native log.
+        if turn['status'] == 'running' or (turn['status'] == 'queued' and
+                                           (backend != 'antigravity' or not turn['resume_from'])):
+            raise ApiError(409, '测试正在执行，用量会自动更新')
+        if backend not in ('opencode', 'antigravity') or not conversation['thread_id']:
+            raise ApiError(409, '仅支持从已绑定的 OpenCode 或 Antigravity 会话补录历史用量')
+        name = jira_agent.EXECUTOR_NAMES[backend]
+    async with jira_executor.create_client(group, workspace=conversation['workspace'], conversation_id=cid) as client:
         snapshot = await client.read_session_usage(conversation['thread_id'])
     if snapshot['busy']:
-        raise ApiError(409, 'OpenCode 会话仍在执行，请结束后再补录')
+        raise ApiError(409, f'{name} 会话仍在执行，请结束后再补录')
     if snapshot['usage'] is None:
-        raise ApiError(409, 'OpenCode 未保留可用的 Token 数据，不能补录为零')
+        raise ApiError(409, f'{name} 未保留可用的 Token 数据，不能补录为零')
     with execution.open_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
         with transaction(conn):
             latest = agent.latest_turn(conn, cid)
             current = agent.get_conversation(conn, cid)
             if (not current or current['thread_id'] != conversation['thread_id'] or not latest
-                    or latest['id'] != turn['id'] or latest['status'] in ('queued', 'running')):
+                    or latest['id'] != turn['id'] or latest['status'] != turn['status']):
                 raise ApiError(409, '测试状态已改变，请刷新后再试')
+            if backend == 'antigravity':
+                bound = conn.execute('''SELECT codex_turn_id FROM jira_agent_turns
+                    WHERE conversation_id=? AND codex_turn_id!='' ORDER BY seq DESC LIMIT 1''', (cid,)).fetchone()
+                if not bound or bound['codex_turn_id'] != snapshot['remote_turn_id']:
+                    raise ApiError(409, 'Antigravity 本轮记录与网站绑定不一致')
             jira_usage_repo.save(conn, cid, conversation['thread_id'], snapshot['remote_turn_id'],
                                  snapshot['usage'], finalized=True)
             return jira_usage_repo.metrics(conn, cid)

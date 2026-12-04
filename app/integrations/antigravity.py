@@ -8,7 +8,7 @@ import re
 import shlex
 import tempfile
 import time
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 import asyncssh
@@ -26,6 +26,8 @@ _LS_COMMAND = re.compile(
     rf'(?P<paths>(?:[ \t]+{_LS_PATH})+)(?:[ \t]+2(?:>&1|>/dev/null))?'
 )
 _ISSUE_LOADER = '/.agents/skills/hpc-jira-agent/modules/jira-evidence/scripts/load_issue.py'
+_USAGE_READER = Path(__file__).with_name('antigravity_usage.py').read_text(encoding='utf-8')
+_USAGE_INTERVAL = 30  # Bound transcript reads while an ACP turn streams tool updates.
 
 
 def _listing_paths(raw):
@@ -383,6 +385,28 @@ class AntigravityClient(ExecutorSSH):
             return [{**turn, 'status': 'interrupted', 'error': {'message': 'ACP 连接已中断，无法确认本轮完成，请核对现场后续办'}}]
         return [turn]
 
+    async def _native_usage(self, turn):
+        reply = await self.exec_command(['python3', '-I', '-c', _USAGE_READER, self.session_id,
+                                         str(turn['startedAt'])], timeout_ms=10000)
+        if reply['exitCode'] != 0:
+            raise CodexAppServerError('Antigravity 无法读取原会话的用量日志')
+        try:
+            usage = json.loads(reply['stdout'])
+        except ValueError as exc:
+            raise CodexAppServerError('Antigravity 用量读取结果无效') from exc
+        if usage and turn['status'] in ('inProgress', 'interrupted'):
+            # A running, cancelled or disconnected turn may still have unreported steps.
+            usage['partial'] = True
+        return usage
+
+    async def read_session_usage(self, thread_id):
+        # Verify the website-owned session/endpoint/workspace binding without loading ACP.
+        await self.resume_thread(thread_id, receipt_only=True)
+        turn = self.state.get('turn') or {}
+        busy = self._view()['status']['type'] == 'active'
+        usage = await self._native_usage(turn) if turn and not busy else None
+        return {'usage': usage, 'remote_turn_id': turn.get('id', ''), 'busy': busy}
+
     async def _prepare_issue_evidence(self):
         """Run the read-only knowledge pack's local loader against this turn's website snapshot."""
         loader = self.pack_root + _ISSUE_LOADER
@@ -459,6 +483,14 @@ class AntigravityClient(ExecutorSSH):
         chunks, tools = [], {}
         denied = set()
         message_index = 0
+        usage_task = None
+        next_usage_read = 0.0
+
+        async def report_progress_usage():
+            with contextlib.suppress(CodexAppServerError, CodexTransportError):
+                usage = await self._native_usage(turn)
+                if usage:
+                    self._event('session/usage', turn, usage=usage)
 
         def flush():
             nonlocal message_index
@@ -469,7 +501,12 @@ class AntigravityClient(ExecutorSSH):
                 chunks.clear()
 
         def update(data):
+            nonlocal usage_task, next_usage_read
             kind = data.get('sessionUpdate')
+            if (kind in ('tool_call', 'tool_call_update', 'usage_update') and time.monotonic() >= next_usage_read
+                    and (usage_task is None or usage_task.done())):
+                next_usage_read = time.monotonic() + _USAGE_INTERVAL
+                usage_task = asyncio.create_task(report_progress_usage())
             if kind == 'agent_message_chunk' and data.get('content', {}).get('type') == 'text':
                 chunks.append(data['content']['text'])
             elif kind in ('tool_call', 'tool_call_update'):
@@ -514,6 +551,9 @@ class AntigravityClient(ExecutorSSH):
             self.events.put_nowait(CodexTransportError(f'Antigravity 响应处理失败 ({type(exc).__name__})'))
             return
         finally:
+            if usage_task is not None:
+                usage_task.cancel()
+                await asyncio.gather(usage_task, return_exceptions=True)
             if self.cancel_timer:
                 self.cancel_timer.cancel()
                 self.cancel_timer = None
@@ -522,6 +562,12 @@ class AntigravityClient(ExecutorSSH):
         except OSError:
             self.events.put_nowait(CodexTransportError('Antigravity 本轮完成状态未能写入网站数据目录'))
             return
+        # The confirmed outcome is already durable even if the accounting read fails.
+        with contextlib.suppress(CodexAppServerError, CodexTransportError, OSError):
+            usage = await self._native_usage(turn)
+            if usage is not None:
+                turn['sessionUsage'] = usage
+                await self._save()
         for item in turn['items']:
             self._event('item/completed', turn, item=item)
         self._event('turn/completed', turn, turn=dict(turn))

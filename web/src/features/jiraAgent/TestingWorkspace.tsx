@@ -249,6 +249,10 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
   retry: () => void; retryDisabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const usageBackend = batch.config.executor_backend;
+  const canRefreshUsage = (usageBackend === "antigravity" || usageBackend === "opencode")
+    && run.status !== "running" && (run.status !== "queued" || (usageBackend === "antigravity" && !!run.resume_count))
+    && run.metrics?.tokens?.status !== "reported";
   async function cancel() {
     setBusy(true);
     try { await cancelConversationTurn(run.conversation_id); refresh(); }
@@ -273,9 +277,8 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     </div>
     <RunReview run={run} refresh={refresh} draft={review} update={setReview} retry={retry} retryDisabled={busy || retryDisabled} />
     <TestingMetrics metrics={run.metrics} />
-    {batch.config.executor_backend === "opencode" && !["queued", "running"].includes(run.status)
-      && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
-        {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
+    {canRefreshUsage && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
+        {busy ? "正在读取…" : `补录 ${backendLabel(usageBackend)} 用量`}</button>}
     {run.error && (run.can_resume || run.can_retry_start ? <details className="jira-agent-warning"><summary>{run.can_retry_start ? "尚未取得执行会话，可重试启动" : run.status === "cancelled" ? "测试已取消，可继续执行" : "模型调用或响应处理失败，可继续执行"}</summary><p>{run.error}</p></details>
       : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
     <TestingEvaluation run={run} refresh={refresh} />
