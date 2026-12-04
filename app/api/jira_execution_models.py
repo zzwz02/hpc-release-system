@@ -2,6 +2,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+AnalysisBackend = Literal['codex', 'opencode', 'antigravity']
+OptionalBackend = AnalysisBackend | Literal['']
+
 
 class ExecutionTarget(BaseModel):
     target: str = Field(max_length=300)
@@ -25,14 +28,14 @@ class PreflightContext(BaseModel):
 
 class PreflightBody(BaseModel):
     agent_group: str
-    executor_backend: Literal['', 'codex', 'opencode'] = ''
+    executor_backend: OptionalBackend = ''
     context: PreflightContext
     execution: ExecutionConfig
     key_sessions: dict[str, str] = Field(default_factory=dict)
 
 
 class ExecutionSubmission(BaseModel):
-    executor_backend: Literal['', 'codex', 'opencode'] = ''
+    executor_backend: OptionalBackend = ''
     preflight_id: str = ""
     request_id: str = Field(default="", max_length=100)
     acknowledged_issue_ids: list[str] = Field(default_factory=list, max_length=1000)

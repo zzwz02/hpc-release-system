@@ -553,6 +553,12 @@ export function listAgentModels(group: string, backend = "", conversationId = ""
   return apiGet<AgentModelCatalog>(`/api/jira-agent/models?${params}`);
 }
 
+export type AnalysisBackend = "codex" | "opencode" | "antigravity";
+export function backendLabel(backend?: string) {
+  const names: Record<string, string> = { codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
+  return backend ? names[backend] || backend : "未记录";
+}
+
 export interface AgentConnection {
   id: string; connection_id: string; executor_backend: string; name: string; url: string;
   agent: string; workspace_root: string; ssh_key_path: string; has_token: boolean; has_custom_ca: boolean;

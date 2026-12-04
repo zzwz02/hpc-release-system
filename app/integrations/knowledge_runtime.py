@@ -52,6 +52,12 @@ async def check_loaded(client, workspace, backend, root=None, pack=None):
                if path.startswith('.agents/skills/') and path.endswith('/SKILL.md')
                and len(PurePosixPath(path).parts) == 4}
     entries.add('.agents/skills/hpc-jira-agent/SKILL.md')
+    if backend == 'antigravity':
+        # ACP consumes these explicit paths in the prompt; it has no skills/list RPC.
+        for entry in ['AGENTS.md', *sorted(entries)]:
+            if (await client.exec_command(['test', '-r', workspace + '/' + entry], timeout_ms=10000))['exitCode']:
+                raise ValueError('Antigravity 无法读取测试知识包文件 ' + entry)
+        return
     if backend == 'opencode':
         await client.reload_skills(workspace)
         skills = await client.list_skills(workspace)

@@ -1,12 +1,12 @@
 """RM operations on uploaded and deployed knowledge packages."""
 import base64
 import binascii
-from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
 from app.deps import require_roles
+from app.api.jira_execution_models import OptionalBackend
 from app.integrations import knowledge_pack as packs
 from app.services import jira_skill_packages as packages, jira_skill_updates as updates
 
@@ -22,7 +22,7 @@ class Upload(BaseModel):
 
 class Target(BaseModel):
     agent_group: str = 'HPC'
-    executor_backend: Literal['', 'codex', 'opencode'] = ''
+    executor_backend: OptionalBackend = ''
     connection_id: str = ''
 
 

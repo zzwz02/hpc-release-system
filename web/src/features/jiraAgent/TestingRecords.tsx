@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { backendLabel } from "./jiraAgentApi";
 import { scoreLabel, retryAction } from "./TestingScoring";
 import { durationLabel, tokensLabel } from "./testingMetrics";
 import { currentResult, resultLabel, suiteSummary, SUITE_LABELS, type TestBatch, type TestRun, type TestSuite } from "./jiraTestingApi";
@@ -7,7 +8,6 @@ const scoreSummary = (suite: TestSuite) => suite.scores ? `AI 均分 ${suite.sco
 const STATUS: Record<string, string> = { queued: "排队中", running: "执行中", completed: "已完成", failed: "执行失败", cancelled: "已取消", interrupted: "已中断" };
 const configuration = (config?: TestBatch["config"]) => config ? `${config.model || "未记录"} · ${config.effort || "未记录"}` : "—";
 const suiteConfiguration = (suite: TestSuite) => configuration(suite.entries.find((item) => item.batch)?.batch?.config);
-const backendLabel = (backend?: string) => backend === "opencode" ? "OpenCode" : backend === "codex" ? "Codex" : backend || "未记录";
 const suiteBackend = (suite: TestSuite) => suite.executor_backend || suite.entries.find((item) => item.batch)?.batch?.config.executor_backend;
 
 export function TestingRecords({ records, caseId, suite, selected, selectSuite, selectRun, action, rerun, retry, occupied, busy, children }: {

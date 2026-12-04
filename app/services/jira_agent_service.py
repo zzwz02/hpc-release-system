@@ -930,7 +930,8 @@ async def send_message(user: dict, conversation_id: str, body: dict) -> dict:
         active = runner.active_for_conversation(conversation_id)
         if active is not None and active.phase == "running":
             if not getattr(active.client, "supports_steer", True):
-                raise ApiError(409, "OpenCode 当前不支持运行中追加，请等本轮结束后发送下一轮")
+                backend = loads_json(conversation['executor_binding_json'] or '{}', {}).get('backend', 'codex')
+                raise ApiError(409, f"{domain.EXECUTOR_NAMES[backend]} 当前不支持运行中追加，请等本轮结束后发送下一轮")
             return await _steer(conn, user, conversation, active, text, uploads, post_comment)
         if active is not None and active.phase != "preparing":
             raise ApiError(409, "agent 正在启动或收尾本轮，请几秒后再发送")

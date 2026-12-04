@@ -63,6 +63,7 @@ import {
   type IssueSearchItem,
   type IssueSearchResponse,
   type UploadLimits,
+  backendLabel,
 } from "./jiraAgentApi";
 
 const DRAFT = "new";
@@ -766,7 +767,7 @@ function IssueView({
               <span>owner：{conversation.owner}</span>
               <span>交单人：{conversation.created_by}</span>
               <span>数字员工：{conversation.agent_group}</span>
-              <span>执行后端：{conversation.executor_backend === "opencode" ? "OpenCode" : "Codex"}</span>
+              <span>执行后端：{backendLabel(conversation.executor_backend || "codex")}</span>
               {conversation.model_provider && <span>服务商：{conversation.model_provider}</span>}
               <span>机器：{machineText(conversation)}</span>
               {conversation.latest_turn?.model && <span>模型：{conversation.latest_turn.model} · {conversation.latest_turn.effort}</span>}
@@ -1626,8 +1627,10 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
 
   const recovering = conversation.phase === "recovering";
   const delivering = conversation.state === "delivering";
+  const waitForTurn = conversation.phase === "running" && ["antigravity", "opencode"].includes(savedBackend);
   let placeholder = "补充信息或新的要求，发送后开始新一轮（例如：继续）";
   if (conversation.state === "running") placeholder = "运行中补充信息，会直接发给 agent";
+  if (waitForTurn) placeholder = `可先写下补充要求，${backendLabel(savedBackend)} 本轮结束后可以发送`;
   if (conversation.state === "queued") placeholder = "会合并到排队中的这一轮";
   if (recovering) placeholder = RECOVERING_TEXT;
   if (delivering) placeholder = "正在回收文件，完成后可以继续发送";
@@ -1664,7 +1667,7 @@ function Composer({ conversation, limits, onSent }: { conversation: AgentConvers
           <button
             type="button"
             className="btn primary"
-            disabled={busy || recovering || delivering || !text.trim() || invalid}
+            disabled={busy || recovering || delivering || waitForTurn || !text.trim() || invalid}
             onClick={() => void send()}
           >
             发送

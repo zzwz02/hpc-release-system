@@ -446,6 +446,9 @@ class JiraAgentRunner:
                 return
             try:
                 group = jira_executor.for_conversation(group, conversation)
+                if group.executor_backend == 'antigravity':
+                    # The SSH child ends with its connection. ACP has no archive operation.
+                    return
                 async with jira_executor.create_client(group) as client:
                     await client.archive_thread(conversation["thread_id"])
             except CodexAppServerError as exc:
@@ -608,9 +611,12 @@ class JiraAgentRunner:
             try:
                 if active.client is None:
                     active.client = jira_executor.create_client(group, workspace=conversation["workspace"],
+                                                       conversation_id=active.conversation_id, website_turn_id=active.turn_id,
+                                                       test_workspace=conversation['source_kind'] == 'test',
                                                        dynamic_tools=group.executor_backend == 'codex',
                                                        open_timeout=max(.1, min(15, deadline - time.monotonic())))
-                    await active.client.connect()
+                    if group.executor_backend != 'antigravity' or run != self._reattach:
+                        await active.client.connect()
                 compact = self._compaction_state(conn, active)
                 if compact.get('phase') in ('interrupting', 'requested', 'compacting', 'ready', 'resuming'):
                     result = await self._recover_compaction(conn, active, group, conversation, deadline)
@@ -642,6 +648,9 @@ class JiraAgentRunner:
                         active.failure_kind = 'response'
                         return 'failed', reason + '；已有记录和产物保留', ''
                 if status != "failed" or not self._capacity_failure(error) or active.stop_reason:
+                    return result
+                if group.executor_backend == 'antigravity':
+                    # ACP doesn't certify that a failed prompt never ran a tool.
                     return result
                 # The final failed notification (not an intermediate willRetry)
                 # must agree with a complete remote snapshot before a new start.
@@ -778,6 +787,8 @@ class JiraAgentRunner:
                     final_status, error = "failed", f"超过 {group.turn_timeout_seconds} 秒限时，已中断"
                 elif active.stop_reason:
                     final_status, error = "cancelled", _STOP_TEXT.get(active.stop_reason, "已中断")
+                elif group.executor_backend == 'antigravity' and turn_error:
+                    final_status, error = 'interrupted', turn_error
                 elif recover:
                     final_status = "interrupted"
                     error = (
@@ -1099,12 +1110,15 @@ class JiraAgentRunner:
         cid, tid = active.conversation_id, active.turn_id
         turn = repo.get_turn(conn, tid)
         if conversation['source_kind'] == 'test' and turn['resume_from'] and not turn['codex_turn_id']:
+            if group.executor_backend == 'antigravity':
+                await active.client.connect()
             return await self._resume_test(conn, active, group, conversation, deadline)
         active.thread_id = conversation["thread_id"]
         provider = conversation["model_provider"]
         thread = await active.client.resume_thread(  # type: ignore[union-attr]
             active.thread_id, model=turn["model"] if provider else "", model_provider=provider,
             config=jira_agent_models.thread_config(group, provider),
+            **({'receipt_only': True} if group.executor_backend == 'antigravity' else {}),
         )
         with transaction(conn):
             repo.bind_model_provider(conn, cid, thread["effective_model_provider"])
@@ -1130,6 +1144,8 @@ class JiraAgentRunner:
                 return "failed", "无法确认远端恢复尝试的身份，未启动新实验", ""
         target = latest[0] if latest and self._is_this_turn(latest[0], turn) else None
         if target is None:
+            if group.executor_backend == 'antigravity' and turn['codex_turn_id']:
+                return 'interrupted', '未找到本轮 ACP 完成记录，请核对现场后续办', ''
             return "requeue", "网站重启，本轮尚未在执行服务上开始，已重新排队", ""
         active.codex_turn_id = target["id"]
         with transaction(conn):
@@ -1205,6 +1221,8 @@ class JiraAgentRunner:
     def _is_this_turn(codex_turn: dict, turn: dict) -> bool:
         if turn["codex_turn_id"]:
             return codex_turn.get("id") == turn["codex_turn_id"]
+        if 'websiteTurnId' in codex_turn:
+            return codex_turn['websiteTurnId'] == turn['id']
         # Stopped while turn/start was in flight: the turn is ours if the
         # app-server started it after this turn left the queue.
         claimed = _parse_timestamp(turn["started_at"])
@@ -1475,7 +1493,7 @@ class JiraAgentRunner:
             summary = "\n".join(p for p in parts if p).strip()
             if summary:
                 _event(conn, cid, tid, "reasoning", {"text": summary}, item_id)
-        elif completed and kind not in ("userMessage", "hookPrompt", "contextCompaction"):
+        elif kind == 'acpTool' or (completed and kind not in ("userMessage", "hookPrompt", "contextCompaction")):
             detail = {k: v for k, v in item.items() if k not in ("id", "type")}
             _event(conn, cid, tid, "tool", {
                 "type": kind,
@@ -1654,7 +1672,9 @@ async def check_health() -> list[dict]:
             entry.update(ws_url=group.endpoint, executor_backend=group.executor_backend)
             async with jira_executor.create_client(
                 group, open_timeout=5, request_timeout=10
-            ):
+            ) as client:
+                if group.executor_backend == 'antigravity':
+                    await client.check_ready()
                 entry["ok"] = True
         except (CodexAppServerError, ValueError) as exc:
             entry["error"] = str(exc)

@@ -64,8 +64,15 @@ def proposal_updates(conn, job_id='', group=''):
     return result
 
 
-async def preview(user, group, backend, connection_id, upload_id='', candidate_id=''):
+def _update_profile(user, group, backend, connection_id):
     config = packages.profile(user, group, backend, connection_id)
+    if config.executor_backend == 'antigravity':
+        raise ApiError(409, 'Antigravity 使用容器挂载的只读知识包，请在部署端更新')
+    return config
+
+
+async def preview(user, group, backend, connection_id, upload_id='', candidate_id=''):
+    config = _update_profile(user, group, backend, connection_id)
     after = selected(user, group, upload_id, candidate_id)
     before, _ = await packages.actual(config)
     return {'before_id': await asyncio.to_thread(packs.save, before), 'after_id': await asyncio.to_thread(packs.save, after),
@@ -73,7 +80,7 @@ async def preview(user, group, backend, connection_id, upload_id='', candidate_i
 
 
 async def apply(user, group, backend, connection_id, upload_id, candidate_id, before_id, after_id, expected_target):
-    config = packages.profile(user, group, backend, connection_id)
+    config = _update_profile(user, group, backend, connection_id)
     if packages.target(config) != expected_target:
         raise ApiError(409, '服务连接已改变，请重新预览')
     after = selected(user, group, upload_id, candidate_id)

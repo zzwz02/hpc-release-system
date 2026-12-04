@@ -192,6 +192,13 @@ TURN_TIMEOUT_SECONDS = 7200
 # 该组 B 上同时运行的轮次数
 MAX_CONCURRENT = 2
 
+# 可选的第三个分析服务。启用下面的 profile 后，RM 可在新建任务时选择 Antigravity。
+# [jira_executor:HPC:antigravity]
+# ANTIGRAVITY_SSH_URL = ssh://agent@10.2.118.76:4610
+# ANTIGRAVITY_CREDENTIAL = antigravity-4610
+# WORKSPACE_ROOT = /srv/hpc-jira-agent/workspaces
+# SSH_KEY_PATH = /home/agent/.ssh/id_ed25519
+
 # 钉钉机器人不在本文件配置：每种通知各用一个机器人，由 RM 在「平台配置 → 通知设置」页面填写。
 
 

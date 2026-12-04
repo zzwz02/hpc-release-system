@@ -12,6 +12,7 @@ dependencies = [
     "openpyxl",
     "openai",
     "httpx",
+    "asyncssh>=2.24.2,<3",
 ]
 
 [tool.ruff]

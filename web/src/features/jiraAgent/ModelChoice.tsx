@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { isRM } from "../../lib/roles";
-import { getAgentDefaultModel, listAgentExecutors, listAgentModels, listReviewModels } from "./jiraAgentApi";
+import { backendLabel, getAgentDefaultModel, listAgentExecutors, listAgentModels, listReviewModels } from "./jiraAgentApi";
 
 export interface ModelSelection { executor_backend?: string; model_provider?: string; model?: string; effort?: string }
 
@@ -50,7 +50,7 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
     <div className="jira-agent-model-choice">
       {executorControl || <label>执行后端 <select aria-label="执行后端" value={backend} disabled={disabled || lockProvider || !executors.data}
         onChange={(event) => onChange({ executor_backend: event.target.value, model_provider: "", model: "", effort: "" })}>
-        {lockProvider ? <option value={backend}>{backend === "opencode" ? "OpenCode" : "Codex"}</option> : <>
+        {lockProvider ? <option value={backend}>{backendLabel(backend)}</option> : <>
           {!executors.data && <option value="">加载中…</option>}
           {executors.data?.executors.map(item => <option key={item.id} value={item.id}>{item.name}{item.id === executors.data.default_executor ? "（默认）" : ""}</option>)}
         </>}

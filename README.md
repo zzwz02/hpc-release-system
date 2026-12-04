@@ -371,6 +371,8 @@ LDAP、JIRA、大模型、CICD Agent、网站对外地址和各组 JIRA 数字�
 
 Codex 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务商及模型：单后端配置写在 `[jira_agent:<组名>]`，使用执行 profile 时写在 `[jira_executor:<组名>:codex]`。OpenCode 沿用 `OPENCODE_PROVIDER` 和 `MODEL`。配置示例见 [对话模型设置](docs/jira-agent.md#对话服务商模型与-effort)。
 
+Antigravity 可作为工单分析和测试执行的第三个后端。部署管理员在 `[jira_executor:<组名>:antigravity]` 中绑定 SSH 目标和网站凭据。RM 可在平台配置检查该组连接，在任务中选择模型和思考档位。[Antigravity 接入](docs/jira-agent.md#antigravity-接入)
+
 环境变量只放文件位置和少数开发参数（下表），由 `app/config.py` 的 `Settings` 从环境变量和根目录 `.env` 读取，改后需重启。前后端共用的约定在 `shared/*.json`；调优参数和固定业务规则（如派单 JIRA 的项目、Component、issue 类型和 ETA 字段）是代码常量。新增配置放在哪里见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md) 的“配置落点”。
 
 | 配置入口 | 作用 |

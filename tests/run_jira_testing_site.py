@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--learning', action='store_true')
     parser.add_argument('--providers', action='store_true')
     parser.add_argument('--executors', action='store_true')
+    parser.add_argument('--antigravity', action='store_true')
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='jira-testing-browser-'))
     for key, value in {
@@ -223,7 +224,12 @@ def main():
 
     print(f'Isolated test data: {folder}', flush=True)
     try:
-        uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            if args.antigravity:
+                from tests.test_antigravity_executor import local_peer
+                stack.enter_context(local_peer(folder, folder / 'runtime.conf'))
+            uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
     finally:
         fake.stop()
         if native:

@@ -15,7 +15,7 @@ import { ConversationBody } from "./JiraAgentPage";
 import { MachineChoice } from "./MachineChoice";
 import { ModelChoice, type ModelSelection } from "./ModelChoice";
 import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
-import { cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
+import { backendLabel, cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
 import {
   getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun, retryTestEvaluation,
   exportTestPackage, previewTestPackage, refreshTestUsage,
@@ -281,7 +281,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
     <TestingEvaluation run={run} refresh={refresh} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
     <details className="test-run-config"><summary>本次配置</summary>
-      <p>执行后端：{batch.config.executor_backend === "opencode" ? "OpenCode" : "Codex"} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
+      <p>执行后端：{backendLabel(batch.config.executor_backend || "codex")} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>
       <p>选机方式：{batch.config.execution?.targets.map(t => t.target).join("、") || batch.config.machine || "agent 自动选择机器"}</p>
       {(run.machines_used?.length || run.machine_used) && <p>实际执行机器：{run.machines_used?.join("、") || run.machine_used}</p>}
       <p>{batch.config.skill_source === "candidate" ? "候选 skill 快照" : batch.config.skill_source === "analysis_service" ? "skill 服务快照" : "skill 仓库提交"}：<code>{batch.config.skill_commit || batch.config.skill_sha256}</code></p>

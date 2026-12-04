@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { ModelChoice, type ModelSelection } from "../jiraAgent/ModelChoice";
-import { listAgentConnections, listAgentModelDefaults, saveAgentModelDefaults, type AgentModelDefaults } from "../jiraAgent/jiraAgentApi";
+import { backendLabel, listAgentConnections, listAgentModelDefaults, saveAgentModelDefaults, type AgentModelDefaults } from "../jiraAgent/jiraAgentApi";
 import { ReviewDefaults } from "./ReviewDefaults";
 import { AgentConnections } from "./AgentConnections";
 
@@ -97,7 +97,7 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit, onDir
               {!connections.data?.connections.some(item => `${item.executor_backend}:${item.connection_id}` === service)
                 && <option value={service}>{connections.isPending ? "加载中…" : "原服务不可用，请重新选择"}</option>}
               {connections.data?.connections.map(item => <option key={item.id} value={`${item.executor_backend}:${item.connection_id}`}>
-                {item.name}{item.connection_id ? ` · ${item.executor_backend === "codex" ? "Codex" : "OpenCode"}` : ""}</option>)}
+                {item.name}{item.connection_id ? ` · ${backendLabel(item.executor_backend)}` : ""}</option>)}
             </select></label>} />
       </div>
     </div>

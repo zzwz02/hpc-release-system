@@ -150,6 +150,25 @@ RESULT_SCHEMA: dict = _obj(
 # Group configuration ([jira_agent:<group>] in release_system.conf)
 # ─────────────────────────────────────────────────────────────
 
+EXECUTOR_NAMES = {"codex": "Codex", "opencode": "OpenCode", "antigravity": "Antigravity"}
+
+
+def validate_antigravity_connection(endpoint: str, credential: str) -> None:
+    try:
+        address = urlsplit(endpoint)
+        valid = (address.scheme == 'ssh' and address.hostname and address.username
+                 and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', address.username)
+                 and address.password is None and address.port != 0 and not address.path
+                 and not address.query and not address.fragment and '\\' not in endpoint
+                 and not any(c.isspace() or ord(c) < 32 for c in endpoint))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError('Antigravity 地址应为 ssh://用户@主机:端口')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', credential):
+        raise ValueError('SSH 凭据目录名只能包含字母、数字、下划线和连字符')
+
+
 @dataclass(frozen=True)
 class AgentGroup:
     name: str
@@ -183,9 +202,13 @@ class AgentGroup:
     model_provider: str = ""
     connection_id: str = ""
     opencode_ca_pem: str = field(default="", repr=False)
+    antigravity_url: str = ""
+    antigravity_credential: str = ""
 
     @property
     def endpoint(self) -> str:
+        if self.executor_backend == "antigravity":
+            return self.antigravity_url
         return self.opencode_url if self.executor_backend == "opencode" else self.ws_url
 
 
@@ -205,12 +228,13 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
             'SSH_KEY_PATH', 'MODEL_PROVIDER', 'MODEL', 'MODEL_CATALOGS', 'OPENCODE_URL', 'OPENCODE_AGENT',
             'OPENCODE_PROVIDER', 'OPENCODE_AUTH_TYPE', 'OPENCODE_TOKEN',
             'OPENCODE_USERNAME', 'OPENCODE_PASSWORD', 'OPENCODE_CA_FILE',
+            'ANTIGRAVITY_SSH_URL', 'ANTIGRAVITY_CREDENTIAL',
         }
         profiles: dict[str, dict[str, AgentGroup]] = {}
         for profile, values in executor_sections.items():
             group_name, separator, backend = profile.rpartition(':')
             where = runtime_config.EXECUTOR_PREFIX + profile
-            if not separator or group_name not in sections or backend not in {'codex', 'opencode'}:
+            if not separator or group_name not in sections or backend not in EXECUTOR_NAMES:
                 raise runtime_config.ConfigError(f'无效执行配置 [{where}]')
             if set(values) - (execution_keys - {'EXECUTOR_BACKEND'}):
                 raise runtime_config.ConfigError(f'[{where}] 只能配置连接、工作目录、SSH 和模型字段')
@@ -257,14 +281,25 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
                 f"release_system.conf [{where}] MODEL_CATALOGS 必须是 provider 到 B 上绝对路径的 JSON 对象"
             ) from exc
         backend = values.get("EXECUTOR_BACKEND") or "codex"
-        if backend not in {"codex", "opencode"}:
-            raise runtime_config.ConfigError(f"release_system.conf [{where}] EXECUTOR_BACKEND 必须是 codex 或 opencode")
+        if backend not in EXECUTOR_NAMES:
+            raise runtime_config.ConfigError(f"release_system.conf [{where}] 未知 EXECUTOR_BACKEND")
         ws_url = values.get("CODEX_WS_URL", "")
         ws_token = values.get("CODEX_WS_TOKEN", "")
-        opencode = {}
+        connection = {}
         if backend == "codex":
             ws_url = runtime_config.required(where, values, "CODEX_WS_URL")
             ws_token = runtime_config.required(where, values, "CODEX_WS_TOKEN")
+        elif backend == "antigravity":
+            endpoint = runtime_config.required(where, values, "ANTIGRAVITY_SSH_URL").rstrip('/')
+            credential = runtime_config.required(where, values, "ANTIGRAVITY_CREDENTIAL")
+            try:
+                validate_antigravity_connection(endpoint, credential)
+            except ValueError as exc:
+                raise runtime_config.ConfigError(f'[{where}] {exc}') from exc
+            if catalogs or values.get('MODEL_PROVIDER') not in ('', None, 'google'):
+                raise runtime_config.ConfigError(f'[{where}] Antigravity 使用 ACP 公布的模型目录和 google 服务商')
+            ws_url = ws_token = ''
+            connection = dict(antigravity_url=endpoint, antigravity_credential=credential)
         else:
             endpoint = runtime_config.required(where, values, "OPENCODE_URL")
             try:
@@ -280,7 +315,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
             auth = runtime_config.required(where, values, "OPENCODE_AUTH_TYPE")
             if auth not in {"basic", "bearer"}:
                 raise runtime_config.ConfigError(f"release_system.conf [{where}] OPENCODE_AUTH_TYPE 必须是 basic 或 bearer")
-            opencode = dict(opencode_url=endpoint.rstrip("/"), opencode_auth_type=auth,
+            connection = dict(opencode_url=endpoint.rstrip("/"), opencode_auth_type=auth,
                 opencode_agent=runtime_config.required(where, values, "OPENCODE_AGENT"),
                 opencode_provider=runtime_config.required(where, values, "OPENCODE_PROVIDER"),
                 opencode_token=runtime_config.required(where, values, "OPENCODE_TOKEN") if auth == "bearer" else "",
@@ -299,7 +334,7 @@ def groups_from_sections(sections: dict[str, dict[str, str]],
             name=name,
             display_name=runtime_config.required(where, values, "DISPLAY_NAME"),
             ws_url=ws_url,
-            ws_token=ws_token, executor_backend=backend, **opencode,
+            ws_token=ws_token, executor_backend=backend, **connection,
             workspace_root=root,
             components=tuple(
                 c.strip() for c in values.get("COMPONENTS", "").split(",") if c.strip()

@@ -5,12 +5,15 @@ import re
 from dataclasses import replace
 from urllib.parse import urlsplit
 
+from app.config import settings
+from app.domain.jira_agent import EXECUTOR_NAMES
+from app.integrations.antigravity import AntigravityClient
 from app.integrations.codex_app_server import CodexAppServerClient, CodexAppServerError
 from app.integrations.opencode import OpenCodeClient
 
 
 def choices(group):
-    return [{'id': item.executor_backend, 'name': 'OpenCode' if item.executor_backend == 'opencode' else 'Codex'}
+    return [{'id': item.executor_backend, 'name': EXECUTOR_NAMES[item.executor_backend]}
             for item in {item.executor_backend: item for item in (group.executors or (group,))}.values()]
 
 
@@ -70,10 +73,14 @@ def for_conversation(group, conversation):
         return group
     backend = saved.get('backend')
     if group.executors:
-        group = select(group, backend, saved.get('connection_id', ''))
-    endpoint = group.ws_url if backend == 'codex' else group.opencode_url if backend == 'opencode' else ''
+        group = select(group, backend, '' if backend == 'antigravity' else saved.get('connection_id', ''))
+    endpoint = {'codex': group.ws_url, 'opencode': group.opencode_url, 'antigravity': group.antigravity_url}.get(backend)
     if not endpoint or endpoint != saved.get('endpoint'):
         raise CodexAppServerError('本对话绑定的执行服务已改变；不能将旧会话发送到另一实例')
+    if backend == 'antigravity':
+        if group.executor_backend != backend or saved.get('workspace_root') != group.workspace_root:
+            raise CodexAppServerError('本对话与本组授权的 Antigravity 工作目录不一致')
+        return group
     return replace(group, executor_backend=backend, workspace_root=saved['workspace_root'],
                    model=saved.get('model', group.model),
                    model_provider=saved.get('model_provider', ''),
@@ -83,9 +90,16 @@ def for_conversation(group, conversation):
                    model_catalogs=tuple(tuple(item) for item in saved.get('model_catalogs', group.model_catalogs)))
 
 
-def create_client(group, *, workspace="", **kwargs):
+def create_client(group, *, workspace="", conversation_id='', website_turn_id='', test_workspace=False, **kwargs):
     if group.executor_backend == 'codex':
         return CodexAppServerClient(group.ws_url, group.ws_token, **kwargs)
+    if group.executor_backend == 'antigravity':
+        data = settings.jira_agent_data_dir
+        return AntigravityClient(group, data / 'credentials' / group.antigravity_credential,
+            workspace=workspace, state_path=data / conversation_id / 'antigravity.json' if conversation_id else None,
+            website_turn_id=website_turn_id, test_workspace=test_workspace, **kwargs)
+    if group.executor_backend != 'opencode':
+        raise ValueError('未知 JIRA 执行后端')
     return OpenCodeClient(group.opencode_url, directory=group.workspace_root, file_root=workspace,
         agent=group.opencode_agent, provider=group.opencode_provider, model=group.model,
         auth_type=group.opencode_auth_type, token=group.opencode_token,

@@ -1,6 +1,47 @@
 # JIRA agent：部署与使用
 
-JIRA agent 是按组配置的“数字员工”。网站（服务器 A）负责任务、对话、文件和执行记录；agent 本体是组服务器 B 上的 `codex app-server`，本组的知识、skills、Codex 登录凭证以及访问 C/D/E 的 SSH 凭证都放在 B 上。B 上不部署任何适配服务。
+JIRA agent 是按组配置的“数字员工”。网站（服务器 A）负责任务、对话、文件和执行记录。组服务器 B 承载所选的 Codex、OpenCode 或 Antigravity 执行器，以及本组的知识包、模型登录凭证和访问执行机器的 SSH 凭证。
+
+## Antigravity 接入
+
+1. 更新网站后端依赖和前端构建。8011 通过 SSH 访问 76 上的 `jira-antigravity-bot76`，容器中的 `agent` 账号需要已登录 Google，并能在会话目录启动 `agy acp`。
+2. 在网站数据目录 `JIRA_AGENT_DATA_DIR/credentials/antigravity-4610/` 准备专用的 `id_ed25519` 和固定主机公钥的 `known_hosts`。非标准端口的主机记录使用 `[10.2.118.76]:4610`。8011 已有这套凭据。
+3. 部署管理员在网站运行配置的 `[jira_executor:HPC:antigravity]` 节中固定以下字段。该节只对 HPC 组生效。RM 可在 **平台配置 → JIRA agent → 问题分析 → 服务连接** 的 Antigravity 行点击 **检查连接**。
+
+| 服务端字段 | 8011 的值 |
+|---|---|
+| `ANTIGRAVITY_SSH_URL` | `ssh://agent@10.2.118.76:4610` |
+| `ANTIGRAVITY_CREDENTIAL` | `antigravity-4610` |
+| `WORKSPACE_ROOT` | `/srv/hpc-jira-agent/workspaces` |
+| `SSH_KEY_PATH` | `/home/agent/.ssh/id_ed25519`，用于容器访问执行机器 |
+
+4. 在新建工单分析或测试时选择 **Antigravity** 和所需 Gemini 模型。模型和思考档位来自 ACP 会话。执行机器沿用网站预检查，目标账号需授权该容器自己的执行公钥。
+5. 使用带附件的测试用例核对产物下载和评论草稿。Gemini 可在工具执行后先发进度说明，再另起一行提交单个 JSON 结论。网站按本轮的 JSON Schema 校验结论并回收产物。分析完成后，可在网页审阅并发布评论。
+
+RM 也可在已登录 8011 的浏览器控制台验证网站能读取 HPC 组的模型和思考档位。命令只查询模型目录。
+
+```javascript
+const response = await fetch('/api/jira-agent/models?group=HPC&executor_backend=antigravity')
+if (!response.ok) throw new Error(await response.text())
+const catalog = await response.json()
+console.table(catalog.models.map(model => ({
+  model: model.model,
+  name: model.displayName,
+  efforts: model.supportedReasoningEfforts.map(option => option.reasoningEffort).join(', ')
+})))
+```
+
+4610 当前配置了 `PermitTTY no`，网站专用公钥带有 `restrict`。指定执行机器时，已授权容器执行公钥的目标账号可通过免密验证。首次需要输入目标账号密码时，须先由管理员为这条专用连接开放 PTY，或由目标账号预先安装容器的执行公钥。模型调用和 SFTP 文件传输使用普通 SSH 通道。
+
+每次派发前，网站在该对话的数据目录保存本轮身份。ACP 返回最终结果后，网站先原子写入完成记录，再通知队列收尾。若网站或 SSH 在执行中断开，恢复时会核对原轮次。网站已有完成记录时，即使 4610 离线也能恢复结论。连接恢复后点击 **重试回收文件** 即可补齐产物。无法确认的轮次显示为中断，可核对现场后续办。运行中可以取消，追加要求请在下一轮发送。
+
+8011 使用的 4610 容器在 `agent` 账号的 `~/.gemini/antigravity-cli/settings.json` 中持久设置 `"toolPermission": "always-proceed"`，等效于 `agy acp --dangerously-skip-permissions`。新建和续办的 ACP 会话自动执行终端和文件操作。所有任务使用该容器的执行账号。执行机 SSH 独立校验身份。容器的 `~/.ssh/known_hosts` 保存核实过的主机公钥，目标账号须登记容器的执行公钥。[Antigravity CLI 权限设置](https://antigravity.google/docs/agent-settings)
+
+4610 的专用执行公钥已在 `10.2.118.242`、`10.2.118.243`、`10.2.118.67` 的 `fu_pde-hpc_bot` 账号和 `10.0.100.197`、`10.0.100.198` 的 `xshi` 账号登记。登记项将登录来源限定为 `10.2.118.76`。
+
+在使用逐次授权的部署中，网站按次核对工作目录的读写路径、只读知识包的读取路径和工作目录内的只读 `ls` 请求。工具请求被拒且本轮没有提交结论时，网页显示未获授权的工具名称。正式知识包以只读快照挂载，技能更新由容器部署端发布。[Antigravity CLI 的 ACP 接口](https://antigravity.google/docs/cli/acp)
+
+每轮启动前，网站可用 B 上只读知识包的 `load_issue.py --source local` 生成该轮的工单证据，Gemini 通过 `read_file` 读取结果。测试只在冻结脚本与只读版本逐字一致时使用此步骤。每轮使用独立的证据目录，沿用网站同步的工单、附件和上传文件。
 
 ```
 浏览器 ──► A 发布网站（/jira-agent）

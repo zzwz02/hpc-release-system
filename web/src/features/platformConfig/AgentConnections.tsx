@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Plus, X } from "lucide-react";
-import { checkAgentConnection, downloadAgentSkill, saveAgentConnection, type AgentConnection, type AgentConnectionInput, type AgentConnectionCheck } from "../jiraAgent/jiraAgentApi";
+import { backendLabel, checkAgentConnection, downloadAgentSkill, listAgentModels, saveAgentConnection, type AgentConnection, type AgentConnectionInput, type AgentConnectionCheck } from "../jiraAgent/jiraAgentApi";
 
 import { SkillUpdateDialog } from "./SkillUpdateDialog";
 
@@ -12,6 +12,17 @@ export function AgentConnections({ group, rows, defaultBackend, defaultConnectio
   const [notice, setNotice] = useState("");
   const [downloading, setDownloading] = useState("");
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState("");
+  const [checked, setChecked] = useState("");
+  async function checkAntigravity(row: AgentConnection) {
+    setChecking(row.url); setChecked(""); setNotice(""); setError("");
+    try {
+      const { models } = await listAgentModels(group, "antigravity", "", row.connection_id);
+      if (!models.length) throw new Error("未读取到可用模型");
+      setChecked(row.url); setNotice(`Antigravity 连接已验证，读到 ${models.length} 个模型。`);
+    } catch (cause) { setError(String(cause)); }
+    finally { setChecking(""); }
+  }
   async function download(row: AgentConnection) {
     setDownloading(row.id); setError("");
     try {
@@ -31,14 +42,16 @@ export function AgentConnections({ group, rows, defaultBackend, defaultConnectio
     <table><thead><tr><th>名称 / 地址</th><th>最近检查</th><th className="jira-connection-edit-column">连接</th>{purpose === "analysis" && <th className="jira-connection-skill-column">Skill</th>}</tr></thead><tbody>
       {rows.map(row => <tr key={row.id}><td><span>{row.name}</span>
         {row.executor_backend === defaultBackend && row.connection_id === defaultConnection && <span className="platform-badge neutral">默认</span>}
-        <small>{row.executor_backend === "codex" ? "Codex" : "OpenCode"} · {row.url}</small></td><td>{row.updated_at ? <><span>检查通过</span><small>{row.updated_at}</small></> : <span className="muted">未检查</span>}</td>
+        <small>{backendLabel(row.executor_backend)} · {row.url}</small></td><td>{row.updated_at ? <><span>检查通过</span><small>{row.updated_at}</small></> : <span className="muted">{checked === row.url ? "检查通过" : "未检查"}</span>}</td>
         <td><div className="jira-connection-actions">
           {row.editable ? <button className="btn ghost sm" aria-label={`编辑 ${row.name}`} onClick={() => { setNotice(""); setEditing(row); }}>编辑</button>
-            : <span className="muted">配置文件</span>}
+            : row.executor_backend === "antigravity" ? <button className="btn ghost sm" disabled={!!checking}
+              onClick={() => void checkAntigravity(row)}>{checking === row.url ? "检查中…" : "检查连接"}</button> : <span className="muted">配置文件</span>}
         </div></td>{purpose === "analysis" && <td><div className="jira-connection-skill-actions">
           <button type="button" className="btn ghost sm" disabled={!!downloading} aria-label={`下载 ${row.name} 当前 Skill`}
             onClick={() => void download(row)}><Download size={14} />{downloading === row.id ? "正在打包…" : "下载 Skill"}</button>
-          <button type="button" className="btn sm" onClick={() => setUpdating(row)}>更新 Skill</button>
+          {row.executor_backend === "antigravity" ? <span className="muted">只读知识包</span> :
+            <button type="button" className="btn sm" onClick={() => setUpdating(row)}>更新 Skill</button>}
         </div></td>}</tr>)}
     </tbody></table>
     {updating && <SkillUpdateDialog group={group} connection={updating} onClose={() => setUpdating(undefined)} />}
@@ -101,7 +114,7 @@ function ConnectionEditor({ group, purpose, saved, onClose, onSaved }: {
       <fieldset className="jira-connection-fields" disabled={!!busy}>
         <label>后端<select aria-label="连接后端" value={draft.executor_backend} disabled={!!saved} onChange={event => {
           setInfo(undefined); setCustomCa(false);
-          update({ executor_backend: event.target.value as "codex" | "opencode", agent: "", ca_pem: "" });
+          update({ executor_backend: event.target.value === "codex" ? "codex" : "opencode", agent: "", token: "", ca_pem: "" });
         }}><option value="opencode">OpenCode</option><option value="codex">Codex</option></select></label>
         <label>名称<input className="input" required maxLength={80} value={draft.name} onChange={event => update({ name: event.target.value })} placeholder="例如：学习与初评服务" /></label>
         <label>服务 URL<input className="input" required type="url" maxLength={2048} readOnly={!!saved} value={draft.url}
@@ -109,7 +122,7 @@ function ConnectionEditor({ group, purpose, saved, onClose, onSaved }: {
           {saved && <small>更换服务地址请添加新连接。</small>}</label>
         <label>Token<input required={!saved} type="password" autoComplete="new-password" value={draft.token}
           onChange={event => update({ token: event.target.value })} placeholder={saved ? "已设置；留空保留原 Token" : "填写服务访问 Token"} /></label>
-        {draft.executor_backend === "codex" && <label>工作目录<input className="input" required value={draft.workspace_root} onChange={event => update({ workspace_root: event.target.value })} placeholder="服务上的绝对路径" /></label>}
+        {draft.executor_backend !== "opencode" && <label>工作目录<input className="input" required value={draft.workspace_root} onChange={event => update({ workspace_root: event.target.value })} placeholder="服务上的绝对路径" /></label>}
         <div className="platform-footer-actions"><button type="button" className="btn" onClick={() => void check()}>
           {busy === "check" ? "检查中…" : info ? "重新检查" : "检查连接"}</button>
           {verified && <span className="platform-saved" role="status">检查通过，已读取模型列表</span>}</div>

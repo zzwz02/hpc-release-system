@@ -13,3 +13,4 @@ pandas
 pypdf>=5,<7
 Pillow>=10
 cryptography>=43
+asyncssh>=2.24.2,<3

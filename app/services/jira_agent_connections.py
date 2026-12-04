@@ -23,6 +23,7 @@ from app.services import jira_agent_models
 
 _KEY_LOCK = threading.Lock()
 _CONFIGURED = 'configured-opencode'
+_FILE_PROFILES = {_CONFIGURED, 'configured-codex'}
 
 
 def _db():
@@ -84,7 +85,7 @@ def attach(groups):
             profiles = list(base.executors or (base,))
             for row in _rows(conn, name, 'analysis'):
                 profile = _profile(base, row)
-                if row['id'] in (_CONFIGURED, 'configured-codex'):
+                if row['id'] in _FILE_PROFILES:
                     profiles = [p for p in profiles if p.executor_backend != profile.executor_backend or p.connection_id]
                     if base.executor_backend == profile.executor_backend and not base.connection_id:
                         base = profile
@@ -98,18 +99,24 @@ def attach(groups):
 def _view(profile, row=None):
     return {'id': row['id'] if row else profile.connection_id or 'configured-' + profile.executor_backend,
             'connection_id': profile.connection_id, 'executor_backend': profile.executor_backend,
-            'name': row['name'] if row else ({'configured-learning-codex': '知识学习 Codex', 'configured-evaluation-codex': 'AI 初评 Codex'}.get(profile.connection_id) or ('OpenCode' if profile.executor_backend == 'opencode' else 'Codex')) + '（配置文件）',
+            'name': row['name'] if row else ({'configured-learning-codex': '知识学习 Codex', 'configured-evaluation-codex': 'AI 初评 Codex'}.get(profile.connection_id) or domain.EXECUTOR_NAMES[profile.executor_backend]) + '（配置文件）',
             'url': profile.endpoint, 'agent': profile.opencode_agent, 'workspace_root': profile.workspace_root,
             'ssh_key_path': profile.ssh_key_path, 'has_token': bool(profile.ws_token if profile.executor_backend == 'codex' else profile.opencode_token),
             'has_custom_ca': bool(profile.opencode_ca_pem),
-            'editable': profile.executor_backend == 'codex' or profile.opencode_auth_type == 'bearer',
+            'editable': profile.executor_backend == 'codex' or (profile.executor_backend == 'opencode' and profile.opencode_auth_type == 'bearer'),
             'revision': row['revision'] if row else 0,
             'updated_by': row['updated_by'] if row else '', 'updated_at': row['updated_at'] if row else ''}
 
 
 def _rows(conn, name, purpose):
-    return [row for row in repo.connections(conn, name)
-            if json.loads(row['config_json']).get('purpose', 'analysis') == purpose]
+    rows = []
+    for row in repo.connections(conn, name):
+        config = json.loads(row['config_json'])
+        # SSH credentials and their destination are provisioned together on A.
+        if (row['id'] != 'configured-antigravity' and config.get('executor_backend') != 'antigravity'
+                and config.get('purpose', 'analysis') == purpose):
+            rows.append(row)
+    return rows
 
 
 def profiles(name, purpose='analysis'):
@@ -157,6 +164,8 @@ async def download_skill(user, name, backend, connection_id):
 
 def _candidate(user, name, body, key):
     _authorize(user)
+    if key == 'configured-antigravity' or body.get('executor_backend') == 'antigravity':
+        raise AuthzError('Antigravity 的 SSH 连接由部署管理员按组固定')
     groups = _configured()
     if name not in groups:
         raise ApiError(404, '数字员工组不存在')
@@ -277,13 +286,14 @@ async def save(user, name, body, key=''):
         validate_review(name, profile)
     values = {'name': title, 'endpoint': profile.endpoint,
               'config': {**{field: getattr(profile, field) for field in fields}, 'executor_backend': profile.executor_backend, 'purpose': body.get('purpose', 'analysis')},
-              'token_ciphertext': _cipher(create=True).encrypt((profile.ws_token if profile.executor_backend == 'codex' else profile.opencode_token).encode()).decode()}
+              'token_ciphertext': _cipher(create=True).encrypt(
+                  (profile.ws_token if profile.executor_backend == 'codex' else profile.opencode_token).encode()).decode()}
     key = key or new_id('jec')
     with _db() as conn, transaction(conn):
         if not repo.save_connection(conn, name, key, values, body['revision'], user['username']):
             raise ApiError(409, '连接已存在或已被其他人修改，请重新读取后再保存')
         row = next(r for r in repo.connections(conn, name) if r['id'] == key)
-    return _view(replace(profile, connection_id='' if key in (_CONFIGURED, 'configured-codex') else key), row)
+    return _view(replace(profile, connection_id='' if key in _FILE_PROFILES else key), row)
 
 
 def validate_review(name, profile):

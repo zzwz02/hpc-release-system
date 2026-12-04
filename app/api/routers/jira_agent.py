@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from app.deps import require_tab_access
-from app.api.jira_execution_models import ExecutionSubmission, PreflightBody
+from app.api.jira_execution_models import AnalysisBackend, OptionalBackend, ExecutionSubmission, PreflightBody
 from app.services import jira_agent_preflight as preflight
 from app.services import jira_agent_runner, jira_agent_ssh_key, jira_agent_service as service
 from app.services import jira_agent_comments as comments, jira_agent_files as files
@@ -50,7 +50,7 @@ class HandoverBody(ExecutionSubmission):
 
 
 class MessageBody(BaseModel):
-    executor_backend: Literal['', 'codex', 'opencode'] = ''
+    executor_backend: OptionalBackend = ''
     text: str = ""
     files: list[UploadBody] = Field(default_factory=list)
     # Legacy input ignored; publishing requires the separate reviewed-send endpoint.
@@ -67,7 +67,7 @@ class MachineBody(BaseModel):
 
 
 class ModelDefaultsBody(BaseModel):
-    executor_backend: Literal['codex', 'opencode']
+    executor_backend: AnalysisBackend
     connection_id: str = Field(default='', max_length=80)
     model_provider: str = Field(default='', max_length=200)
     model: str = Field(default='', max_length=200)
@@ -76,7 +76,7 @@ class ModelDefaultsBody(BaseModel):
 
 
 class ConnectionBody(BaseModel):
-    executor_backend: Literal['codex', 'opencode'] = 'opencode'
+    executor_backend: AnalysisBackend = 'opencode'
     purpose: Literal['analysis', 'review'] = 'analysis'
     name: str = Field(max_length=80)
     url: str = Field(max_length=2048)
@@ -102,7 +102,7 @@ class ReviewDefaultsBody(BaseModel):
 
 
 class KeySessionBody(BaseModel):
-    executor_backend: Literal['', 'codex', 'opencode'] = ''
+    executor_backend: OptionalBackend = ''
     agent_group: str
     target: str
 
@@ -179,7 +179,7 @@ def connection_list(group: str, purpose: Literal['analysis', 'review'] = 'analys
 
 
 @router.get('/connections/{group}/skill.zip')
-async def download_skill(group: str, executor_backend: Literal['codex', 'opencode'],
+async def download_skill(group: str, executor_backend: AnalysisBackend,
                          connection_id: str = '', user: dict = Depends(require_jira_agent_access)):
     data = await connections.download_skill(user, group, executor_backend, connection_id)
     return Response(data, media_type='application/zip', headers={
