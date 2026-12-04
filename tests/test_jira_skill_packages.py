@@ -274,6 +274,7 @@ def test_candidate_update_tracks_proposal_files_and_dependencies(env, native, mo
 
     jira_learning_service.review(user, proposal['id'], 'approved', '')
     candidate = jira_skill_candidates.create(user, job['id'], [proposal['id']])
+    jira_skill_candidates.approve(user, candidate['id'])
     request = {'agent_group':'HPC','executor_backend':'opencode','candidate_id':candidate['id']}
     preview = env.client.post('/api/jira-agent/skills/preview',json=request).json()
     result = env.client.post('/api/jira-agent/skills/apply',json={**request, **preview})

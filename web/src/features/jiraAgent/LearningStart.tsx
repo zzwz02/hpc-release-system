@@ -28,9 +28,9 @@ export function LearningStart({ keys, parentJobId, onCreated }: { keys: string[]
     finally { setBusy(false); }
   }
   return <>
-    <button className="btn primary" disabled={!keys.length} onClick={() => { setRequest(requestId()); setError(""); setBaseline(null); setOpen(true); }}>{parentJobId ? "上传新基线重新学习" : `联合学习${keys.length ? `（${keys.length} 张）` : ""}`}</button>
+    <button className={parentJobId ? "btn sm" : "btn primary"} disabled={!keys.length} onClick={() => { setRequest(requestId()); setError(""); setBaseline(null); setOpen(true); }}>{parentJobId ? "上传新基线重新学习" : `联合学习${keys.length ? `（${keys.length} 张）` : ""}`}</button>
     {open && <div className="dialog-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="learning-start-title" className="panel jira-learning-dialog"><div className="panel-body">
-      <h3 id="learning-start-title">开始联合学习</h3><p className="muted">综合所选 Jira 的验证结果与差异，生成一组待审核的 skill 修改。</p>
+      <h3 id="learning-start-title">开始联合学习</h3><p className="muted">综合所选 Jira 的验证结果与差异，生成一份待审核的 Skill 修改。</p>
       <div className="jira-learning-members">{keys.map((key) => <span className="pill" key={key}>{key}</span>)}</div>
       <div className="jira-learning-actions">
         <label>关注内容（可选）<textarea aria-label="本次整理要求" maxLength={20000} value={instructions} disabled={busy} onChange={(e) => { setInstructions(e.target.value); setRequest(requestId()); }} placeholder="例如：哪些判断在不同场景下有效，哪些需要限定条件" /></label>

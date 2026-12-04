@@ -21,7 +21,7 @@ def selected(user, group, upload_id='', candidate_id=''):
     from app.services import jira_skill_candidates
     candidate = jira_skill_candidates.get(candidate_id, include_pack=True)
     with sources.db() as conn:
-        jira_skill_candidates.check(conn, candidate, group)
+        jira_skill_candidates.check(conn, candidate, group, approved=True)
     return candidate['pack']
 
 

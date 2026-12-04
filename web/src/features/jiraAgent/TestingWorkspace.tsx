@@ -99,7 +99,7 @@ export function TestingWorkspace() {
       const result = await startTestSuite(body);
       setUploading(false);
       await suites.refetch();
-      setParams({ view: "testing", tab: "records", suite: result.id });
+      setParams({ view: "testing", tab: "records", suite: result.id, ...(candidateId ? { candidate: candidateId } : {}) });
     } catch (error) {
       if (submission) throw error;
       setFailure(errorText(error));
@@ -159,7 +159,7 @@ export function TestingWorkspace() {
       <div><strong>验证 Skill 修改</strong>{candidate.data && <p>{candidate.data.proposals.map(p => p.title).join("、")}<span className="muted"> · 基线 {candidate.data.base_commit.slice(0, 12)}</span></p>}
         {candidate.isPending && <p className="muted">正在读取候选包…</p>}{candidate.isError && <p role="alert">{errorText(candidate.error)}</p>}
         <p className="muted">勾选用例后开始验证，测试结果会关联到学习提案。</p></div>
-      <button className="btn" onClick={() => setParams({ view: "testing" })}>退出验证</button>
+      <div className="actions">{candidate.data && <a className="btn" href={`?view=learning&learning_job=${candidate.data.job_id}&learning_list=jobs`}>返回学习结果</a>}<button className="btn" onClick={() => setParams({ view: "testing" })}>退出验证</button></div>
     </div>}
     {!candidateId && suite?.candidate_id && <p className="muted">本批次使用候选 Skill。<a href={`/jira-agent?view=testing&candidate=${suite.candidate_id}`}>查看修改并再次验证</a></p>}
     {options.isError && <p role="alert">{errorText(options.error)}</p>}

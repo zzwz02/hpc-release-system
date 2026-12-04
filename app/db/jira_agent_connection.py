@@ -427,6 +427,7 @@ def init_jira_agent_db(conn: sqlite3.Connection) -> None:
         revision INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
         PRIMARY KEY(agent_group, purpose))""")
     _ensure_column(conn, "jira_learning_jobs", "executor_binding_json", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "jira_skill_candidates", "review_json", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "jira_skill_updates", "candidate_id", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_skill_updates", "target_name", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jira_learning_proposals", "patch_text", "TEXT NOT NULL DEFAULT ''")

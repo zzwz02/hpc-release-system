@@ -154,7 +154,7 @@ def test_bundle_applies_to_real_git_and_registers_one_commit_atomically(env, tmp
 
 
 @pytest.mark.parametrize('depends_on_rule', [False, True])
-def test_bundle_distinguishes_navigation_from_declared_dependencies(env, tmp_path, depends_on_rule):
+def test_complete_version_keeps_related_file_changes_together(env, tmp_path, depends_on_rule):
     root, _, conn = env
     commit(root, {PREFIX + 'references/rule.md': '# Rule\n\n[Home](../SKILL.md)\n'})
     job, proposal = stage(conn, dependencies=[PREFIX + 'references/rule.md'] if depends_on_rule else [])
@@ -167,15 +167,16 @@ def test_bundle_distinguishes_navigation_from_declared_dependencies(env, tmp_pat
         repo.add_proposals(conn, job['id'], checked, turn_id=repo.list_turns(conn, job['id'])[0]['id'])
     pid = repo.list_proposals(conn, job['id'])[-1]['id']
     service.review(RM, pid, 'approved', '')
-    if depends_on_rule:
-        with pytest.raises(Exception, match='依赖的文件'):
-            handoff.export(job['id'], [proposal['id'], pid])
-    else:
-        payload = handoff.export(job['id'], [proposal['id'], pid])
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            patch = tmp_path / 'navigation.patch'
-            patch.write_bytes(archive.read('changes.patch'))
-        git(root, 'apply', '--check', str(patch))
+    from app.services import jira_skill_candidates
+    candidate = jira_skill_candidates.create(RM, job['id'], [proposal['id'], pid])
+    jira_skill_candidates.approve(RM, candidate['id'])
+    payload = handoff.export(job['id'], [proposal['id'], pid])
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        patch = tmp_path / 'combined.patch'
+        patch.write_bytes(archive.read('changes.patch'))
+    git(root, 'apply', '--check', str(patch))
+    git(root, 'apply', str(patch))
+    assert (root / PREFIX / 'references/rule.md').read_text() == '# New\n'
 
 
 def test_validation_compares_actual_test_pack_and_marks_old_proposal_versions(env):

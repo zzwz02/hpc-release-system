@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const base = process.env.JIRA_LEARNING_E2E_URL ?? "";
 test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires isolated learning website");
 
-test("reviewed changes reach independent tests and link their result back", async ({ page }) => {
+test("complete changes can be tested before one approval and explicit service update", async ({ page }) => {
   test.setTimeout(60000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -22,33 +22,38 @@ test("reviewed changes reach independent tests and link their result back", asyn
   const job = (await response.json()).job;
   await expect.poll(async () => (await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json()).job.status).toBe("completed");
   const detail = await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json();
-  const proposal = detail.proposals[0];
-  expect((await page.request.post(`${base}/api/jira-agent/learning/proposals/${proposal.id}/review`, { data: { decision: "approved", note: "Browser fixture" } })).ok()).toBeTruthy();
   const created = await page.request.post(`${base}/api/jira-agent/testing/cases`, { data: {
     title: "候选修改验证案例", input: { issue: { key: "MC3-1", summary: "Fixture", description: "输入", comments: [], attachments: [] }, files: [], note: "分析问题" }, provenance: {}, criteria: "", reference: "",
   } });
   expect(created.ok()).toBeTruthy();
   await page.goto(`${base}/jira-agent?view=learning&learning_job=${job.id}&learning_list=jobs`);
-  await page.locator("summary").filter({ hasText: "更新与验证" }).click();
-  await page.getByRole("checkbox", { name: new RegExp(proposal.title) }).check();
-  await page.getByRole("button", { name: "验证修改", exact: true }).click();
-  await expect(page.locator(".skill-candidate-banner")).toContainText(proposal.title);
+  await expect(page.getByRole("button", { name: "审核通过", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "更新到分析服务", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "选择用例测试", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "选择测试用例" });
+  await picker.getByRole("checkbox", { name: "候选修改验证案例", exact: true }).check();
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.locator(".skill-candidate-banner").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
-  await page.screenshot({ path: "/tmp/jira-skill-candidate-mobile.png", fullPage: true });
+  expect(await picker.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await page.screenshot({ path: "/tmp/jira-learning-version-picker-mobile.png", fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("checkbox", { name: /选择 候选修改验证案例/ }).check();
-  await page.getByRole("button", { name: "开始测试", exact: true }).click();
-  await expect(page).toHaveURL(/suite=jts_/);
-  const suite = new URL(page.url()).searchParams.get("suite")!;
-  await expect.poll(async () => (await (await page.request.get(`${base}/api/jira-agent/testing/suites/${suite}`)).json()).phase).toBe("completed");
+  await picker.getByRole("button", { name: "开始测试（1）", exact: true }).click();
+  await expect(picker).not.toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`learning_job=${job.id}`));
+  await expect.poll(async () => {
+    const data = await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}/validations`)).json();
+    return data.validations[0] && !data.validations[0].active && data.validations[0].matches;
+  }).toBe(true);
+  await expect(page.getByRole("link", { name: "查看结果", exact: true })).toBeVisible();
+  await expect(page.getByText("此版本待审核", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "/tmp/jira-learning-version-tested.png", fullPage: true });
   const validations = await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}/validations`)).json();
-  expect(validations.validations[0]).toMatchObject({ suite_id: suite, matches: true });
-  await page.screenshot({ path: "/tmp/jira-skill-candidate-result.png", fullPage: true });
-  await page.goto(`${base}/jira-agent?view=learning&learning_job=${job.id}&learning_list=jobs`);
-  await page.locator("summary").filter({ hasText: "更新与验证" }).click();
-  await expect(page.getByRole("tab", { name: "登记提交", exact: true })).not.toBeVisible();
-  await page.getByRole("checkbox", { name: new RegExp(proposal.title) }).check();
+  const suite = validations.validations[0].suite_id;
+  await page.getByRole("link", { name: "查看结果", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`suite=${suite}`));
+  await page.getByRole("link", { name: "返回学习结果", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`learning_job=${job.id}`));
+  await page.getByRole("button", { name: "审核通过", exact: true }).click();
+  await expect(page.getByText("此版本已审核", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "更新到分析服务", exact: true }).click();
   await page.getByLabel("Skill 分析服务").selectOption("codex:");
   await page.getByRole("button", { name: "预览更新", exact: true }).click();
@@ -56,7 +61,7 @@ test("reviewed changes reach independent tests and link their result back", asyn
   await page.getByRole("button", { name: "确认更新", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Skill 已更新" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(page.locator(".jira-learning-proposal-toggle").filter({ hasText: proposal.title })).toContainText("已更新到服务");
+  await expect(page.getByText("已更新到服务", { exact: true })).toBeVisible();
   await page.getByText("服务更新记录（1）", { exact: true }).click();
   await page.screenshot({ path: "/tmp/jira-skill-updated-proposal.png", fullPage: true });
   // Restore through the same public update API so later fixture scenarios start unchanged.
@@ -65,7 +70,16 @@ test("reviewed changes reach independent tests and link their result back", asyn
   const preview = await page.request.post(`${base}/api/jira-agent/skills/preview`, { data: request });
   expect((await page.request.post(`${base}/api/jira-agent/skills/apply`, { data: { ...request, ...await preview.json() } })).ok()).toBeTruthy();
   await page.reload();
-  await expect(page.locator(".jira-learning-proposal-toggle").filter({ hasText: proposal.title })).toContainText("审核通过，待更新");
+  await expect(page.getByText("此版本已审核", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "提出修改", exact: true }).click();
+  await page.getByLabel("补充学习要求", { exact: true }).fill("补充未覆盖场景的限制，保留其余内容。");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(async () => (await (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json()).change?.revision).not.toBe(detail.change.revision);
+  await expect(page.getByText("此版本待审核", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "更新到分析服务", exact: true })).toHaveCount(0);
+  await page.getByText("旧版本测试（1）", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "查看结果", exact: true })).toHaveAttribute("href", new RegExp(suite));
+  await page.screenshot({ path: "/tmp/jira-learning-version-revised.png", fullPage: true });
   expect(errors).toEqual([]);
 });
 

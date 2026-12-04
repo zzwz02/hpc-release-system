@@ -12,32 +12,37 @@ from app.services import jira_learning_service as learning, jira_testing_batches
 from app.services import jira_skill_sources
 
 
+def merged_files(proposals):
+    files = {}
+    for proposal in proposals:
+        for item in proposal['files']:
+            if item['path'] in files and item != files[item['path']]:
+                raise ApiError(409, '同一文件存在不同修改，请在本任务中统一整理：' + item['path'])
+            files[item['path']] = item
+    return list(files.values())
+
+
+def combined_patch(files):
+    return ''.join(domain._proposal_patch(f['path'], f['previous_text'], f['updated_text']) for f in files)
+
+
 def selected(conn, job_id, ids, statuses=('approved',)):
     job = repo.get_job(conn, job_id)
     if not job:
         raise ApiError(404, '学习任务不存在')
-    if not ids or len(ids) > 8 or len(ids) != len(set(ids)):
-        raise ValueError('请选择 1 至 8 条不重复的提案')
+    if not ids or len(ids) != len(set(ids)):
+        raise ValueError('请选择本任务中不重复的修改')
     proposals = [repo.get_proposal(conn, pid) for pid in ids]
     if any(not p or p['job_id'] != job_id or p['superseded_by'] or p['status'] not in statuses
            or p['kind'] not in ('skill_update', 'new_skill') or not p['files'] for p in proposals):
         raise ApiError(409, '只能选择本任务未被替代、已通过审核的提案')
     if len({p['base_commit'] for p in proposals}) != 1 or not proposals[0]['base_commit']:
         raise ApiError(409, '所选提案的基线不一致，请统一整理后重新审核')
-    files = {}
-    for proposal in proposals:
-        for file in proposal['files']:
-            if file['path'] in files:
-                raise ApiError(409, '所选提案重复修改同一文件，请先合并提案并重新审核')
-            files[file['path']] = file
-    for proposal in proposals:
-        own = {f['path'] for f in proposal['files']}
-        if set(proposal['dependencies']).intersection(files).difference(own):
-            raise ApiError(409, '提案修改了另一提案依赖的文件，请一起整理并重新审核')
+    files = merged_files(proposals)
     config = domain.load_groups().get(job['agent_group'])
     if not config:
         raise ApiError(409, '未配置学习服务正式分支')
-    return job, proposals, list(files.values()), config
+    return job, proposals, files, config
 
 
 def export(job_id, ids):
@@ -78,7 +83,7 @@ git apply changes.patch
 '''+ '\n'
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('changes.patch', ''.join(p['patch_text'] for p in proposals))
+        archive.writestr('changes.patch', combined_patch(files))
         archive.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
         archive.writestr('README.md', instructions)
     return buffer.getvalue()
@@ -140,10 +145,11 @@ def validations(job_id):
         for row in rows:
             row['proposal_ids'] = json.loads(row.pop('proposal_ids_json'))
             proposals = [repo.get_proposal(conn, pid) for pid in row['proposal_ids']]
-            row['superseded'] = any(p['superseded_by'] for p in proposals)
+            from app.services.jira_skill_candidates import current
+            row['superseded'] = {p['id'] for p in current(conn, job_id)} != set(row['proposal_ids']) or any(p['superseded_by'] for p in proposals)
             source = jira_skill_sources.for_job(job_id)
             snapshot = knowledge.snapshot(proposals[0]['base_commit'], complete=True, source=source)
-            snapshot['files'].update({f['path']: f['updated_text'] for p in proposals for f in p['files']})
+            snapshot['files'].update({f['path']: f['updated_text'] for f in merged_files(proposals)})
             packaged = knowledge.package(snapshot)
             expected = packaged['hashes']
             suite = testing.detail(row['suite_id'])
@@ -159,6 +165,6 @@ def validations(job_id):
                 fingerprints.append({'case_id': entry['case_id'], 'skill_sha256': config.get('skill_sha256', ''),
                                      'server': pack.get('server', ''), 'matches': bool(hashes) and hashes == expected
                                      and sorted(pack.get('executable', [])) == sorted(packaged.get('executable', []))})
-            row.update(tests=fingerprints, counts=suite['counts'], total=suite['total'], active=suite['active'],
+            row.update(candidate_id=suite.get('candidate_id', ''), tests=fingerprints, counts=suite['counts'], total=suite['total'], active=suite['active'],
                        matches=bool(fingerprints) and len(fingerprints) == len(suite['entries']) and all(p['matches'] for p in fingerprints))
     return rows

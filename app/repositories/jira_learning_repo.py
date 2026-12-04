@@ -81,7 +81,7 @@ def skill_candidate(conn, candidate_id):
 
 
 def add_skill_candidate(conn, candidate_id, job, proposals, pack, username):
-    conn.execute('INSERT OR IGNORE INTO jira_skill_candidates VALUES(?,?,?,?,?,?,?)',
+    conn.execute('INSERT OR IGNORE INTO jira_skill_candidates (id,job_id,agent_group,proposals_json,pack_json,created_by,created_at) VALUES(?,?,?,?,?,?,?)',
                  (candidate_id, job['id'], job['agent_group'], dumps_json(proposals), dumps_json(pack),
                   username, beijing_timestamp()))
 

@@ -3258,11 +3258,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .jira-learning-members { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; max-height: 140px; overflow: auto; }
 .jira-learning-case-index { border-bottom: 1px solid #e0e7f0; margin-bottom: 12px; }
 
-.learning-task-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.learning-task-header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px 20px; }
 .learning-task-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .learning-task-identity h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .learning-task-identity .pill { flex-shrink: 0; }
-.learning-task-controls { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.learning-task-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .learning-task-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 10px 0 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .learning-text-action, .learning-quiet-action { padding: 4px 0; border: 0; background: transparent; font: inherit; cursor: pointer; color: var(--accent); }
 .learning-quiet-action { font-size: 13px; color: var(--muted); }
@@ -3290,17 +3290,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .learning-material-empty { padding: 20px 0; }
 .learning-material-pagination { display: flex; justify-content: flex-end; gap: 10px; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; color: var(--muted); font-size: 12px; }
 @media (max-width: 600px) {
-  .learning-task-header { gap: 10px; }
+  .learning-task-header { flex-direction: column; align-items: flex-start; gap: 12px; }
   .learning-task-identity { gap: 8px; }
-  .learning-task-controls { gap: 4px; }
+  .learning-task-controls { gap: 8px; }
 }
-.jira-learning-handoff { margin: 18px 0; padding: 14px; border: 1px solid #dce4f1; border-radius: 8px; background: #fafcff; }
-.jira-learning-handoff > summary { cursor: pointer; font-weight: 600; }
-.jira-learning-handoff .jira-learning-tabs { margin-top: 14px; }
-.jira-learning-handoff .jira-learning-checkbox { display: flex; align-items: center; gap: 8px; }
-.jira-learning-validations > div { padding: 12px 0; border-bottom: 1px solid #e0e7f0; }
-.jira-learning-validations p { margin: 6px 0; }
-.jira-learning-validations code { word-break: break-all; }
 
 .learning-relations > p, .learning-origins > p { font-size: 13px; }
 .learning-related-list { max-height: 360px; overflow-y: auto; }
@@ -3475,3 +3468,25 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .skill-file-picker input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .skill-file-picker:focus-within { outline: 2px solid #2563eb; outline-offset: 2px; }
 .skill-upload-file > span { overflow-wrap: anywhere; min-width: 0; }
+
+/* A learning result is reviewed and tested as one Skill version. */
+.learning-version { min-width: 0; }
+.learning-verification { margin: 20px 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.learning-verification > header, .learning-validation-row, .learning-version-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.learning-verification h4 { margin: 0; font-size: 15px; }
+.learning-verification header p, .learning-version-footer p { margin: 6px 0 0; font-size: 12px; }
+.learning-validation-row { padding: 12px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.learning-validation-row p { margin: 6px 0 0; }
+.learning-version-footer { padding: 16px 0; border-top: 1px solid var(--border); }
+.learning-version-footer strong { font-size: 14px; }
+.learning-download { position: relative; }
+.learning-download summary { list-style: none; cursor: pointer; }
+.learning-download summary::-webkit-details-marker { display: none; }
+.learning-download > div { position: absolute; z-index: 3; right: 0; top: calc(100% + 5px); min-width: 170px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); box-shadow: var(--shadow-sm); }
+.learning-download button { display: block; width: 100%; padding: 10px 12px; background: transparent; border: 0; text-align: left; color: var(--ink); font: inherit; cursor: pointer; }
+.learning-download button:hover { background: var(--surface-2); }
+.learning-test-picker .actions { justify-content: flex-end; }
+.learning-test-options { max-height: min(45vh, 360px); overflow: auto; margin: 12px 0 18px; border-block: 1px solid var(--border); }
+.learning-test-options .jira-learning-checkbox { padding: 12px 6px; margin: 0; border-bottom: 1px solid var(--border); align-items: flex-start; }
+.learning-test-options input { margin-top: 3px; flex-shrink: 0; }
+@media (max-width: 600px) { .learning-verification { padding: 12px; } .learning-version-footer > .actions { width: 100%; justify-content: flex-end; } }

@@ -252,12 +252,19 @@ function mockBackend({
   rm = false,
   jobs = [],
   proposals = [],
+  reviewed = false,
 }: {
   open?: boolean;
   rm?: boolean;
   jobs?: LearningJob[];
   proposals?: LearningProposal[];
+  reviewed?: boolean;
 } = {}) {
+  const changes = proposals.filter(p => !p.superseded_by && p.status !== "rejected" && ["skill_update", "new_skill"].includes(p.kind));
+  const change = changes.length ? { id: "candidate-1", revision: "revision-1", proposal_ids: changes.map(p => p.id),
+    base_commit: learningProposal.base_commit, files: [...new Map(changes.flatMap(p => p.files || []).map(f => [f.path, f])).values()],
+    patch_text: changes.map(p => p.patch_text).join(""), blocker: changes.find(p => p.review_blocker)?.review_blocker || "",
+    review: reviewed ? { reviewer: "rm", created_at: "2026-12-02" } : {} } : null;
   vi.mocked(apiGet).mockImplementation(async (path: string) => {
     if (path.startsWith("/api/jira-agent/models?group=HPC")) return {
       default_provider: "openai", default_model: "default-model", default_effort: "medium", errors: [],
@@ -281,7 +288,7 @@ function mockBackend({
     };
     const learning = jobs.find((job) => path === `/api/jira-agent/learning/jobs/${job.id}`);
     if (learning) return {
-      job: learning,
+      job: learning, change,
       turns: [{
         id: "jlt_1", job_id: learning.id, seq: 1, trigger: "initial",
         created_by: "alice", input_text: "发起知识学习", status: learning.status,
@@ -302,6 +309,7 @@ function mockBackend({
       proposals: proposals.filter((proposal) => proposal.job_id === learning.id),
       collection_gaps: proposals.length ? [{ source: "archive.zip", reason: "格式不支持" }] : [],
     };
+    if (path.endsWith("/validations")) return { validations: [] };
     if (path.includes("/materials?")) return {
       items: [{ id: "report", kind: "agent_artifact", name: "REPORT.md", independent: true }], total: 1, next_offset: null,
     };
@@ -636,13 +644,14 @@ describe("JiraAgentPage", () => {
     const user = userEvent.setup(); renderPage("/jira-agent?view=learning&issue=MC3-7672&learning_job=jlj_1");
     const first = await screen.findByRole("button", { name: /保留受控对照的判断依据/ });
     expect(first).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "审核通过" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "审核通过" })).toHaveLength(1);
     const process = screen.getByTestId("jira-learning-timeline").closest("details")!;
     expect(process).not.toHaveAttribute("open");
     expect(screen.getByLabelText("补充学习要求")).toBeVisible();
     await user.click(first);
     expect(screen.getByRole("button", { name: "审核通过" })).toBeVisible();
-    expect(within(first.closest("article")!).getByRole("region", { name: "修改内容" })).toBeVisible();
+    expect(within(first.closest("article")!).queryByRole("region", { name: "修改内容" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("region", { name: "修改内容" })).toHaveLength(1);
     expect(screen.getByText("本次学习基线 → 修改后")).toBeVisible();
     await user.click(screen.getAllByText("来源依据")[0]);
     expect(await screen.findByText(/REPORT.md/)).toBeVisible();
@@ -650,7 +659,7 @@ describe("JiraAgentPage", () => {
     expect(screen.queryByRole("button", { name: "查看学习材料" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /补充独立诊断流程/ }));
     expect(first).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "审核通过" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "审核通过" })).toHaveLength(1);
     await user.click(within(process).getByText("学习对话"));
     expect(process).toHaveAttribute("open");
     expect(screen.getByRole("heading", { name: "学习结果" })).toBeVisible();
@@ -723,7 +732,7 @@ describe("JiraAgentPage", () => {
       { ...learningProposal, id: "covered", kind: "do_not_publish", title: "验收规则已覆盖", summary: "没有必要重复添加验收规则。", files: [], patch_text: "" },
     ] });
     renderPage("/jira-agent?view=learning&issue=MC3-7672&learning_job=jlj_1");
-    expect(await screen.findByLabelText("提案进度")).toHaveTextContent("1 项待审核");
+    expect(await screen.findByLabelText("修改概览")).toHaveTextContent("1 个改进点");
     expect(screen.getAllByTestId("jira-learning-proposal")).toHaveLength(1);
     expect(screen.queryByTestId("jira-learning-no-update")).not.toBeInTheDocument();
     expect(screen.queryByText("验收规则已覆盖")).not.toBeInTheDocument();
@@ -757,33 +766,36 @@ describe("JiraAgentPage", () => {
     expect(screen.queryByTestId("jira-learning-proposal")).not.toBeInTheDocument();
   });
 
-  it("requires feedback to revise and does not publish when approving a proposal", async () => {
-    mockUser("RM"); mockBackend({ jobs: [{ ...learningJob, status: "completed" }], proposals: [learningProposal] });
-    vi.mocked(apiPost).mockResolvedValue({});
+  it("reviews the complete version once and sends revision feedback to its learning conversation", async () => {
+    mockUser("RM"); mockBackend({ jobs: [{ ...learningJob, status: "completed" }], proposals: [learningProposal,
+      { ...learningProposal, id: "proposal-2", title: "补充适用范围", files: [{ ...learningProposal.files![0], path: "references/scope.md" }] },
+      { ...learningProposal, id: "proposal-3", title: "明确验证要求", files: [{ ...learningProposal.files![0], path: "references/validation.md" }] }] });
+    vi.mocked(apiPost).mockResolvedValue({ id: "candidate-1" });
     const user = userEvent.setup(); renderPage("/jira-agent?view=learning&issue=MC3-7672&learning_job=jlj_1");
-    await user.click(await screen.findByRole("button", { name: /保留受控对照/ }));
-    expect(screen.getByRole("button", { name: "退回并重新整理" })).toBeDisabled();
-    await user.type(screen.getByLabelText("审核意见"), "请注明适用条件");
-    expect(screen.getByRole("button", { name: "退回并重新整理" })).toBeEnabled();
+    await user.click(await screen.findByRole("button", { name: "提出修改" }));
+    expect(screen.getByLabelText("补充学习要求")).toHaveFocus();
+    await user.type(screen.getByLabelText("补充学习要求"), "请注明适用条件");
+    expect(screen.getAllByRole("button", { name: "审核通过" })).toHaveLength(1);
+    expect(screen.getAllByRole("textbox", { name: "补充学习要求" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: /^发送$/ }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/jira-agent/learning/jobs/jlj_1/messages", { text: "请注明适用条件" }));
     await user.click(screen.getByRole("button", { name: "审核通过" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/jira-agent/learning/proposals/proposal-1/review", { decision: "approved", note: "请注明适用条件" }));
-    expect(apiPost).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "登记入库" })).not.toBeInTheDocument();
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/jira-agent/learning/candidates/candidate-1/review", { decision: "approved", note: "" }));
+    expect(apiPost).toHaveBeenCalledWith("/api/jira-agent/learning/jobs/jlj_1/candidates", { proposal_ids: ["proposal-1", "proposal-2", "proposal-3"], revision: "revision-1" });
+    expect(vi.mocked(apiPost).mock.calls.some(([path]) => path.endsWith("/apply"))).toBe(false);
   });
 
   it("requires a commit for publication and keeps deployment registration separate", async () => {
-    mockUser("RM"); mockBackend({ jobs: [{ ...learningJob, status: "completed" }], proposals: [
+    mockUser("RM"); mockBackend({ jobs: [{ ...learningJob, status: "completed" }], reviewed: true, proposals: [
       { ...learningProposal, status: "approved" },
       { ...learningProposal, id: "published", title: "已入库的提案", status: "published", published_commit: "b".repeat(40) },
     ] });
     vi.mocked(apiPost).mockResolvedValue({});
     const user = userEvent.setup(); renderPage("/jira-agent?view=learning&issue=MC3-7672&learning_job=jlj_1");
-    const handoff = await screen.findByText("更新与验证");
-    expect(handoff.closest("details")).not.toHaveAttribute("open");
-    await user.click(handoff);
-    await user.click(screen.getByText("登记外部操作"));
+    const external = await screen.findByText("登记外部操作");
+    expect(external.closest("details")).not.toHaveAttribute("open");
+    await user.click(external);
     await user.click(screen.getByRole("tab", { name: "登记提交" }));
-    await user.click(screen.getByRole("checkbox", { name: /保留受控对照/ }));
     expect(screen.getByRole("button", { name: "登记提交" })).toBeDisabled();
     await user.type(screen.getByLabelText("统一入库提交 SHA"), "a".repeat(40));
     await user.click(screen.getByRole("button", { name: "登记提交" }));
@@ -801,9 +813,8 @@ describe("JiraAgentPage", () => {
     ] });
     const user = userEvent.setup(); renderPage("/jira-agent?view=learning&issue=MC3-7672&learning_job=jlj_1");
     await user.click(await screen.findByRole("button", { name: /保留受控对照/ }));
-    await user.type(screen.getByLabelText("审核意见"), "补充证据");
     expect(screen.getByRole("button", { name: "审核通过" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "退回并重新整理" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "提出修改" })).toBeDisabled();
     expect(screen.queryByLabelText("补充学习要求")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重新采集并学习" })).not.toBeInTheDocument();
     expect(screen.getByText("历史对话只读，请在最新学习记录中继续。")).toBeVisible();

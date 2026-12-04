@@ -230,7 +230,11 @@ def get_job(job_id: str, after: int = 0) -> dict:
         evidence = {item['id']: item.get('issue_key', source.get('issue', {}).get('key', '')) for item in source.get('sources', [])}
         for proposal in proposals:
             proposal['case_keys'] = list(dict.fromkeys(evidence[key] for key in proposal['evidence_ids'] if evidence.get(key)))
-        return {'job': _job_view(job) | {'readonly': bool(replaced), 'successor_id': replaced['id'] if replaced else ''},
+        from app.services import jira_skill_candidates
+        change = jira_skill_candidates.describe(conn, job_id)
+        if change:
+            change['blocker'] = change['blocker'] or next((p['review_blocker'] for p in proposals if p.get('review_blocker')), '')
+        return {'change': change, 'job': _job_view(job) | {'readonly': bool(replaced), 'successor_id': replaced['id'] if replaced else ''},
                 'turns': [{key: value for key, value in turn.items() if key not in ('snapshot_json', 'response_text')}
                           | {'status': 'cancelled' if turn['cancelled_at'] else turn['status']} for turn in turns],
                 'events': repo.list_events(conn, job_id, after),

@@ -7,7 +7,8 @@ export interface SkillCandidate {
   id: string; job_id: string; agent_group: string; base_commit: string; skill_sha256: string;
   proposals: { id: string; title: string; version: number }[]; repository: SkillSource | null;
 }
-export const createSkillCandidate = (job: string, ids: string[]) => apiPost<SkillCandidate>(`/api/jira-agent/learning/jobs/${job}/candidates`, { proposal_ids: ids });
+export const createSkillCandidate = (job: string, ids: string[], revision = "") => apiPost<SkillCandidate>(`/api/jira-agent/learning/jobs/${job}/candidates`, { proposal_ids: ids, revision });
+export const approveSkillCandidate = (id: string, note = "") => apiPost<SkillCandidate>(`/api/jira-agent/learning/candidates/${id}/review`, { decision: "approved", note });
 export const getSkillCandidate = (id: string) => apiGet<SkillCandidate>(`/api/jira-agent/learning/candidates/${encodeURIComponent(id)}`);
 
 export interface LearningJob {
@@ -125,6 +126,12 @@ export interface LearningProposal {
   }[];
 }
 
+export interface LearningChange {
+  id: string; revision: string; proposal_ids: string[]; base_commit: string;
+  files: NonNullable<LearningProposal["files"]>; patch_text: string; blocker: string;
+  review: { reviewer?: string; created_at?: string; note?: string };
+}
+
 export interface LearningSource {
   id: string;
   kind: string;
@@ -173,6 +180,7 @@ export function getLearningJob(id: string, after = 0) {
     turns: LearningTurn[];
     events: LearningEvent[];
     proposals: LearningProposal[];
+    change?: LearningChange | null;
     knowledge?: LearningKnowledge;
     progress?: LearningProgress;
     collection_gaps?: { source: string; name?: string; reason: string; issue_key?: string; category?: string }[];
@@ -247,6 +255,7 @@ export function reviseLearningPublication(id: string, commit: string, note: stri
 export const exportLearningBundle = (id: string, proposals: string[]) => apiGetBlob(`${BASE}/jobs/${encodeURIComponent(id)}/patch-bundle?proposal_ids=${encodeURIComponent(proposals.join(","))}`);
 export const publishLearningBundle = (id: string, proposals: string[], commit: string, note: string) => apiPost(`${BASE}/jobs/${encodeURIComponent(id)}/publication`, { proposal_ids: proposals, commit_sha: commit, note });
 export interface LearningValidation {
+  candidate_id?: string;
   id: string; suite_id: string; proposal_ids: string[]; purpose: string; note: string; recorded_by: string; created_at: string;
   superseded: boolean; matches: boolean; active: boolean; counts: Record<string, number>; total: number;
   tests: { case_id: string; skill_sha256: string; server: string; matches: boolean }[];

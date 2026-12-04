@@ -61,7 +61,7 @@ export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSe
           <span className="jira-agent-list-meta"><span className="muted">{item.assignee?.display_name ?? "未分配"}</span>
             <span className={`pill ${item.learning && learningActive(item.learning.status) ? LEARNING_JOB_TONES[item.learning.status] : item.learning_counts?.pending || item.learning_counts?.update ? "warn" : item.learning ? LEARNING_JOB_TONES[item.learning.status] : ""}`}>{item.learning && learningActive(item.learning.status) ? LEARNING_JOB_LABELS[item.learning.status] : item.learning_counts?.pending ? "待审核" : item.learning_counts?.update ? "待更新" : item.learning ? LEARNING_JOB_LABELS[item.learning.status] : "未学习"}</span></span>
           <span className="muted">{item.learning_origin === "historical" ? "RM 添加的历史 Jira" : "agent 处理过"}
-            {!!item.learning_counts?.participation && ` · 参与过 ${item.learning_counts.participation} 次`}{!!item.learning_counts?.pending && ` · 待审核 ${item.learning_counts.pending}`}{!!item.learning_counts?.update && ` · 待更新 ${item.learning_counts.update}`}</span>
+            {!!item.learning_counts?.participation && ` · 参与过 ${item.learning_counts.participation} 次`}</span>
         </button>
       </div>)}
       {issues.length > count && <button className="btn sm" onClick={() => setCount(count + 50)}>显示更多工单</button>}

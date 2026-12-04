@@ -47,18 +47,27 @@ class DuplicateBody(BaseModel):
 
 class CandidateBody(BaseModel):
     proposal_ids: list[str]
+    revision: str = ""
 
 
 @router.post('/jobs/{job_id}/candidates')
 def create_candidate(job_id: str, body: CandidateBody, user: dict = Depends(require_reviewer)):
     from app.services import jira_skill_candidates
-    return jira_skill_candidates.create(user, job_id, body.proposal_ids)
+    return jira_skill_candidates.create(user, job_id, body.proposal_ids, body.revision)
 
 
 @router.get('/candidates/{candidate_id}')
 def candidate(candidate_id: str, user: dict = Depends(require_reviewer)):
     from app.services import jira_skill_candidates
     return jira_skill_candidates.get(candidate_id)
+
+
+@router.post('/candidates/{candidate_id}/review')
+def review_candidate(candidate_id: str, body: ReviewBody, user: dict = Depends(require_reviewer)):
+    from app.services import jira_skill_candidates
+    if body.decision != 'approved':
+        raise ValueError('请通过学习对话提交修改意见')
+    return jira_skill_candidates.approve(user, candidate_id, body.note)
 
 
 @router.get('/proposals/{proposal_id}/compare/{other_id}')

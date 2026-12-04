@@ -63,6 +63,9 @@ def main():
             config.write(f'\n[jira_evaluation:HPC]\nCODEX_WS_URL = {evaluator.url}\nCODEX_WS_TOKEN = {evaluator.token}\nWORKSPACE_ROOT = /evaluation\nMODEL = judge-model\nREASONING_EFFORT = high\nTURN_TIMEOUT_SECONDS = 120\n')
     patch = pytest.MonkeyPatch()
     fake.pack_root = knowledge_repo(folder, patch)
+    if args.learning:
+        conf = folder / 'runtime.conf'
+        conf.write_text(conf.read_text().replace('WORKSPACE_ROOT = /b/workspaces', f'WORKSPACE_ROOT = {fake.pack_root}/workspaces'))
     with connect_jira_agent(settings.jira_agent_database_url) as conn, transaction(conn):
         repo.create_machine(conn, agent_group='HPC', ssh_target=SYSTEM_MACHINE,
                             description='Local protocol test; no GPU execution', created_by='rm')

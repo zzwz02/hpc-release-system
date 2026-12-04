@@ -1,118 +1,152 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { createSkillCandidate } from "./jiraLearningApi";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
-import { exportLearningBundle, linkLearningValidation, listLearningValidations, publishLearningBundle, recordLearningDeployment, type LearningProposal } from "./jiraLearningApi";
-import { CURRENT_LABELS, listTestSuites, suiteSummary } from "./jiraTestingApi";
-
+import {
+  approveSkillCandidate, createSkillCandidate, exportLearningBundle, linkLearningValidation,
+  listLearningValidations, publishLearningBundle, recordLearningDeployment,
+  type LearningChange, type LearningProposal,
+} from "./jiraLearningApi";
+import { CURRENT_LABELS, listTestCases, listTestSuites, startTestSuite, suiteSummary } from "./jiraTestingApi";
+import { executionRequestId } from "./jiraAgentApi";
+import { LearningChanges } from "./LearningChanges";
 import { SkillUpdateDialog } from "../platformConfig/SkillUpdateDialog";
 import { downloadSkillPackage } from "./skillPackagesApi";
 
-export function LearningHandoff({ jobId, group, proposals, onUpdate }: { jobId: string; group: string; proposals: LearningProposal[]; onUpdate: () => Promise<void> }) {
+export function LearningHandoff({ jobId, group, change, proposals, disabled, canMessage, onRevise, onUpdate }: {
+  jobId: string; group: string; change: LearningChange; proposals: LearningProposal[];
+  disabled: boolean; canMessage: boolean; onRevise: () => void; onUpdate: () => Promise<void>;
+}) {
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const [candidate, setCandidate] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [updating, setUpdating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const identity = `${user?.username}:${user?.role}`;
+  const cases = useQuery({ queryKey: ["jira-testing", identity, "cases"], queryFn: listTestCases, enabled: choosing });
+  const records = useQuery({ queryKey: ["jira-learning", user?.username, "validations", jobId, change.revision], queryFn: () => listLearningValidations(jobId),
+    refetchInterval: query => query.state.data?.validations.some(row => row.active) ? 5000 : false });
+  const approved = Boolean(change.review.reviewer);
+  const blocked = disabled || busy || Boolean(change.blocker);
+  const current = records.data?.validations.filter(row => !row.superseded) || [];
+  const previous = records.data?.validations.filter(row => row.superseded) || [];
+  const updates = [...new Map(proposals.flatMap(p => p.service_updates || []).map(row => [row.id, row])).values()];
+  const updated = updates.some(row => row.current && proposals.every(p => p.service_updates?.some(item => item.id === row.id && item.current)));
+  useEffect(() => {
+    if (choosing) dialog.current?.showModal();
+    else if (dialog.current?.open) dialog.current.close();
+  }, [choosing]);
+  async function act(action: () => Promise<unknown>) {
+    setBusy(true); setError("");
+    try { await action(); await onUpdate(); await records.refetch(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setBusy(false); }
+  }
+  async function candidate() { return createSkillCandidate(jobId, change.proposal_ids, change.revision); }
+  async function start() {
+    const version = await candidate();
+    await startTestSuite({ case_ids: chosen, agent_group: group, candidate_id: version.id,
+      preflight_id: "", acknowledged_issue_ids: [], request_id: executionRequestId() });
+    setChoosing(false);
+  }
+  async function download(patch: boolean) {
+    const version = await candidate();
+    if (!patch) { await downloadSkillPackage("candidates", version.id); return; }
+    const data = await exportLearningBundle(jobId, change.proposal_ids);
+    const url = URL.createObjectURL(data);
+    const link = document.createElement("a"); link.href = url; link.download = "skill-changes.zip"; link.click(); URL.revokeObjectURL(url);
+  }
+  function validation(row: NonNullable<typeof records.data>["validations"][number]) {
+    const link = `?view=testing&tab=records&suite=${encodeURIComponent(row.suite_id)}${row.candidate_id ? `&candidate=${encodeURIComponent(row.candidate_id)}` : ""}`;
+    return <div className="learning-validation-row" key={row.id}>
+      <div><a href={link}>{row.created_at} · {row.total} 个用例</a>
+        <p>{row.active ? "测试中 · " : ""}{Object.entries(row.counts).filter(([, count]) => count).map(([status, count]) => `${CURRENT_LABELS[status] || status} ${count}`).join(" · ") || "等待执行"}</p>
+        {!row.active && !row.matches && !row.superseded && <p className="jira-agent-warning">测试使用的 Skill 与本次修改不一致，请核对。</p>}</div>
+      <a className="btn sm" href={link}>查看结果</a>
+    </div>;
+  }
+  return <section className="learning-version" aria-label="完整 Skill 修改">
+    {!!change.files.length && <LearningChanges proposal={change} />}
+    {change.blocker && <p role="alert" className="jira-agent-warning">{change.blocker}</p>}
+    <section className="learning-verification" aria-label="测试验证">
+      <header><div><h4>测试验证</h4><p className="muted">使用本次修改的完整 Skill，在独立目录运行。</p></div>
+        <button className="btn" disabled={blocked} onClick={() => setChoosing(true)}>选择用例测试</button></header>
+      {records.isPending && <p className="muted">正在读取测试记录…</p>}
+      {records.isError && <p role="alert">读取测试记录失败：{String(records.error)}</p>}
+      {!records.isPending && !current.length && <p className="muted">本版本尚无测试记录。</p>}
+      {current.map(validation)}
+      {!!previous.length && <details className="jira-learning-disclosure"><summary>旧版本测试（{previous.length}）</summary>{previous.map(validation)}</details>}
+    </section>
+    <div className="learning-version-footer">
+      <div>{approved ? <><strong>{updated ? "已更新到服务" : "此版本已审核"}</strong><p className="muted">{change.review.reviewer} · {change.review.created_at}</p></> : <strong>此版本待审核</strong>}</div>
+      <div className="actions">
+        <button className="btn" disabled={disabled || busy || !canMessage} onClick={onRevise}>提出修改</button>
+        {!approved ? <button className="btn primary" disabled={blocked} onClick={() => void act(async () => { const version = await candidate(); await approveSkillCandidate(version.id); })}>审核通过</button> : <>
+          <details className="learning-download"><summary className="btn">下载</summary><div>
+            <button disabled={blocked} onClick={() => void act(() => download(false))}>完整 Skill ZIP</button>
+            <button disabled={blocked} onClick={() => void act(() => download(true))}>合并补丁包</button>
+          </div></details>
+          <button className="btn primary" disabled={blocked} onClick={() => setUpdating(true)}>更新到分析服务</button>
+        </>}
+      </div>
+    </div>
+    {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+    {updating && <SkillUpdateDialog group={group} candidateId={change.id} onClose={() => { setUpdating(false); void onUpdate(); }} />}
+    {approved && <ExternalOperations jobId={jobId} proposals={proposals} onUpdate={onUpdate} />}
+    {!!updates.length && <details className="jira-learning-disclosure"><summary>服务更新记录（{updates.length}）</summary>{updates.map(row => <p key={row.id}>{row.target_name || "分析服务"} · {row.status === "succeeded" ? row.current ? "已更新" : "历史更新" : row.status === "updating" ? "更新中" : row.status === "uncertain" ? "待核对" : "更新失败"} · {row.created_at}{row.error && ` · ${row.error}`}</p>)}</details>}
+    <dialog ref={dialog} className="test-dialog learning-test-picker" aria-label="选择测试用例" onCancel={event => { event.preventDefault(); if (!busy) setChoosing(false); }}>
+      <div className="test-dialog-heading"><h3>选择测试用例</h3><button className="btn sm" disabled={busy} onClick={() => setChoosing(false)}>关闭</button></div>
+      <div className="test-dialog-body">
+        {cases.isPending && <p>正在读取用例…</p>}{cases.isError && <p role="alert">{String(cases.error)}</p>}
+        {!!cases.data?.cases.length && <><label className="jira-learning-checkbox"><input type="checkbox" checked={cases.data.cases.every(c => chosen.includes(c.id))} onChange={e => setChosen(e.target.checked ? cases.data!.cases.map(c => c.id) : [])} />全选<span className="muted"> · 已选 {chosen.length} 个</span></label>
+          <div className="learning-test-options">{cases.data.cases.map(item => <label className="jira-learning-checkbox" key={item.id}><input type="checkbox" checked={chosen.includes(item.id)} onChange={event => setChosen(event.target.checked ? [...chosen, item.id] : chosen.filter(id => id !== item.id))} />{item.title}</label>)}</div></>}
+        {cases.data && !cases.data.cases.length && <p className="muted">暂无测试用例，请先在测试页面新建或导入。</p>}
+        {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+        <div className="actions"><button className="btn primary" disabled={blocked || !chosen.length} onClick={() => void act(start)}>{busy ? "正在提交…" : `开始测试（${chosen.length}）`}</button></div>
+      </div>
+    </dialog>
+  </section>;
+}
+
+function ExternalOperations({ jobId, proposals, onUpdate }: { jobId: string; proposals: LearningProposal[]; onUpdate: () => Promise<void> }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [mode, setMode] = useState("export");
+  const [mode, setMode] = useState("publish");
   const [commit, setCommit] = useState("");
   const [target, setTarget] = useState("");
   const [result, setResult] = useState("succeeded");
-  const [deployedCommit, setDeployedCommit] = useState("");
   const [suite, setSuite] = useState("");
   const [purpose, setPurpose] = useState("original");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const eligible = proposals.filter((p) => !p.superseded_by && (p.status === "approved" || (mode !== "publish" && p.status === "published")));
-  const commits = [...new Set(proposals.filter((p) => p.status === "published").map((p) => p.published_commit))];
-  const deploymentCommit = commits.includes(deployedCommit) ? deployedCommit : commits[0] || "";
-  const deployments = [...new Map(proposals.flatMap((p) => p.deployments || []).map((entry) => [entry.id, entry])).values()];
-  const updates = [...new Map(proposals.flatMap(p => p.service_updates || []).map(entry => [entry.id, entry])).values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const ids = selected.filter((id) => eligible.some((p) => p.id === id));
+  const ids = proposals.filter(p => p.status === "approved" || (mode !== "publish" && p.status === "published")).map(p => p.id);
+  const commits = [...new Set(proposals.filter(p => p.status === "published").map(p => p.published_commit))];
+  const deployments = [...new Map(proposals.flatMap(p => p.deployments || []).map(row => [row.id, row])).values()];
   const suites = useQuery({ queryKey: ["jira-learning", user?.username, "validation-suites"], queryFn: listTestSuites, enabled: open && mode === "validation" });
-  const records = useQuery({ queryKey: ["jira-learning", user?.username, "validations", jobId], queryFn: () => listLearningValidations(jobId), enabled: open,
-    refetchInterval: (query) => query.state.data?.validations.some((row) => row.active) ? 5000 : false });
-  async function verify() {
-    setBusy(true); setError("");
-    try {
-      const candidate = await createSkillCandidate(jobId, ids);
-      navigate(`/jira-agent?view=testing&candidate=${candidate.id}`);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
-    finally { setBusy(false); }
-  }
-  async function prepareUpdate(download = false) {
-    setBusy(true); setError("");
-    try { const item = await createSkillCandidate(jobId, ids); if (download) await downloadSkillPackage("candidates", item.id); else setCandidate(item.id); }
-    catch (failure) { setError(String(failure)); }
-    finally { setBusy(false); }
-  }
-  async function act() {
+  async function save() {
     setBusy(true); setError(""); setNotice("");
     try {
-      if (mode === "export") {
-        const data = await exportLearningBundle(jobId, ids);
-        const url = URL.createObjectURL(data);
-        const link = document.createElement("a"); link.href = url; link.download = "skill-proposals.zip"; link.click(); URL.revokeObjectURL(url);
-        setNotice("补丁包已下载，包含基线、修改和验证说明。");
-      }
-      if (mode === "publish") {
-        await publishLearningBundle(jobId, ids, commit, note); setSelected([]); setNotice("提交已登记；上传包任务不访问 Git 核验。");
-      }
-      if (mode === "validation") {
-        await linkLearningValidation(jobId, ids, suite, purpose, note); setNotice("已关联测试记录。");
-      }
-      if (mode === "deployment") {
-        await recordLearningDeployment(jobId, target, deploymentCommit, result, note); setNotice("已登记部署，同组相同提交的提案共享此记录。");
-      }
-      await onUpdate();
+      if (mode === "publish") await publishLearningBundle(jobId, ids, commit, note);
+      if (mode === "validation") await linkLearningValidation(jobId, ids, suite, purpose, note);
+      if (mode === "deployment") await recordLearningDeployment(jobId, target, commits.includes(commit) ? commit : commits[0], result, note);
+      setNotice("已登记"); await onUpdate();
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
   }
-  return <details className="jira-learning-handoff jira-learning-disclosure" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>更新与验证 <span className="muted">下载、独立测试和更新服务</span></summary>
-    {open && <div className="jira-learning-actions">
-      <details className="jira-learning-disclosure" onToggle={event => { if (!event.currentTarget.open) setMode("export"); }}>
-        <summary>登记外部操作</summary>
-        <p className="muted">仅用于网站外完成的提交、测试或部署。网站内的操作自动记录。</p>
-        <div className="jira-learning-tabs" role="tablist" aria-label="外部操作">
-          {[["publish", "登记提交"], ["validation", "关联验证"], ["deployment", "登记部署"]].map(([value, label]) => <button key={value} role="tab" aria-selected={mode === value} onClick={() => { setMode(value); setNotice(""); setError(""); }}>{label}</button>)}
-        </div>
-      </details>
-      <p className="muted">{mode === "export" ? "选择审核通过的提案，下载、验证或更新到分析服务。" : mode === "publish" ? "人工提交到正式 skill 仓库后，在此统一登记；内容不同需重新审核。" : mode === "deployment" ? "人工完成部署后，按提交和目标服务登记一次，同组相同提交的提案共享记录。" : "选择独立测试记录，用原案例和其他场景检查修改。测试结果不会送入本轮学习，也不会自动更新分析服务。"}</p>
-      {mode !== "deployment" && eligible.map((proposal) => <label className="jira-learning-checkbox" key={proposal.id}><input type="checkbox" checked={ids.includes(proposal.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, proposal.id] : selected.filter((id) => id !== proposal.id))} />{proposal.title} · 第 {proposal.version || 1} 版</label>)}
-      {mode !== "deployment" && !eligible.length && <p className="muted">暂无可选提案。</p>}
-      {candidate && <SkillUpdateDialog group={group} candidateId={candidate} onClose={() => { setCandidate(""); void onUpdate(); }} />}
-      {mode === "export" && <div className="actions"><button className="btn" disabled={busy || !ids.length} onClick={() => void prepareUpdate(true)}>下载候选 Skill</button><button className="btn" disabled={busy || !ids.length} onClick={() => void prepareUpdate()}>更新到分析服务</button><button className="btn" disabled={busy || !ids.length} onClick={() => void verify()}>验证修改</button><span className="muted">选择测试用例后，在独立项目中使用所选修改。</span></div>}
-      {mode === "publish" && <input aria-label="统一入库提交 SHA" placeholder="已提交的 SHA" value={commit} onChange={(event) => setCommit(event.target.value)} />}
-      {mode === "deployment" && <>
-        <label>入库版本<select aria-label="部署提交" value={deploymentCommit} onChange={(event) => setDeployedCommit(event.target.value)}>{!commits.length && <option value="">暂无已入库提交</option>}{commits.map((value) => <option key={value} value={value}>{value.slice(0, 12)}</option>)}</select></label>
-        <input aria-label="部署目标服务" value={target} onChange={(event) => setTarget(event.target.value)} placeholder="目标服务名称或地址" />
-        <select aria-label="部署结果" value={result} onChange={(event) => setResult(event.target.value)}><option value="succeeded">部署成功</option><option value="failed">部署失败</option></select>
-      </>}
-      {mode === "validation" && <>
-        <p className="muted">候选 skill 应在独立验证环境使用。系统核对测试保存的 skill 内容是否匹配所选修改；少量案例通过不能代表所有场景。</p>
-        <label>测试记录<select aria-label="关联测试记录" value={suite} onChange={(event) => setSuite(event.target.value)}><option value="">请选择</option>{suites.data?.suites.map((item) => <option key={item.id} value={item.id}>{item.created_at} · {item.total} 个用例 · {suiteSummary(item)}</option>)}</select></label>
-        {suites.isError && <p role="alert">读取测试记录失败：{String(suites.error)}</p>}
-        <select aria-label="验证用途" value={purpose} onChange={(event) => setPurpose(event.target.value)}><option value="original">原案例复测</option><option value="other">其他场景验证</option></select>
-      </>}
-      {mode !== "export" && <textarea aria-label="交付备注" value={note} onChange={(event) => setNote(event.target.value)} placeholder="验证情况或需要说明的限制（可选）" />}
-      {error && <p role="alert" className="jira-agent-warning">{error}</p>}{notice && <p role="status" className="jira-agent-ok">{notice}</p>}
-      <div className="actions"><button className="btn primary" disabled={busy || (mode === "deployment" ? !deploymentCommit || !target.trim() : !ids.length) || (mode === "publish" && !commit.trim()) || (mode === "validation" && !suite)} onClick={() => void act()}>{busy ? "处理中…" : mode === "export" ? "下载补丁包" : mode === "publish" ? "登记提交" : mode === "deployment" ? "登记部署结果" : "关联测试"}</button></div>
-      {mode === "deployment" && deployments.map((deployment) => <p key={deployment.id}><code>{deployment.commit_sha.slice(0, 12)}</code> · {deployment.target} · {deployment.result === "succeeded" ? "部署成功" : "部署失败"} · 人工登记 · {deployment.recorded_by} · {deployment.created_at} {deployment.note}</p>)}
-      {!!updates.length && <details className="jira-learning-disclosure"><summary>服务更新记录（{updates.length}）</summary>
-        {updates.map(update => <div key={update.id}><p>{update.target_name || "分析服务"} · {update.status === "succeeded" ? update.current ? "已更新" : "历史更新" : ({ updating: "更新中", failed: "更新失败", uncertain: "待核对" })[update.status]} · {update.created_by} · {update.created_at}</p>{update.error && <p className="jira-agent-warning">{update.error}</p>}</div>)}
-      </details>}
-      {records.isError && <p role="alert">读取验证记录失败：{String(records.error)}</p>}
-      {!!records.data?.validations.length && <div className="jira-learning-validations"><strong>验证记录</strong>{records.data.validations.map((row) => <div key={row.id}>
-        <a href={`?view=testing&tab=records&suite=${encodeURIComponent(row.suite_id)}`}>{row.purpose === "original" ? "原案例复测" : "其他场景验证"} · {row.created_at}</a>
-        <p>{Object.entries(row.counts).filter(([, count]) => count).map(([status, count]) => `${CURRENT_LABELS[status] || status} ${count}`).join(" · ") || "尚无结果"}</p>
-        <p className={row.matches && !row.superseded ? "muted" : "jira-agent-warning"}>{row.superseded ? "提案已有新版，此记录仅对应旧版。" : row.matches ? "测试保存的 skill 内容与所选修改一致。" : "测试 skill 未确认或与所选修改不同，不能据此确认修改有效。"}</p>
-        {row.note && <p>{row.note}</p>}
-        <details><summary>测试版本</summary>{row.tests.map((test) => <p key={test.case_id}>{test.case_id} · <code>{test.skill_sha256 || "未记录"}</code></p>)}</details>
-      </div>)}</div>}
-    </div>}
-  </details>;
+  return <details className="jira-learning-disclosure" onToggle={event => setOpen(event.currentTarget.open)}><summary>登记外部操作</summary>{open && <div className="jira-learning-actions">
+    <p className="muted">仅用于网站外完成的提交、测试或部署。</p>
+    <div className="jira-learning-tabs" role="tablist" aria-label="外部操作">{[["publish", "登记提交"], ["validation", "关联验证"], ["deployment", "登记部署"]].map(([value, label]) => <button key={value} role="tab" aria-selected={mode === value} onClick={() => { setMode(value); setError(""); setNotice(""); }}>{label}</button>)}</div>
+    {mode === "publish" && <input aria-label="统一入库提交 SHA" value={commit} onChange={event => setCommit(event.target.value)} placeholder="已提交的 SHA" />}
+    {mode === "deployment" && <><label>入库版本<select aria-label="部署提交" value={commits.includes(commit) ? commit : commits[0] || ""} onChange={event => setCommit(event.target.value)}>{!commits.length && <option value="">暂无已入库提交</option>}{commits.map(value => <option key={value} value={value}>{value.slice(0, 12)}</option>)}</select></label>
+      <input aria-label="部署目标服务" value={target} onChange={event => setTarget(event.target.value)} placeholder="目标服务名称或地址" /><select aria-label="部署结果" value={result} onChange={event => setResult(event.target.value)}><option value="succeeded">部署成功</option><option value="failed">部署失败</option></select></>}
+    {mode === "validation" && <><label>测试记录<select aria-label="关联测试记录" value={suite} onChange={event => setSuite(event.target.value)}><option value="">请选择</option>{suites.data?.suites.map(item => <option key={item.id} value={item.id}>{item.created_at} · {item.total} 个用例 · {suiteSummary(item)}</option>)}</select></label>
+      {suites.isError && <p role="alert">读取测试记录失败：{String(suites.error)}</p>}<select aria-label="验证用途" value={purpose} onChange={event => setPurpose(event.target.value)}><option value="original">原案例复测</option><option value="other">其他场景验证</option></select></>}
+    <textarea aria-label="交付备注" value={note} onChange={event => setNote(event.target.value)} placeholder="备注（可选）" />
+    <button className="btn" disabled={busy || (mode === "publish" ? !ids.length || !commit.trim() : mode === "validation" ? !suite : !target.trim() || !commits.length)} onClick={() => void save()}>{mode === "publish" ? "登记提交" : mode === "validation" ? "关联测试" : "登记部署结果"}</button>
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {mode === "deployment" && deployments.map(row => <p key={row.id}>{row.target} · {row.result === "succeeded" ? "部署成功" : "部署失败"} · 人工登记 · {row.created_at}{row.note && ` · ${row.note}`}</p>)}
+  </div>}</details>;
 }

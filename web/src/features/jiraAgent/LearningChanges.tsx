@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Markdown } from "../../components/Markdown";
 import type { LearningProposal } from "./jiraLearningApi";
 
-export function LearningChanges({ proposal }: { proposal: LearningProposal }) {
+export function LearningChanges({ proposal }: { proposal: Pick<LearningProposal, "id" | "files" | "patch_text" | "base_commit"> }) {
   const [selected, setSelected] = useState("");
   const [full, setFull] = useState(false);
   const files = proposal.files || [];
@@ -13,23 +13,17 @@ export function LearningChanges({ proposal }: { proposal: LearningProposal }) {
     : proposal.patch_text;
   const lines = patch.trimEnd().split("\n");
   const start = lines.findIndex(line => line.startsWith("@@"));
-  function download() {
-    const header = `# Skill proposal\n# Base: ${proposal.base_commit || "unknown"} (${proposal.repository_ref || ""})\n`;
-    const url = URL.createObjectURL(new Blob([header, proposal.patch_text], { type: "text/x-diff;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `${proposal.id}.patch`; link.click(); URL.revokeObjectURL(url);
-  }
   return <section className="learning-changes" aria-label="修改内容">
     <header className="learning-changes-heading">
       <div><h4>修改内容{files.length > 1 && <span className="muted"> · {files.length} 个文件</span>}</h4>
         <p className="muted" title={proposal.base_commit}>本次学习基线 → 修改后</p></div>
-      <button className="btn sm" onClick={download}>下载补丁</button>
     </header>
     <div className="learning-file-list" aria-label="修改文件">
       {files.length > 1 ? files.map(item => <button key={item.path} aria-pressed={file?.path === item.path} title={item.path}
         onClick={() => { setSelected(item.path); setFull(false); }}>
         <span className={`learning-file-kind ${item.previous_text === null ? "added" : ""}`}>{item.previous_text === null ? "新增" : "修改"}</span>
         <code>{item.path.replace(/^\.agents\/skills\//, "")}</code>
-      </button>) : <div className="learning-single-file"><span className={`learning-file-kind ${file?.previous_text === null ? "added" : ""}`}>{file?.previous_text === null ? "新增" : "修改"}</span><code title={file?.path || proposal.target_path}>{(file?.path || proposal.target_path || "文件修改").replace(/^\.agents\/skills\//, "")}</code></div>}
+      </button>) : <div className="learning-single-file"><span className={`learning-file-kind ${file?.previous_text === null ? "added" : ""}`}>{file?.previous_text === null ? "新增" : "修改"}</span><code title={file?.path}>{(file?.path || "文件修改").replace(/^\.agents\/skills\//, "")}</code></div>}
     </div>
     <div className="learning-file-toolbar">
       <div className="learning-view-switch" role="group" aria-label="文件内容">

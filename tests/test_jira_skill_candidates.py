@@ -51,11 +51,11 @@ def test_candidate_uses_committed_baseline_and_does_not_change_source(env):
 
 
 @pytest.mark.parametrize('bad', [[], ['missing'], ['same', 'same']])
-def test_candidate_requires_approved_current_proposals(env, bad):
+def test_candidate_requires_all_current_proposals(env, bad):
     _, _, conn = env
     job, proposal = stage(conn)
     with pytest.raises((ValueError, ApiError)):
-        candidates.create(RM, job['id'], bad or [proposal['id']])
+        candidates.create(RM, job['id'], bad)
 
 
 def test_legacy_repository_subdirectory_preserves_snapshot_and_patch_paths(env):
@@ -211,3 +211,130 @@ def test_opencode_candidate_reloads_only_its_project_and_uses_local_entry(native
     assert disposed == [workspace]
     assert (formal / 'AGENTS.md').read_text() == 'Production identity'
     assert (Path(workspace) / PREFIX / 'SKILL.md').read_text() == '# Candidate workflow'
+
+
+def add_point(conn, job, proposal, path, *, previous_id='', kind='skill_update'):
+    from app.domain import jira_learning as domain
+    snapshot = repository.snapshot(proposal['base_commit'], complete=True, source=sources.frozen(job))
+    item = {key: proposal[key] for key in ('title', 'summary', 'proposed_text', 'applicability', 'evidence_ids', 'limitations', 'validation')}
+    item.update(kind=kind, previous_id=previous_id, dependencies=[PREFIX+'SKILL.md'],
+                files=[] if kind == 'do_not_publish' else [{'path': path, 'updated_text': snapshot['files'][path] + '\nAnother verified condition.\n'}])
+    source = json.loads(Path(job['source_path']).read_text())
+    checked = domain.validate_proposals(json.dumps({'proposals':[item]}), source, snapshot['files'])
+    with transaction(conn):
+        learning.add_proposals(conn, job['id'], checked, turn_id=learning.list_turns(conn, job['id'])[0]['id'])
+    return learning.list_proposals(conn, job['id'])[-1]
+
+
+def test_pending_complete_version_can_test_but_update_requires_one_review(env):
+    from app.services import jira_skill_updates, jira_learning_handoff
+    root, _, conn = env
+    paths = [PREFIX+'references/one.md', PREFIX+'references/two.md']
+    commit(root, {path: '# Evidence\n' for path in paths})
+    job, first = stage(conn)
+    second, third = [add_point(conn, job, first, path) for path in paths]
+    view = candidates.describe(conn, job['id'])
+    assert len(view['files']) == 3 and not view['review']
+    with pytest.raises(ApiError, match='完整版本'):
+        candidates.create(RM, job['id'], [first['id']])
+    candidate = candidates.create(RM, job['id'], view['proposal_ids'], view['revision'])
+    candidates.check(conn, candidate, 'HPC')
+    with pytest.raises(ApiError, match='先审核'):
+        jira_skill_updates.selected(RM, 'HPC', candidate_id=candidate['id'])
+    approved = candidates.approve(RM, candidate['id'], '核对合并后的修改')
+    assert approved['review']['reviewer'] == 'rm'
+    assert all(learning.get_proposal(conn, p['id'])['status'] == 'approved' for p in (first,second,third))
+    assert jira_skill_updates.selected(RM, 'HPC', candidate_id=candidate['id'])['skill_sha256'] == candidate['skill_sha256']
+    # Reviewing again is idempotent and all downloads/tests refer to the same files.
+    candidates.approve(RM, candidate['id'])
+    assert all(len(learning.list_reviews(conn, p['id'])) == 1 for p in (first,second,third))
+    import io, zipfile
+    data = jira_learning_handoff.export(job['id'], view['proposal_ids'])
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        patch = archive.read('changes.patch').decode()
+    assert patch == view['patch_text']
+    subprocess.run(['git', 'apply', '--check', '-'], cwd=root, input=patch, text=True, check=True)
+    subprocess.run(['git', 'apply', '-'], cwd=root, input=patch, text=True, check=True)
+    pack = candidates.get(candidate['id'], include_pack=True)['pack']
+    for path in [PREFIX+'SKILL.md', *paths]:
+        assert (root/path).read_text() == pack['files'][path]
+
+
+def test_new_point_invalidates_old_preview_test_and_review_without_partial_approval(env):
+    root, _, conn = env
+    path = PREFIX+'references/one.md'
+    commit(root, {path: '# Conditions\n'})
+    job, first = stage(conn)
+    view = candidates.describe(conn, job['id'])
+    candidate = candidates.create(RM, job['id'], view['proposal_ids'], view['revision'])
+    second = add_point(conn, job, first, path)
+    with pytest.raises(ApiError, match='变化'):
+        candidates.create(RM, job['id'], [first['id'], second['id']], view['revision'])
+    with pytest.raises(ApiError, match='变化'):
+        candidates.approve(RM, candidate['id'])
+    with pytest.raises(ApiError, match='变化'):
+        candidates.check(conn, candidate, 'HPC')
+    assert all(p['status'] == 'pending' for p in learning.list_proposals(conn, job['id']))
+    assert not candidates.get(candidate['id'])['review']
+
+
+def test_withdrawn_point_is_removed_from_complete_package_and_review_does_not_carry_over(env):
+    root, _, conn = env
+    path = PREFIX+'references/one.md'
+    commit(root, {path: '# Conditions\n'})
+    job, first = stage(conn)
+    second = add_point(conn, job, first, path)
+    view = candidates.describe(conn, job['id'])
+    old = candidates.create(RM, job['id'], view['proposal_ids'])
+    candidates.approve(RM, old['id'])
+    add_point(conn, job, second, path, previous_id=second['id'], kind='do_not_publish')
+    revised = candidates.describe(conn, job['id'])
+    assert revised['proposal_ids'] == [first['id']] and not revised['review']
+    new = candidates.create(RM, job['id'], revised['proposal_ids'])
+    assert candidates.get(new['id'], include_pack=True)['pack']['files'][path] == '# Conditions\n'
+    with pytest.raises(ApiError, match='变化'):
+        candidates.check(conn, old, 'HPC', approved=True)
+
+
+def test_combined_file_conflict_is_visible_and_blocks_candidate(env):
+    root, _, conn = env
+    path = PREFIX+'references/one.md'
+    commit(root, {path: '# Conditions\n'})
+    job, first = stage(conn)
+    second = add_point(conn, job, first, path)
+    # An imported historical record can contain a duplicate file; never silently overwrite it.
+    conflicting = [dict(first['files'][0], updated_text='Conflicting text\n')]
+    with transaction(conn):
+        conn.execute('UPDATE jira_learning_proposals SET files_json=? WHERE id=?',(json.dumps(conflicting),second['id']))
+    view = candidates.describe(conn, job['id'])
+    assert '同一文件' in view['blocker'] and not view['files']
+    with pytest.raises(ApiError, match='同一文件'):
+        candidates.create(RM, job['id'], view['proposal_ids'])
+
+
+def test_learning_in_progress_blocks_review_and_candidate(env):
+    _, _, conn = env
+    job, proposal = stage(conn)
+    candidate = candidates.create(RM, job['id'], [proposal['id']])
+    with transaction(conn):
+        learning.update_job(conn, job['id'], status='running')
+    with pytest.raises(ApiError, match='仍在整理'):
+        candidates.approve(RM, candidate['id'])
+    with pytest.raises(ApiError, match='仍在整理'):
+        candidates.create(RM, job['id'], [proposal['id']])
+
+
+def test_old_candidate_table_preserves_snapshot_and_requires_whole_version_review(env):
+    from app.db.jira_agent_connection import init_jira_agent_db
+    _, _, conn = env
+    job, proposal = stage(conn)
+    candidate = candidates.create(RM, job['id'], [proposal['id']])
+    with transaction(conn):
+        conn.execute('ALTER TABLE jira_skill_candidates DROP COLUMN review_json')
+    init_jira_agent_db(conn)
+    init_jira_agent_db(conn)
+    restored = candidates.get(candidate['id'])
+    assert restored['skill_sha256'] == candidate['skill_sha256']
+    assert restored['review'] == {}
+    with pytest.raises(ApiError, match='先审核'):
+        candidates.check(conn, restored, 'HPC', approved=True)
