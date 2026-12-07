@@ -1,15 +1,16 @@
-"""Identity resolver — thin re-export from app.identity (canonical implementation).
+"""Identity resolver — thin re-export from app.core.identity (canonical implementation).
 
-Phase 0 provided an independent implementation here.  Phase 1 replaces it:
-all logic now lives in app/identity.py (the single canonical implementation).
+Phase 0 provided an independent implementation here.  Phase 1+ replaces it:
+all logic now lives in ``app.core.identity`` (the single canonical implementation).
 This module re-exports the public API so that any external code that imported
 from tools.identity_resolver continues to work unchanged.
 
-Import directly from app.identity in new code.
+Import directly from app.core.identity in new code.
 """
+
 from __future__ import annotations
 
-from app.identity import (  # noqa: F401
+from app.core.identity import (  # noqa: F401
     MANIFEST_BRANCH,
     MANIFEST_REPO_URL,
     RESOLVED_REPO_BASE,
