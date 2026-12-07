@@ -1,0 +1,41 @@
+* , *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0;
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 14px; line-height: 1.55;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, h4 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+[hidden] { display: none !important; }
+::selection { background: #1565c0; color: #fff; }
+
+/* App shell uses internal page scrolling (topbar + tabs are fixed flex rows,
+   .page is the scroll container). Definite #root height lets the master–detail
+   panes resolve their own 100%-height independent scroll areas. */
+#root { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+/* slim scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #c2cbdb transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-thumb { background: #ccd4e2; border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: #b3bdcf; background-clip: content-box; }
+
+
+.muted { color: var(--muted); }
+.small, .sm { font-size: 12px; }
+.hint { font-size: 12px; color: var(--muted); }
+.mono, .code, code { font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+code { background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; font-size: .88em; }
+
+.preserve {
+  white-space: pre-wrap;
+}
+.center {
+  text-align: center;
+}
+hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
