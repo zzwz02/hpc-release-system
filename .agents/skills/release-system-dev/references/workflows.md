@@ -6,12 +6,12 @@
 
 - App 的身份、CICD 配置、`cicd_status`、可选资料（官方名称、类型、Owner、文档字段、测试说明、社区、Sanity）都在 `apps` 表；没有按周期复制的 App 数据。
 - `entries` 是 App 在某个版本的报名，`UNIQUE(release_id, app_id)`；撤回后再报名复用原行并清空计划、交付和 QA 字段。
-- app_info 只来自仓库：`catalog_service.store_app_info()` 按最新已保存版本的 commit 判断是否更新，不按内容哈希去重；commit 不变时跳过保存，commit 变化时保存新版本，即使 JSON 内容相同也保存。单 App 手动更新会重新核对文件；全量同步仍在 HEAD 未变化时跳过读取。新版本必须在同一事务里交给 `cycle_service.on_app_info_version()`。不要加手工上传入口。
+- app_info 只来自仓库：`app/modules/release_lifecycle/apps/sync_service.py`（`catalog_service` / `sync_service`）按最新已保存版本的 commit 判断是否更新，不按内容哈希去重；commit 不变时跳过保存，commit 变化时保存新版本，即使 JSON 内容相同也保存。单 App 手动更新会重新核对文件；全量同步仍在 HEAD 未变化时跳过读取。新版本必须在同一事务里交给 `entries/service.py`（`on_app_info_version()`）。不要加手工上传入口。
 - `official_versions` 的最新未撤销行是 App 的当前正式版；解锁版本时撤销该版本写入的行，不删除。
 
 ## 阶段
 
-- 阶段只由 [phases.py](../../../../app/domain/phases.py) 的 `current_phase()` 计算，操作许可只查 `can()` / `require_can()`；不要在服务里比较日期。
+- 阶段只由 [phases.py](../../../../app/modules/release_lifecycle/cycles/domain/phases.py) 的 `current_phase()` 计算，操作许可只查 `can()` / `require_can()`；不要在服务里比较日期。
 - 报名截止前：报名、修改计划、增删测试项、编辑环境。截止后：测试范围只能删减，环境冻结。QA 截止后才能发布。发布后只读，只能解锁。
 - 基础镜像在发布前都可维护；被有效报名引用时不能删除。
 
@@ -24,7 +24,7 @@
 ## CICD
 
 - 启停申请只含 `status: {old, new}`，不能与配置修改混在一起；状态值小写 `running` / `stopped`。
-- 报名检查 `running` 和无未完成停止申请；提交停止申请检查 `cycle_service.has_open_signup()`；停止申请生效时再断言一次（不变量，不是业务分支）。三处检查与写入在同一事务。
+- 报名检查 `running` 和无未完成停止申请；提交停止申请检查 `cycles/crud_service.has_open_signup()`；停止申请生效时再断言一次（不变量，不是业务分支）。三处检查与写入在同一事务。
 - 新建申请不创建 App；`_apply_create()` 在生效时建 App、写 CICD 配置、回填申请的 `app_id`，提交后后台同步 app_info。
 - 报名、撤回、发布都不生成 CICD 申请；CICD 申请生效也不改报名。
 
@@ -40,7 +40,7 @@
 
 ## 迁移
 
-- 旧库（存在 `snapshots` 表）在 `init_db()` 时由 [monthly_migration.py](../../../../app/db/monthly_migration.py) 一次性转换；有未完成 CICD 申请时拒绝迁移。代码里不写兼容旧字段的分支。
+- 旧库（存在 `snapshots` 表）在初始化时由 `app/core/db/migrations.py` 调用 [legacy_monthly_snapshot.py](../../../../app/modules/release_lifecycle/schema/legacy_monthly_snapshot.py) 一次性转换；有未完成 CICD 申请时拒绝迁移。代码里不写兼容旧字段的分支。
 
 ## 优先覆盖的边界
 

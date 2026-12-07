@@ -9,7 +9,7 @@ A:
 
 我整理了一份具体的 Excel 提案，包含示例、固定字段、下拉枚举和关联统计。**里面全部是 DEMO 数据，用于讨论格式，尚未接入现有网站。**
 
-[HPC_QA_Report_Proposal.xlsx](docs/HPC_QA_Report_Proposal.xlsx)
+（原附件：`HPC_QA_Report_Proposal.xlsx`）
 
 ## 一、现有报告可以保留什么，需要改什么
 

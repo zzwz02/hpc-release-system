@@ -2,7 +2,7 @@
 
 用于管理 HPC / AI4Sci App 的每月统一发布：Owner 自主报名、Gerrit app_info 自动同步、QA 结论与交付镜像 digest、CICD 申请与交付，以及发布文档产物。当前运行入口是 `app/main.py`（FastAPI）和 `web/src/main.tsx`（React）。
 
-本文说明当前实现，规则以代码为准；拟建功能见 [发布流程改进建议](docs/release-process-roadmap.md)。仓库根的数据库可能是真实业务库，开发、测试和导出按下文隔离。
+本文说明当前实现，规则以代码为准。仓库根的数据库可能是真实业务库，开发、测试和导出按下文隔离。
 
 ## 从哪里开始
 
@@ -31,7 +31,7 @@ App 详情默认打开「基本信息和app_info」，顶部为官方名称、Ow
 
 app_info 同步成功与报名版本跟随分别显示：仓库新版本会正常保存；报名截止后扩大测试范围时，报名暂用原锁定版本，应用标题下持续提示「待 QA 审批」及扩大项。QA 拒绝后仍提示未获同意；已发布周期的历史版本差异不作此提醒。单 App 手动同步与报名截止前的 RM 全量同步共用这套规则；已取消每日自动同步，钉钉范围扩大通知需启用对应通知渠道。真实同步失败另以红色提示显示，切换详情 tab 后保留。
 
-其他页面：开发 WIKI，以及「AI助手」页签下的五个子页签 Jenkins 失败查询、CICD 助手（旧版 V1 只保留直达地址）、JIRA agent、周报、MCP，各有自己的地址与权限。完整导航见 [routeConfig.ts](web/src/routes/routeConfig.ts)。
+其他页面：开发 WIKI，以及「AI助手」页签下的五个子页签 Jenkins 失败查询、CICD 助手、JIRA agent、周报、MCP，各有自己的地址与权限。完整导航见 [routeConfig.ts](web/src/routes/routeConfig.ts)。
 
 ## 月度发布怎么运行
 
@@ -43,7 +43,7 @@ app_info 同步成功与报名版本跟随分别显示：仓库新版本会正�
 6. QA 填结论（四个取值沿用）、备注，并在启用 app_build 的各构建行按 `image:tag@digest` 填写完整交付镜像名（tag 和 digest 均必填），QA report 自动统计本周期 QA log 的 fail 项，按 App/GPU/测试项展示来源 QA comment 及具体 HPC/App 版本；QA 在各 App 卡片末尾填写独立的手工 QA comment，通过、未测试状态也保留备注。失败汇总不自动更改 App 的 QA 结论，所有 QA 状态的 comment 均为选填，允许留空，也可清空已保存的备注。保存时校验构建归属和 digest 格式，并用完整仓库路径和 digest 实时查询 Harbor：镜像必须存在，OS 和 CPU 架构均以实际 tags 校验，QA 填写的 tag 必须属于该 digest 的实际 tags，并且该条 tag 须匹配锁定 app_info 生成的完整构建 tag（含 OS、CPU 架构、版本及 Python/PyTorch 配置，允许 HPC 版本或 commit 以及末尾构建号）。release/dbg 按镜像名区分（分别为 `*-maca` / `*-maca-dbg`），须与所选构建一致，digest 也必须存在于该类型对应的仓库中。Python/PyTorch 标签须与所选构建完全一致，且必须在同一条实际 tag 中同时匹配，不能跨 tags 拼接。不使用 Harbor 的 architecture/os 元数据，逐项校验输入引用中自带的 tag；缺少可用 tags、平台不符或 Harbor 查询失败均报错，整批不保存。单次保存内对相同镜像去重查询，不跨请求缓存；网络查询在写事务之外，写入前重新检查 QA/镜像/锁定版本及发布状态，拒绝并发覆盖。重新提交的未指定构建旧镜像必须先改填到明确构建行；旧标量写接口不能新增或修改非空交付字段以绕过校验。发布冻结整组交付镜像。旧单镜像数据保留为「未指定构建」，可移除并改填到正确构建行，不根据 digest 猜测 OS/架构。
 7. QA 截止后 RM 发布：`qa_passed`、`has_issues`（备注进已知问题）记为已发布并写入正式版；`not_checked`、`cannot_release` 记为本期发布失败，App 保持原正式版。发布同时生成 final 文档并锁定；RM 可填写原因解锁更正，解锁会删除本期正式版记录、封存清单和 final 文档。
 
-QA report 已取消文件上传及页面上的旧日志 AI 分析入口，通过 `GET /api/qa/report?release_id=…` 一次读取页面状态、QA log 失败汇总、交付镜像展示和变更记录；首次打开可省略周期，由响应确定当前版本，不再额外读取 state 或逐 App 查询审计。失败汇总只读数据库，不访问 Harbor/Gerrit。以 qa_status=fail 为准；旧记录没有 qa_status 时仅用 qa_result 的 fail 文本补充，不凭数值或备注猜测性能回退。按唯一 app_id 和分支关联本期 App 卡片，保留实际测试的 App/HPC 版本；无法唯一关联或未在本期有效报名的记录单独展示，不隐藏。每个 App 的手填 comment 沿用 entries.qa_note，独立于 QA log 单行 qa_comment，随「保存 QA 状态」保存，任何 QA 状态均保留；保存时校验 revision，已发布周期只读。仅改 comment/结论时不重传或重验未改动的交付镜像。旧上传接口 `/api/qa/upload-log` 返回 410，引导上传 QA log；已有历史日志保留只读下载。 QA report 查看模式在同一响应的 `qa_report.delivery_images` 中将历史 image@digest 按锁定 app_info 的构建匹配 Harbor 实际 tag，显示 image:tag@digest；同请求去重并行查询 Harbor。已保存 tag 原样显示，缺少构建或查询失败明确提示；此查询不改写交付记录，编辑和保存仍使用 QA 输入的原值。QA report 的查看与编辑模式均列出报名锁定 app_info 的全部启用构建，未提供镜像的构建保留平台、release/dbg 及 Python/PyTorch 配置，并显示「未填写交付镜像」；空展示行不作为交付记录保存。每个 App 卡片正文首先显示 QA 状态，其后为默认折叠的 QA log 失败项，标题保留数量，点击展开详情。交付镜像也默认折叠，标题显示「已填写 / 应交付」构建数（如 `交付镜像（1/3）`），编辑时随草稿更新；未指定构建的旧镜像不计入已填写构建数。展示响应按 entry revision 核对，旧结果不覆盖新记录；页面、保存后的刷新和切换版本统一读取聚合接口；失败汇总与镜像解析的错误分别返回，某部分失败时保留其余结果及编辑草稿。
+QA report 已取消文件上传及页面上的旧日志 AI 分析入口，通过 `GET /api/qa/report?release_id=…` 一次读取页面状态、QA log 失败汇总、交付镜像展示和变更记录；首次打开可省略周期，由响应确定当前版本，不再额外读取 state 或逐 App 查询审计。失败汇总只读数据库，不访问 Harbor/Gerrit。以 qa_status=fail 为准；旧记录没有 qa_status 时仅用 qa_result 的 fail 文本补充，不凭数值或备注猜测性能回退。按唯一 app_id 和分支关联本期 App 卡片，保留实际测试的 App/HPC 版本；无法唯一关联或未在本期有效报名的记录单独展示，不隐藏。每个 App 的手填 comment 沿用 entries.qa_note，独立于 QA log 单行 qa_comment，随「保存 QA 状态」保存，任何 QA 状态均保留；保存时校验 revision，已发布周期只读。仅改 comment/结论时不重传或重验未改动的交付镜像。已有历史日志保留只读下载。 QA report 查看模式在同一响应的 `qa_report.delivery_images` 中将历史 image@digest 按锁定 app_info 的构建匹配 Harbor 实际 tag，显示 image:tag@digest；同请求去重并行查询 Harbor。已保存 tag 原样显示，缺少构建或查询失败明确提示；此查询不改写交付记录，编辑和保存仍使用 QA 输入的原值。QA report 的查看与编辑模式均列出报名锁定 app_info 的全部启用构建，未提供镜像的构建保留平台、release/dbg 及 Python/PyTorch 配置，并显示「未填写交付镜像」；空展示行不作为交付记录保存。每个 App 卡片正文首先显示 QA 状态，其后为默认折叠的 QA log 失败项，标题保留数量，点击展开详情。交付镜像也默认折叠，标题显示「已填写 / 应交付」构建数（如 `交付镜像（1/3）`），编辑时随草稿更新；未指定构建的旧镜像不计入已填写构建数。展示响应按 entry revision 核对，旧结果不覆盖新记录；页面、保存后的刷新和切换版本统一读取聚合接口；失败汇总与镜像解析的错误分别返回，某部分失败时保留其余结果及编辑草稿。
 
 QA 的测试命令、按镜像 digest 查询及 QA log 表格以 `app_id` 为首列，替代旧 `app_name`；上传须使用网站导出的 ID，按 ID、分支、HPC/App 版本、平台、GPU、Python/PyTorch 和测试项分别校验与保存。官方名称仅用于展示，不参与测试结果身份匹配；同名不同仓库的 App 不合并。本期发布 App、历史发布 App 列表及兼容性验证保留官方名称，单独增加 `app_id` 列。旧报告读取时结合已存 commit、镜像仓库、版本和分支识别 ID，不能唯一识别的保留并提示重新上传；不改原始文件或数据库。
 
@@ -67,7 +67,7 @@ flowchart LR
     D -->|RM 解锁更正| C
 ```
 
-阶段由 [phases.py](app/domain/phases.py) 按日期和发布标志计算，各阶段允许的操作也只在那里定义。
+阶段由 [phases.py](app/modules/release_lifecycle/cycles/domain/phases.py) 按日期和发布标志计算，各阶段允许的操作也只在那里定义。
 
 ## CICD 状态与发布参与
 
@@ -84,7 +84,7 @@ flowchart LR
 - 审批可立即应用，也可派发 SPD，等交付确认再应用。SPD 可以退回；RM 可以重新派发、直接生效，或填写原因后拒绝退回申请。配置编辑与启停入口在 App 工作台的 CICD tab。
 - Owner 进入 CICD 工作台时默认打开「近期申请」并勾选「只看我的」。近期申请的状态列同时显示审批状态，以及适用的待交付、已退回或已交付状态。
 
-实现入口：[cycle_service.py](app/services/cycle_service.py)、[catalog_service.py](app/services/catalog_service.py)、[cicd_service.py](app/services/cicd_service.py)、[identity.py](app/identity.py)。
+实现入口：[cycles/](app/modules/release_lifecycle/cycles/)、[apps/catalog_service.py](app/modules/release_lifecycle/apps/catalog_service.py)、[cicd/](app/modules/release_lifecycle/cicd/)、[identity.py](app/core/identity.py)。
 
 QA report 每个 App 的构建锁定状态显示在卡片顶部 QA 状态标签旁；「QA 状态」、下拉框和「锁定构建 / 解锁构建」按钮同行显示，锁定操作人和时间可悬停构建锁定标签查看。汇总标题右侧提供「全部解锁 / 全部锁定」，仅作用于当前版本全部有效报名 App，整批核对报名清单和锁定 revision 后在同一事务内保存；有并发变化时整批拒绝，不保存部分改动。每次批量操作仅写一条审计日志，显示实际变更的 App 数量，展开详情查看各 App 的原锁定状态和新状态；单 App 的变更记录也可查询到该批次中属于自己的明细。仅 QA / RM 可操作；编辑 QA 草稿时先保存或取消再改锁定状态。锁定以 `entries` 的 `(release_id, app_id)` 为范围：同一 App 在 `3.9.0` 锁定，不影响 `3.10.0`。默认未锁定，锁定只控制该版本的 CICD 构建，不更改 App 的全局 `cicd_status`、QA 结论、镜像或 app_info。撤回后重新报名保留该 App/版本的构建锁。最终发布在同一事务内将该周期全部报名记录（含发布失败和已撤回记录）上锁；发布失败时一起回滚。已发布周期禁止单独解锁构建，先由 RM 解锁周期更正，再由 QA / RM 按需解锁构建。数据库升级会为既有最终发布周期补齐构建锁。
 
@@ -110,7 +110,7 @@ WHERE e.app_id = :app_id AND e.release_id = :release_id;
 - 旧库升级新增可空清单列，清理已撤销、同周期重复及未锁定周期的旧正式版记录，保留每个 App/周期最新有效记录后移除撤销字段并建立唯一约束；不回填或伪造旧发布的封存时间。旧记录保留历史配置还原，缺少有效历史快照时明确提示；存在但版本不支持或损坏的清单报错，不静默重算。App 详情 `/api/apps/detail` 的 `official_versions[].test_manifest` 可读取各周期最终保留的完整清单。历史查询页面的 Harbor/Gerrit 镜像还原流程仍独立，统一发布详情页面留待后续。
 - 「最新正式版」统一按发布周期的 `release_date` 选择，同日再按周期创建时间及创建顺序确定先后，不按版本名字符串、正式版记录 ID 或重新发布时间排序。更正旧周期不会覆盖已有较新周期；最新周期解锁时回退到此前成功周期，重新发布后恢复。周期列表、App 发布历史、兼容性清单与旧迁移记录回查共用这一顺序。
 
-兼容性验证 CSV 可通过 `GET /api/lookup/latest-running/export` 下载，返回带 UTF-8 BOM 的 `compatibility.csv`。参数均可省略：`component`（如 `driver-sdk` 或 `torch 2.8 + py312`）、`arch`（`amd64` / `arm64`）、`os`、`chip`、`search`，对应页面的组件、CPU、OS、GPU 和关键词筛选，先筛选后合并。接口与页面共用 `shared/domain_metadata.json` 的 compatibility_table 列和 GPU 分组约定，不因组件分类重复导出；网页明细和 CSV 均使用完整的镜像 app_info commit id。网页测试命令明细和 CSV 末尾均显示每条命令对应的 `perf_golden` 和 `perf_unit`，按 QA 测试命令口径取自该测试配置。使用网站登录的 `hpc_session` Cookie，RM、QA、Owner 可访问；每次调用实时解析当前清单。旧 `/api/dependencies/compat.csv` 使用旧组件依赖清单口径，保留兼容；当前兼容性验证页面使用上述新接口。
+兼容性验证 CSV 可通过 `GET /api/lookup/latest-running/export` 下载，返回带 UTF-8 BOM 的 `compatibility.csv`。参数均可省略：`component`（如 `driver-sdk` 或 `torch 2.8 + py312`）、`arch`（`amd64` / `arm64`）、`os`、`chip`、`search`，对应页面的组件、CPU、OS、GPU 和关键词筛选，先筛选后合并。接口与页面共用 `shared/domain_metadata.json` 的 compatibility_table 列和 GPU 分组约定，不因组件分类重复导出；网页明细和 CSV 均使用完整的镜像 app_info commit id。网页测试命令明细和 CSV 末尾均显示每条命令对应的 `perf_golden` 和 `perf_unit`，按 QA 测试命令口径取自该测试配置。使用网站登录的 `hpc_session` Cookie，RM、QA、Owner 可访问；每次调用实时解析当前清单。
 
 ```bash
 curl --fail --get -b cookies.txt \
@@ -121,16 +121,16 @@ curl --fail --get -b cookies.txt \
   "$SITE_URL/api/lookup/latest-running/export" -o compatibility.csv
 ```
 
-- 「开发态依赖」作为兼容性验证页的次级参考入口，仅纳入 CICD 运行中且曾报名的 App（含撤回报名），列出最新 app_info 的依赖、版本与 commit，不提供正式版镜像、命令或测试清单导出。切换入口重置筛选；显式刷新，不新增自动轮询。合并页面共用 `GET /api/lookup/latest-running` 的基线数据，原 `/api/dependencies` 正式版查询及 CSV 接口保留兼容。
+- 「开发态依赖」作为兼容性验证页的次级参考入口，仅纳入 CICD 运行中且曾报名的 App（含撤回报名），列出最新 app_info 的依赖、版本与 commit，不提供正式版镜像、命令或测试清单导出。切换入口重置筛选；显式刷新，不新增自动轮询。页面使用 `GET /api/qa/lookup/latest-running` 与 `GET /api/apps/dependencies?source=development`。
 
-- 「QA → 历史查询」默认展示「发布app列表」，下拉菜单仅列已发布并锁定的版本，默认最新版本。选中后自动列出该版本发布成功的 App、当期 App 版本、包含 digest 的完整交付镜像名、QA 结论和备注；可按 App、镜像或 QA 结果筛选。历史记录缺少完整镜像信息时明确标注，已停止维护的 App 仍保留在历史发布列表。解锁的版本不再提供查询，重新发布后按更正结果展示。「按 App」界面已移除，旧接口保留兼容。
+- 「QA → 历史查询」默认展示「发布app列表」，下拉菜单仅列已发布并锁定的版本，默认最新版本。选中后自动列出该版本发布成功的 App、当期 App 版本、包含 digest 的完整交付镜像名、QA 结论和备注；可按 App、镜像或 QA 结果筛选。历史记录缺少完整镜像信息时明确标注，已停止维护的 App 仍保留在历史发布列表。解锁的版本不再提供查询，重新发布后按更正结果展示。「按 App」界面与旧 `/api/lookup/{app,digest}` 接口已移除。
 - 历史查询的「按镜像 digest」始终从 Harbor tags、必要时固定 manifest 归档及 Gerrit 实时还原，规则见前述 QA 流程；兼容性验证复用同一公共批量解析链路，不访问 CI 数据库。发布详情及历史封存记录继续保留发布时依据。
 
 测试范围按 `测试项 → supported_chip 的构建别名 → app_build` 连接，展示 OS、CPU 架构和各平台的芯片；测试声明与构建声明的芯片取交集，禁用构建、未引用的平台及不匹配的芯片不生成命令。App 详情、QA 测试范围、测试命令表/导出和历史镜像查询共用该规则。界面中的 CPU 架构简写为 x86/ARM，不附加构建别名和架构括号；QA 测试命令表/CSV 使用上述版本查询与统一列格式，构建与平台仍按 app_info 的引用关系展开。历史镜像查询展示该镜像匹配构建的 X86/ARM 芯片总览。报名截止后，即使测试名、芯片名不变，为已有测试新增 OS/架构/构建配置上的芯片组合，也需 QA 同意后才跟进。
 
 QA 内容区的七个平级页签为「QA report」「本期发布app」「测试命令」「QA log」「开发者社区产物」「历史查询」「兼容性验证」；历史查询和兼容性验证向 RM、Owner、QA 开放。
 
-旧的按周期快照数据由一次性迁移（[monthly_migration.py](app/db/monthly_migration.py)）转换：只有最近一个已锁定版本写入正式版；迁移前须在旧网站处理完所有未完成的 CICD 申请。
+旧的按周期快照数据由一次性迁移（[legacy_monthly_snapshot.py](app/modules/release_lifecycle/schema/legacy_monthly_snapshot.py)，经 [migrations.py](app/core/db/migrations.py) 调用）转换：只有最近一个已锁定版本写入正式版；迁移前须在旧网站处理完所有未完成的 CICD 申请。
 
 ## JIRA agent（数字员工）
 
@@ -146,7 +146,7 @@ JIRA agent 是按组配置的数字员工，第一阶段处理 HPC 组的 Bug �
 
 RM 可在新建对话时选择服务商（例如 OpenAI / DeepSeek / MetaX）、模型和 effort；**同一对话固定服务商，切换服务商必须新建对话**。续办允许调整同一服务商的模型和 effort，排队或运行中不可修改。默认仍使用 B 的默认服务商；默认模型从 app-server 获取，额外服务商从组配置 `MODEL_CATALOGS` 指定的 B 侧模型目录读取，Key 仅保留在 B。MetaX 的 Codex 配置、模型目录和测试限制见 [部署说明](docs/jira-agent.md#metax-自建模型网关)。模型和 effort 在对话内持续保留，新建对话恢复默认。分析结果不自动发布；用户在评论框点击“发送到 JIRA”，编辑正文并选择本轮产物后确认发送，编辑历史可查，已发送轮次禁止重复发送。每轮产物在可展开的回收状态栏中预览和打包下载。
 
-实现入口：[jira_agent_service.py](app/services/jira_agent_service.py)（交单与对话规则）、[jira_agent_runner.py](app/services/jira_agent_runner.py)（排队与执行）、[codex_app_server.py](app/integrations/codex_app_server.py)（通用 Codex 协议客户端）、[jira_agent.py](app/domain/jira_agent.py)（结论 schema、提示词、评论格式）、[JiraAgentPage.tsx](web/src/features/jiraAgent/JiraAgentPage.tsx)，B 侧知识包与启动脚本在 [deploy/jira-agent/](deploy/jira-agent/)。
+实现入口：[conversation_service.py](app/modules/jira_agent/conversations/conversation_service.py)（交单与对话规则）、[runner/service.py](app/modules/jira_agent/conversations/runner/service.py)（排队与执行）、[codex_app_server.py](app/integrations/agent_runtime/codex_app_server.py)（通用 Codex 协议客户端）、[conversations/domain/](app/modules/jira_agent/conversations/domain/)（结论 schema、提示词、评论格式）、[JiraAgentPage.tsx](web/src/features/jiraAgent/JiraAgentPage.tsx)，B 侧知识包与启动脚本在 [deploy/jira-agent/](deploy/jira-agent/)。
 
 AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCode 迁移说明](docs/jira-agent-opencode.md)。支持 RM 在新建任务时选择 Codex / OpenCode，再选择对应服务商和模型；公司 `litellm` 显示为 MetaX LLM。通过独立执行 profile 配置两种服务，`EXECUTOR_BACKEND` 指定默认值，历史对话保留原后端。配置和行为见 [执行后端切换说明](docs/jira-agent-executors.md)。启用前需验证平台后台认证及执行机连接；知识学习服务保持独立。
 
@@ -158,13 +158,13 @@ AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCod
 
 自动周报由 RM 选择 JIRA 组（默认 `pde_hpc`）、统计起止时间和周五的报告日期后发起。默认窗口为上周五 12:00 至本周六 00:00，周六前终点取当前时间，均按北京时间；单次最多 31 天。服务端使用 `[jira]` 查询本组相关工单、分页补齐评论和变更、沿 parent 补 Epic、读取 PHS Epic 与关联单，跳过只有排序等非实质变化的工单。窗口终点不含；终点之后编辑过的评论无法还原历史正文，跳过并在交付说明提示。没有实质更新时不生成空周报。
 
-自动周报的模型调用全部经过统一 `llm.ask_json()`，每次现读 `release_system.conf` 的 `[llm]`，不依赖 Codex app-server 或本地令牌文件。流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考从 `jira-weekly-report` 移植至 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
+自动周报的模型调用全部经过统一 `llm.ask_json()`，每次现读 `release_system.conf` 的 `[llm]`，不依赖 Codex app-server 或本地令牌文件。流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考已内置于 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
 
 窗口内的附件在内存中读取：PDF、docx/pptx/xlsx、文本和图片，每件最多 10 MB，每任务最多下载 100 MB；PDF 最多 80 页、Excel 最多 2000 行/60 列，Office 解压内容受预算限制。图片每单最多最近 6 张，使用同一 `[llm]` 模型读取，需要该模型支持图片输入。单张识别最多 30 秒、仅尝试一次；首次超时、拒绝或格式错误后，本次任务停用后续图片识别，继续处理文本，逐件记录未识别附件。超预算、不支持、扫描 PDF 没有文本、图片识别失败等情况会写进交付说明，不猜测附件内容。资料过长会分段提炼；提炼总量超过预算时明确失败，要求缩小统计范围。
 
 生成前先进行一次最多 15 秒的文本模型连接检查，失败即停止，不先拉取全部 JIRA。统一 LLM 层关闭 SDK 隐式重试，连接等待最多 10 秒，外部模型地址（包括 DeepSeek）按 `[proxy]` 配置连接，有配置则走代理，留空或省略则直连；单次调用另有总时限（流式心跳不能无限延长），确定的 400/401/403/404/422 不自动重试。任务在后台运行，通过 NDJSON 流显示阶段、工单号、附件文件名和 LLM 用量；刷新或离开后可重新接续，可中止。按报告日期所在的 ISO 周每周只保留一份（报告日期固定为该周周五，不按 JIRA 组另建副本），同周不允许同时生成。重复生成全部成功后，在同一事务中覆盖该周正文、交付说明、来源与用量，保留记录 ID 并递增 revision。失败或中止不保存任何未完成周报，也不改动该周已有结果；其他周历史记录保留。RM 可编辑正文/交付说明，保存有 revision 冲突校验；下一期参考保存后的正文。RM、Owner 可看历史与下载 `周报_<周五>_简洁版.md`（含交付说明），生成、编辑、中止需要现有 `weekly-report.run` 能力。JIRA 全程只读，不定时运行或自动发送。
 
-自动周报入口为 `app/api/routers/auto_weekly_report.py`、`app/services/auto_weekly_report_service.py` 和 `web/src/features/weeklyReport/AutoWeeklyReportPane.tsx`；结果、来源摘要、独立评审及用量存于 `auto_weekly_reports`，运行中任务仍在单进程内。
+自动周报入口为 `app/modules/ai_tools/weekly_report/auto_router.py`、`app/modules/ai_tools/weekly_report/auto_service.py` 和 `web/src/features/weeklyReport/AutoWeeklyReportPane.tsx`；结果、来源摘要、独立评审及用量存于 `auto_weekly_reports`，运行中任务仍在单进程内（由 `AppContext` 管理）。
 
 RM 每周上传 PDE HPC Project Plan 周报（.xlsx，每人一页，A 列日期、B 列周报），网站给出每人的周报与 JIRA 问题清单，按 ISO 周留档，可导出 Markdown / CSV。规则沿用原本地脚本 `weekly_report_jira_check.py`：
 
@@ -188,7 +188,7 @@ RM 每周上传 PDE HPC Project Plan 周报（.xlsx，每人一页，A 列日期
 - 网站对 JIRA 只读（GET issue），不评论、不改单，也不自动通知任何人。
 - RM 和 Owner 能看各周结果；上传、分析和成员管理需要 `weekly-report.run` 能力（RM）。
 
-实现入口：[weekly_report.py](app/domain/weekly_report.py)（解析、日期规则、问题判定）、[weekly_report_prompts.py](app/domain/weekly_report_prompts.py)（两个 prompt）、[weekly_report_service.py](app/services/weekly_report_service.py)（一次检查、入库、导出）、[weekly_report_jobs.py](app/services/weekly_report_jobs.py)（内存中的上传与后台作业）、[WeeklyReportPage.tsx](web/src/features/weeklyReport/WeeklyReportPage.tsx)。没有单独的配置节：JIRA 用 `[jira]`，大模型用 `[llm]`；JIRA 更新窗口默认 192 小时，在上传周报后的分析窗口里可改。
+实现入口：[weekly_report.py](app/modules/ai_tools/weekly_report/domain/weekly_report.py)（解析、日期规则、问题判定）、[prompts.py](app/modules/ai_tools/weekly_report/domain/prompts.py)（两个 prompt）、[check_service.py](app/modules/ai_tools/weekly_report/check_service.py)（一次检查、入库、导出）、[jobs.py](app/modules/ai_tools/weekly_report/jobs.py)（上传缓存与后台作业）、[WeeklyReportPage.tsx](web/src/features/weeklyReport/WeeklyReportPage.tsx)。没有单独的配置节：JIRA 用 `[jira]`，大模型用 `[llm]`；JIRA 更新窗口默认 192 小时，在上传周报后的分析窗口里可改。
 
 ## MCP（AI助手 → MCP）
 
@@ -259,7 +259,7 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 
 - `jira_search` 每次请求 Jira 一页，`max_results` 默认为 50，可指定更小的页大小。`start_at` 从 0 开始。结果显示匹配总数和本页范围，有后续结果时用相同 `query` 和 `max_results`，传入提示的下一页 `start_at`。下一页起点根据 Jira 实际返回条数计算。
 - 确认等待期间每 15 秒发送 SSE 注释保活，并用 `X-Accel-Buffering: no` 禁用代理缓冲，避免等待用户确认时连接空闲断开、客户端只收到 `Transport closed`。未勾选确认、拒绝、取消和超时均通过工具错误返回具体原因及 `structuredContent`（`status=not_executed`、`reason`、`retryable=false`），要求 agent 告知用户，不自动重试或替用户确认；再次尝试须由用户明确发起。确认失败日志保留目标工单号。真正的网络故障仍可能导致结果无法送达，不能仅凭断线判断 JIRA 是否已写入。
-- 写操作的用户确认：服务端统一按 `read_only=False` 且 `destructive=True` 要求用户确认。客户端支持 MCP form elicitation 时，`tools/call` 以 SSE 发出 `elicitation/create`（300 秒超时）。服务端须收到 `action=accept` 和布尔值 `confirm=true`，并通过本次评论的域账号核验。评论先通过与网站 JIRA agent 共用的 `app/domain/jira_format.py` 处理格式（当前为 JIRA wiki 行内代码间距修正，保留代码块，不做通用 Markdown 转换）。客户端调用前先在对话中展示拟发送的完整评论。弹窗对短评论展示全文，长评论展示最多 240 字符、6 行的摘要并标明截断。发布使用完整正文和 token 所属账号的署名。空正文和超长内容在弹窗前拒绝。`jira_upload_attachment` 直接返回上传命令，在签发票据和上传时校验权限。新日志的 `extra_json.confirm` 包括 `approved`、`not_confirmed`、`client_cannot_confirm`、`username_mismatch`、`decline`、`cancel`、`timeout`。待确认请求存在进程内，须单 worker。所有写操作需要有效、未结束且属于当前 token 的会话，须单独调用。确认回复绑定发起 token 和会话，提交前再次核验 token 与当前角色。
+- 写操作的用户确认：服务端统一按 `read_only=False` 且 `destructive=True` 要求用户确认。客户端支持 MCP form elicitation 时，`tools/call` 以 SSE 发出 `elicitation/create`（300 秒超时）。服务端须收到 `action=accept` 和布尔值 `confirm=true`，并通过本次评论的域账号核验。评论先通过与网站 JIRA agent 共用的 `app/integrations/jira/formatting.py` 处理格式（当前为 JIRA wiki 行内代码间距修正，保留代码块，不做通用 Markdown 转换）。客户端调用前先在对话中展示拟发送的完整评论。弹窗对短评论展示全文，长评论展示最多 240 字符、6 行的摘要并标明截断。发布使用完整正文和 token 所属账号的署名。空正文和超长内容在弹窗前拒绝。`jira_upload_attachment` 直接返回上传命令，在签发票据和上传时校验权限。新日志的 `extra_json.confirm` 包括 `approved`、`not_confirmed`、`client_cannot_confirm`、`username_mismatch`、`decline`、`cancel`、`timeout`。待确认请求存在进程内，须单 worker。所有写操作需要有效、未结束且属于当前 token 的会话，须单独调用。确认回复绑定发起 token 和会话，提交前再次核验 token 与当前角色。
 - 其他 harness 的配置文档链接和「能否弹确认」的核实结果维护在 [mcp_harnesses.json](shared/mcp_harnesses.json)（`confirm` 为 form/none/unknown），页面「手动配置」和脚本的配置/输出结果共用这份列表，对不支持的标注「不推荐」。
 - Codex 没有发布确认弹窗时，检查当前会话实际生效的审批策略：客户端声明支持 form elicitation 不保证策略允许显示。`approval_policy = "never"` 可能在显示前自动拒绝输入表单；服务端收到 `decline` / `cancel` 不能判断用户是否看到了弹窗，返回信息会说明这一点，Codex 客户端返回拒绝或取消时提示「客户端拒绝或取消，未执行。可能是用户拒绝，也可能是codex设置了Full Access模式。如果是后者，请改为Approve for me，或手动评论。」可在执行端 `~/.codex/config.toml`（设置 CODEX_HOME 时使用该目录）的顶层、所有表头之前替换审批键为 `approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_elicitations = true } }`，保留原 `sandbox_mode`；需要完全访问时可配 `sandbox_mode = "danger-full-access"`。重启后开新会话，避免命令行 `--yolo`、profile、项目配置或客户端“完全访问”预设覆盖回 `never`；不支持细粒度策略的客户端可用 `on-request`。见 [Codex 官方配置参考](https://developers.openai.com/codex/config-reference/)。接入页和脚本给出指引，不自动修改用户审批/沙箱策略；服务端发布更新无需用户重新安装脚本或重发 token，客户端审批策略须在执行端配置。
 - MCP 使用 `Authorization: Bearer rsmcp_...` 校验个人 token，`initialize` 绑定账号并建立 MCP 会话。JIRA 读取直接以个人 token 所属的 LDAP 域账号核验浏览权限。本地账号需要先用域账号登录发布系统并配置对应的 token。
@@ -269,9 +269,9 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 - 工具：`jira_search`、`jira_pull_issue`（默认只查询并返回工单字段、状态、描述、评论和附件列表，直接回答用户，不创建本地文件或下载附件；仅在用户明确要求下载/保存时传 `save_to_local=true`，才返回 issue.md 保存指引和附件下载命令。保存目录优先使用 `target_dir`，未指定时为 `jira/<KEY>/`，`include_attachments=false` 可只保存正文；查询模式下即使传了目录或附件选项也不签发下载票据。附件链接 30 分钟内有效，票据存在进程内，所以网站须保持单 worker）、`jira_add_comment`（有工单浏览权限的当前经办人、RM 或具备全部工单写入权限的 Guest 可用，每次发布均验证域账号并确认发送，不受 JIRA agent 的 cybersecurity risk 锁限制，也不解除该锁；以 `[jira]` 账号发出，正文末尾注明网站用户，发布来源统一为“通过发布系统 MCP 发布”）、`jira_upload_attachment`（沿用评论的工单写入范围，不受 JIRA agent 风险锁限制，也不解除该锁；MCP 读不到本机文件，所以返回一次性的 `curl --data-binary @文件 PUT /api/mcp/uploads/<票据>` 命令，由客户端执行，上传时再核对一次权限，单文件 50 MB，成功一次即失效、失败可重试，记为 `upload` 日志）。
 - 评论和上传附件无需先调用 `jira_pull_issue`：已知工单编号且评论所需信息齐全时，按格式规范准备并展示正文后直接调用 `jira_add_comment`；已知工单编号和本地文件路径时，直接调用 `jira_upload_attachment` 并执行返回的上传命令。工单存在性和写权限由服务端实时检查，仅在任务需要补充工单上下文、历史评论或查找已有附件时才拉取。此调用策略通过服务端 instructions 和工具描述下发；发布后，客户端正常重连并重新获取 instructions 和工具列表即可获得，无需重新安装接入脚本，已缓存描述的会话需刷新连接。
 - Jenkins 站点默认权限（仅 MCP）：PDE（`https://jenkins-pde.sh.metax-internal.com/`）沿用 `jenkins_*` 五个工具，允许现有非 Guest MCP 角色（RM、Owner、QA、SPD）或属于 `dl.pde_` 开头域组的用户。CICD（`https://cicd.sh.metax-internal.com/`）提供 `cicd_jenkins_list_jobs`、`cicd_jenkins_list_builds`、`cicd_jenkins_get_build_errors`，允许 RM 或属于 `dl.sw_` 开头域组的用户。RM 拥有全部 Jenkins 站点权限（包括后续接入的站点），不依赖 LDAP 查询；其他角色按对应站点的角色和域组规则授权。匹配 LDAP `memberOf` 的组 CN，忽略大小写；只使用直接成员关系，不展开嵌套组。仅 LDAP 账号可获得域组授权，本地同名账号不继承。每次工具列表、调用和网站工具说明查询实时读取 LDAP，不依赖历史登录审计；LDAP 故障时拒绝依赖域组的权限并返回提示，PDE 的已有角色授权仍可用。Guest 的 JIRA 项目和写入限制不随 Jenkins 授权改变。静态规则位于 `shared/access_control.json` 的 `capabilities` 和 `ldap_group_grants`。现有客户端连接和 token 可继续使用；工具列表缓存由客户端正常重新发现或重连刷新，实际调用始终按当前权限检查。
-- Jenkins 配置：每个站点独立一节，PDE 为 `[jenkins_pde]`，CICD 为 `[jenkins_cicd]`，统一使用 `BASE_URL`、`USERNAME`、`API_TOKEN`、`TIMEOUT_SECONDS`。`[cicd_agent]` 只配置失败诊断后端，不与 Jenkins 实例混用。旧 PDE 的 `[cicd_agent] JENKINS_*` 仍兼容，但仅在 `[jenkins_pde]` 整节不存在时读取；新节存在时任何缺项均直接报错，不从旧配置补值。账号名可与 PDE 相同，但必须填写 CICD 自己的 API Token，不回退复用 PDE Token；修改配置后下次调用即时生效。三个 CICD 工具支持与 PDE 对应工具相同的目录、日期、分页、JUnit、JSON 归档和日志/case 查询功能，不查询 PDE 的失败诊断记录。两站点工具各自只接受本配置站点的地址，全部只读，不触发构建。
+- Jenkins 配置：每个站点独立一节，PDE 为 `[jenkins:pde]`，CICD 为 `[jenkins:cicd]`，统一使用 `BASE_URL`、`USERNAME`、`API_TOKEN`、`TIMEOUT_SECONDS`。`[cicd_agent]` 只配置失败诊断后端，不与 Jenkins 实例混用。旧节名 `[jenkins_pde]` / `[jenkins_cicd]` 及 `[cicd_agent] JENKINS_*` 会被严格配置校验拒绝并提示迁移命令。账号名可与 PDE 相同，但必须填写 CICD 自己的 API Token，不回退复用 PDE Token；修改配置后下次调用即时生效。三个 CICD 工具支持与 PDE 对应工具相同的目录、日期、分页、JUnit、JSON 归档和日志/case 查询功能，不查询 PDE 的失败诊断记录。两站点工具各自只接受本配置站点的地址，全部只读，不触发构建。
 - Jenkins 失败查询：`jenkins_search_failures` 支持日期、关键词、任务、应用、责任人、阶段、芯片等筛选与分页（默认每页 20，最多 100）；`jenkins_get_failure` 按记录 ID 返回后端保存的完整详情，包括已有的错误原因、关键错误片段、处理建议、责任变更历史及测试汇总。缺失字段不代表已诊断成功，也不等同于完整 console 日志。复用 `[cicd_agent]` 配置，使用上述 PDE Jenkins 的 MCP 站点权限，回收站仅 RM 可读；均为只读工具，不触发表单确认、不重跑构建。无需更新客户端脚本，客户端重新发现工具后即可使用。
-- Jenkins 原始错误：`jenkins_get_build_errors` 接受失败记录中的 `build_url`，默认读取构建信息和失败 JUnit case 的错误详情、堆栈及标准输出；`source=console` 按 `next_start` 分段读取原始控制台日志，`has_more` 表示仍有未读内容，`building` 仅表示构建仍在运行。`source=artifact` 配合 `artifact_path` 可读取构建归档列表中的自定义 JSON 测试报告。未发布测试报告时明确标记缺失，不宣称测试通过，也不把构建 SUCCESS 当作所有 case 通过。PDE 凭据配置在 `[jenkins_pde]` 的 `BASE_URL`、`USERNAME`、`API_TOKEN`、`TIMEOUT_SECONDS`，每次调用现读；只允许配置的 Jenkins 构建地址，禁止跟随重定向，仅发 GET；TLS 使用系统受信 CA，支持已安装内部 CA 的部署环境。
+- Jenkins 原始错误：`jenkins_get_build_errors` 接受失败记录中的 `build_url`，默认读取构建信息和失败 JUnit case 的错误详情、堆栈及标准输出；`source=console` 按 `next_start` 分段读取原始控制台日志，`has_more` 表示仍有未读内容，`building` 仅表示构建仍在运行。`source=artifact` 配合 `artifact_path` 可读取构建归档列表中的自定义 JSON 测试报告。未发布测试报告时明确标记缺失，不宣称测试通过，也不把构建 SUCCESS 当作所有 case 通过。PDE 凭据配置在 `[jenkins:pde]` 的 `BASE_URL`、`USERNAME`、`API_TOKEN`、`TIMEOUT_SECONDS`，每次调用现读；只允许配置的 Jenkins 构建地址，禁止跟随重定向，仅发 GET；TLS 使用系统受信 CA，支持已安装内部 CA 的部署环境。
 - 附件阅读：`jira_read_attachment(issue_key, attachment_id)` 核对权限与附件归属后，仅在内存中处理，不创建附件文件或自动下载到客户端。单件读取上限 2 MiB。文本默认识别 UTF-8 / 带 BOM 的 UTF-16，可指定 GB18030；每页最多 500 行 / 24000 字符，用 `next_start_line`、`next_start_column` 和 `expected_sha256` 续读。PNG/JPEG/WebP/GIF/BMP 图片每次返回一张原生 MCP `image` 内容块，原始图片字节完整保留，不在服务端缩放、压缩、转码、铺背景或移除动画帧，仍受单件 2 MiB 读取上限限制；元信息记录原图尺寸、字节数及帧数。客户端和模型可能自行缩放、只读取部分动画帧或拒绝超限/不支持的图片。客户端需支持图片输入，且仍可能在会话记录中保存 Base64，因此不保证客户端完全不落盘。PDF、Office、压缩包等暂未支持解析的二进制格式返回 `status=needs_user_action`、文件元信息和 `suggested_question`，明确正文未读取；LLM 应询问用户是否允许下载到本地解析，并说明会保存文件，取得同意后才走下载流程；不得把原始二进制 Base64 当文本交给模型。编码失败的潜在文本会提示按 `retry_encoding` 重试。附件正文/图片数据不写入网站调用日志，仅记录参数、摘要和处理元信息。
 - Jenkins 直接发现：`jenkins_list_jobs` 支持任务名称过滤、目录和分页；`jenkins_list_builds` 返回任务构建及链接，日期为北京时间的构建启动日期（首尾日均包含）。这两个工具直接访问 Jenkins，不依赖 CICD Agent。过滤应用于当前扫描页，空结果仍可能有 `next_offset`；目录通过 `parent_url` 逐层查询，不做无限递归。保留所有构建状态，不能据 SUCCESS 判定 case 全部通过。
 - 按 case 取证：现有 `jenkins_get_build_errors` 增加 `case_name`，结合 JUnit、自定义 `cicd-test-results/*.json` 和日志返回指定 case 的结果、错误上下文、来源位置。单次最多扫描 1 MiB 日志、10 份自定义报告；`console.has_more` 为真时用 `console.next_start` 继续，可改 `source=console` 避免重复拉取报告。未找到仅代表当前扫描范围内未定位；纯文本提及和明确 case 起始标记分开标注，并行日志仍可能交错。原始日志分页读取保留。
@@ -279,7 +279,7 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 - HPC 专家方法：`skill_load`（只读，所有可用 MCP 的角色都能调）把 skill 的方法正文下发给客户端，先给主方法，`page=build|diagnosis` 按需再取参考页；当前提供 `cu-bridge` 和 `jira-format`；后者直接读取已有 `jira-issue-manager` skill 的 `references/jira-format.md`，仅含排版规则。读的是网站随附的知识包副本 `deploy/jira-agent/hpc/`（打包副本，不是正式发布源 `jira_agent_skill` 仓库）。服务端 `instructions` 里提示先调用它，Claude Code 与 Codex ≥ 0.167.1 会自动加载（Codex 0.166 不读服务端 instructions）。只能下发方法文本，不含可执行脚本。
 - `skill_load(skill="hpc-maca-keyword-replacer")` 返回 Gerrit `PDE/HPC/hpc_jenkinslib` 仓库地址和 `master` 分支 `replacer` 下的工具、规则及 `app_keyword.json` 样例路径，由客户端自行拉取和处理。
 - 扩展：在新模块里 `register(Tool(...))` 并在 `mcp_tools.load_tools()` 导入。工具声明 `category`、`read_only`、`destructive`、可选 `roles`、`jenkins_site`（采用对应 Jenkins 站点默认授权）与 `log_args`（脱敏）；`confirm` 仅定制确认文案，不提供时使用工具名称和参数的通用预览，不会跳过 destructive 写操作的发布确认。返回的 `ToolLog` 写入通用日志列 `target_type/target/extra_json`，无需改表即可进入统计页。
-- 代码：[mcp.py](app/api/routers/mcp.py)、[mcp_protocol.py](app/services/mcp_protocol.py)、[mcp_tools.py](app/services/mcp_tools.py)、[mcp_jira_tools.py](app/services/mcp_jira_tools.py)、[mcp_skill_tools.py](app/services/mcp_skill_tools.py)、[mcp_service.py](app/services/mcp_service.py)；表 `mcp_tokens`、`mcp_sessions`、`mcp_call_logs`（主库）。日志目前不自动清理。
+- 代码：[router.py](app/modules/ai_tools/mcp/router.py)、[protocol.py](app/modules/ai_tools/mcp/protocol.py)、[service.py](app/modules/ai_tools/mcp/service.py)、[tools/registry.py](app/modules/ai_tools/mcp/tools/registry.py)、[tools/jira.py](app/modules/ai_tools/mcp/tools/jira.py)、[tools/skill.py](app/modules/ai_tools/mcp/tools/skill.py)；表 `mcp_tokens`、`mcp_tool_permissions`、`mcp_guest_jira_writers`、`mcp_sessions`、`mcp_call_logs`（主库）。日志目前不自动清理。
 
 ## 组件兼容性结论
 
@@ -292,7 +292,7 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 | 数据 | 存储与边界 |
 | --- | --- |
 | App | `apps`：全局仓库身份、别名和 CICD 配置 |
-| 周期快照 | `snapshots`：以 `(release_id, app_id)` 为键，业务字段存于 `data_json` |
+| 周期报名 | `entries`：以 `(release_id, app_id)` 为键，记录报名、测试范围、QA 状态与交付镜像 |
 | 发布周期、时间线 | `releases` 与 `release_schedule` 是两张独立表；当前没有周期外键将时间线条目和 release 强制绑定 |
 | 申请和交付 | `cicd_task_requests`；申请记录与 App 关联，部分跨周期信息存于 payload |
 | QA 日志 | `qa_logs.content` 为 BLOB，每个 release 当前只保留一份，重新上传覆盖；旧 `storage_path` 用于兼容迁移 |
@@ -310,26 +310,29 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 ## 代码结构与事实源
 
 ```text
-app/api/routers/       HTTP、依赖和权限入口
-app/services/          业务编排与事务；部分历史 SQL 尚未下沉
-app/domain/            阶段、决策、门槛、权限与解析规则
-app/repositories/      数据访问
-app/db/                主库与助手库连接、建表和兼容处理
-app/integrations/      LDAP / Gerrit / Jira / LLM / Codex app-server 集成
-web/src/               React 页面、HTTP 客户端、查询缓存和 UI 状态
-shared/                跨前后端权限、词表和 Gerrit 路径
-deploy/jira-agent/     JIRA agent 服务器 B 的启动脚本与 HPC 知识包
-deploy/jira-evaluation/ 测试初评 skill，随网站一起部署
-.agents/skills/        开发、JIRA agent 开发与 C500/X201 文档工作流（.claude/skills 为指向它的软链接）
+app/core/                      配置（Settings/runtime_config）、AppContext、SQLite/迁移引擎、安全与异常基类
+app/integrations/              纯外部适配器：LDAP/Gerrit/Harbor/Jenkins/LLM/XWiki/DingTalk，以及 jira/ 与 agent_runtime/
+app/modules/platform/          auth、admin、notifications、wiki（含 public.py 门面与 schema/）
+app/modules/release_lifecycle/ cycles、apps、entries、artifacts、qa、cicd（含 public.py 与 schema/）
+app/modules/cicd_agent/        failures、assistant、platform_config（含 public.py 与 schema/）
+app/modules/jira_agent/        conversations、learning、testing、skills、shared（含 public.py 与 schema/）
+app/modules/ai_tools/          mcp、weekly_report（含 public.py 与 schema/）
+app/resources/                 MCP 安装脚本/技能、JIRA 测试用例包、自动周报参考规则
+web/src/                       React 页面、HTTP 客户端、查询缓存与 UI 状态
+shared/                        跨前后端权限、词表和 Gerrit 路径
+deploy/jira-agent/             JIRA agent 服务器 B 的启动脚本与 HPC 知识包
+deploy/jira-evaluation/        测试初评 skill，随网站一起部署
+tests/                         按 architecture/core/platform/release_lifecycle/cicd_agent/jira_agent/ai_tools/harnesses 分层组织
+.agents/skills/                开发、JIRA agent 开发与 C500/X201 文档工作流（.claude/skills 为指向它的软链接）
 ```
 
-- 权限：`shared/access_control.json` → Python `domain/permissions.py` / React `lib/accessControl.ts`。
-- 稳定词表和字段描述：`shared/domain_metadata.json` → 后端 `domain/shared_metadata.py` 及前端对应 lib。
-- Gerrit 路径：`shared/integrations.json` → `app/config.py` / 前端 `lib/git.ts`；浏览器只取得它所需的非敏感配置。
-- 运行时服务配置：`release_system.conf` → `app/runtime_config.py`，每次使用时现读。
-- 时间：新写入为 `app/timeutil.py` 的北京时间无时区字符串；**旧库仍可能有 UTC ISO 数据**，不能对全部值统一加 8 小时。
+- 权限：`shared/access_control.json` → Python [permissions.py](app/modules/platform/auth/permissions.py) / React `lib/accessControl.ts`。
+- 稳定词表和字段描述：`shared/domain_metadata.json` → 后端 [shared_metadata.py](app/core/shared_metadata.py) 及前端对应 lib。
+- Gerrit 路径：`shared/integrations.json` → [config.py](app/core/config.py) / 前端 `lib/git.ts`；浏览器只取得它所需的非敏感配置。
+- 运行时服务配置：`release_system.conf` → [runtime_config.py](app/core/runtime_config.py)，每次使用时现读；严格校验规范化节与键。
+- 时间：新写入为 [timeutil.py](app/core/timeutil.py) 的北京时间无时区字符串；**旧库仍可能有 UTC ISO 数据**，不能对全部值统一加 8 小时。
 
-`server.py`、`index.html`、`release_system/` 是旧实现与测试兼容参考，日常开发不修改，其行为也不能推翻当前实现。开发约束见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md)。
+开发约束与模块边界（由 `tests/architecture/test_boundaries.py` 静态强制）见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md)。
 
 ## 安装和本地开发
 
@@ -357,13 +360,19 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 另一个终端从 `web/` 运行 `npm run dev`（5173，`/api` 代理到 8000），详见 [前端说明](web/README-web.md)。
 
-首次初始化会创建 `app/domain/authn.py` 中的固定开发账号（没有仅开发环境启用的开关），部署前应处理。Admin 不存在时依次使用 `HPC_ADMIN_PASSWORD`、`ADMIN_PASSWORD_FILE` 指定的文件或随机口令。会话没有服务端过期策略。
+首次初始化会创建 `app/modules/platform/auth/service.py`（密码散列在 `app/core/security/passwords.py`）中的固定开发账号（没有仅开发环境启用的开关），部署前应处理。Admin 不存在时依次使用 `HPC_ADMIN_PASSWORD`、`ADMIN_PASSWORD_FILE` 指定的文件或随机口令。会话没有服务端过期策略。
 
 生产形态由单个进程服务 API 和前端：在 `web/` 运行 `npm run build` 校验并打包内置测试用例、生成 `web_dist/`，再从仓库根启动 uvicorn。构建需要 Python 3；用例包位于 `app/resources/jira_test_cases/_packages/`，随 `app/` 一起部署。启用测试初评时，还需保留 `deploy/jira-evaluation/` 目录及其中的隐藏目录 `.agents/`。用例加载与维护见 [内置测试用例](docs/jira-agent.md#内置测试用例)。**保持单 worker**：QA 任务状态、JIRA agent 队列以及周报的上传和作业都在进程内。
 
 ## 集成配置
 
-LDAP、JIRA、大模型、CICD Agent、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[auth]`、`[ldap]`、`[jira]`、`[llm]`、`[cicd_agent]`、`[jenkins_pde]`、`[jenkins_cicd]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。大模型一节供 QA AI 分析和周报等所有功能共用，代码里统一经 [llm.py](app/integrations/llm.py) 的 `ask_json()` 调用；原来的 `[qa_llm]` 已改名为 `[llm]`，键名去掉 `QA_` 前缀，仍写旧节名时会提示如何改。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取，升级时把内容搬到对应节。
+LDAP、JIRA、大模型、CICD Agent、Jenkins、Wiki、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[auth]`、`[ldap]`、`[jira]`、`[jira_agent_users]`、`[llm]`、`[cicd_agent]`、`[jenkins:pde]`、`[jenkins:cicd]`、`[xwiki]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_executor:<组名>:<后端>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。其中：
+
+- `[jira]` 使用无前缀键：`BASE_URL`、`TOKEN`、`ASSIGNEE`、`PARENT_ISSUE`、`AGENT_OWNER_QA_REPORTER_GROUP`。
+- `[llm]` 使用无前缀键：`BASE_URL`、`MODEL`、`API_KEY`（供 QA AI 分析和周报等所有功能共用，经 [llm.py](app/integrations/llm.py) 的 `ask_json()` 调用）。
+- `[jenkins:pde]` 与 `[jenkins:cicd]` 替代旧 `[jenkins_pde]` / `[jenkins_cicd]`。
+
+旧节名/旧前缀键（`[jenkins_pde]`、`[jenkins_cicd]`、`[qa_llm]`、`JIRA_*`、`LLM_*`、`[cicd_agent] JENKINS_*`）会被严格校验拒绝并抛出指明新键名的 `ConfigError`。升级或检查配置请运行 [tools/migrate_runtime_conf.py](tools/migrate_runtime_conf.py)（`--check` 只读校验；`--write` 生成 `.bak` 后规范化写入）。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取。
 
 同一域名/IP 部署多个网站时，可增加 `[auth] SESSION_COOKIE_NAME` 隔离登录会话，例如 8011 使用 `hpc_session_8011`、8013 使用 `hpc_session_8013`。浏览器 Cookie 不按端口隔离；不同站点必须配置不同名称。本地登录、LDAP 登录、身份读取、受保护接口和退出统一使用该配置，且不回退读取或清除旧名称。缺少整个 `[auth]` 节时保持历史 `hpc_session` 行为；一旦配置该节，名称必填。修改名称后需重新登录，不影响已提交任务。
 
@@ -371,7 +380,7 @@ LDAP、JIRA、大模型、CICD Agent、网站对外地址和各组 JIRA 数字�
 
 Codex 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务商及模型：单后端配置写在 `[jira_agent:<组名>]`，使用执行 profile 时写在 `[jira_executor:<组名>:codex]`。OpenCode 沿用 `OPENCODE_PROVIDER` 和 `MODEL`。配置示例见 [对话模型设置](docs/jira-agent.md#对话服务商模型与-effort)。
 
-环境变量只放文件位置和少数开发参数（下表），由 `app/config.py` 的 `Settings` 从环境变量和根目录 `.env` 读取，改后需重启。前后端共用的约定在 `shared/*.json`；调优参数和固定业务规则（如派单 JIRA 的项目、Component、issue 类型和 ETA 字段）是代码常量。新增配置放在哪里见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md) 的“配置落点”。
+环境变量只放文件位置和少数开发参数（下表），由 `app/core/config.py` 的 `Settings` 从环境变量和根目录 `.env` 读取，改后需重启。前后端共用的约定在 `shared/*.json`；调优参数和固定业务规则（如派单 JIRA 的项目、Component、issue 类型和 ETA 字段）是代码常量。新增配置放在哪里见 [release-system-dev 技能](.agents/skills/release-system-dev/SKILL.md) 的“配置落点”。
 
 | 配置入口 | 作用 |
 | --- | --- |
@@ -386,7 +395,7 @@ Codex 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务�
 
 ## 只读检查、备份与验证
 
-检查真实库用 SQLite URI `mode=ro` 和 `PRAGMA query_only=ON`。不要用 `app.db.connection.connect()` 或 `GET /api/state`，它们会建表、补默认账号或回写缺失项。
+检查真实库用 SQLite URI `mode=ro` 和 `PRAGMA query_only=ON`。不要用 `app.core.db.registries.open_main_db()`（或其 `open_jira_agent_db()` / `open_assistant_db()`）或 `GET /api/state`，它们会运行 `_schema_migrations` 建表、补默认账号或执行基线检查。
 
 ```python
 import sqlite3
@@ -416,7 +425,7 @@ python -m tools.cutover_release --source release_system.db --output release_syst
 
 退出码 `0` 表示完成且无待确认匹配问题，`2` 表示输出已生成但仍有待确认数据，`1` 表示执行失败且未发布输出库。缺少交付镜像及旧列标题单独列明。不要在未检查问题清单时直接把演练库切为业务库。确认某行的构建后，可通过 `--overrides mapping.json` 重跑到新输出路径，例如 `{"3.9.0/C500/42": {"OS": "ubuntu22.04", "reason": "QA 核对原始记录确认"}}`；映射只缩小已有合法候选，不能绕过分支/GPU/测试项校验。正式切换时停止旧站写入，以最新业务库重新运行并验证，再切换数据库路径；助手/JIRA 独立库和运行配置需随部署另行保留。
 
-测试入口：后端 `python -m pytest -q`；前端 `npm run build`、`npm run lint`、`npm test`、`npm run test:e2e`。隔离参数与 E2E 端口见 [验证说明](.agents/skills/release-system-dev/references/verification.md)。
+测试与静态检查入口：后端 `python -m pytest -q`（包含 `tests/architecture/test_boundaries.py`）、`ruff check .`、`mypy app`；前端 `npm run build`、`npm run lint`、`npm test`、`npm run test:e2e`。隔离参数与 E2E 端口见 [验证说明](.agents/skills/release-system-dev/references/verification.md)。
 
 ## 文档维护
 
@@ -424,11 +433,11 @@ README 负责产品、使用入口和运行方式；技能负责开发约束，`
 
 ## 钉钉通知
 
-每种通知各用一个钉钉机器人，由 RM 在「右上角齿轮 → 平台配置 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型包括 JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总、版本截止日期提醒和白牌关键字替换规则变更提醒。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和大模型（`[llm]`）使用，其他服务不自动切换；`LLM_BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时大模型直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
+每种通知各用一个钉钉机器人，由 RM 在「右上角齿轮 → 平台配置 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型包括 JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总、版本截止日期提醒和白牌关键字替换规则变更提醒。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和大模型（`[llm]`）使用，其他服务不自动切换；`[llm] BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时大模型直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
 
 - JIRA agent 每分钟检查完成、失败或意外中断的轮次，用工单号、本轮发起人的姓名和网页结论/操作标记发送一句话；姓名读取网站用户资料，缺失时回退显示该轮发起人的域账号。失败和意外中断附上简短原因（如 cybersecurity、model capacity、codex disconnected），未分类错误提示查看对话详情；交付不完整时明确提示，不报成功。主动取消不通知。首次启用只接收启用后结束的轮次，之后停机期间漏发的轮次会补发，每轮通知一次。
 - Jenkins 在北京时间每天 10:00–20:00 的整点（包含 10:00 和 20:00，其他时段不查询、不告警）查询一次网页同源的 `/api/v1/failures/summary`，按责任组聚合，北京时间开始/结束日期均为当天，不附加用户筛选。所有 Code Owner 总错误数 **>20**、DevOps（SPD）总错误数 **>30** 时发送一条包含两项数量的通知；当天发送成功后不再发送，次日重新计算。首次启动不立即补查，等待下一个整点；允许时段内整点启动则立即查询。
 - 版本截止日期提醒默认关闭。启用后，按未发布版本的当前设置，对报名截止、QA 截止和发布日分别提前 5 个和 1 个自然日，在北京时间 10:00 发送钉钉消息。当天 10:00 后恢复服务或遇到发送失败，仍可在当天补发，跨日后按当天的计划发送。
 - 白牌关键字替换规则变更提醒默认关闭。启用后，每天北京时间 09:00 检查一次 Gerrit `PDE/HPC/hpc_jenkinslib` 仓库 `master` 分支 `replacer` 目录的最新 commit id（首次启用仅记录基线不提醒）；检测到变动后，在当天及此后 2 天每日北京时间 10:00 发送钉钉提醒（共 3 次），窗口期内再次检测到变动则从新变动当天重新计算 3 天，每天最多发送 1 条。其监控基线、提醒窗口和当日发送状态保存在主业务库 `release_system.db`（`notification_repo_watches` 表），不依赖 `jira_agent_tasks.db`。
 - 成功回执保存在 JIRA agent 数据库的 `notification_receipts`，重启不会重复告警；失败在后续轮询重试，不影响 JIRA 处理。远端已接收但本地尚未记录时发生断网/退出，重试仍可能重复一条消息（钉钉没有幂等键）。首次启用前的旧轮次不补发。
-- RM 登录后可访问 `/api/notifications/status` 查看是否启用、最近检查时间及脱敏错误；单 worker 运行，与 JIRA runner 的部署要求一致。Jenkins 未配置时跳过其检查。
+- RM 登录后可访问 `/api/platform/notifications/status` 查看是否启用、最近检查时间及脱敏错误；单 worker 运行，与 JIRA runner 的部署要求一致。Jenkins 未配置时跳过其检查。

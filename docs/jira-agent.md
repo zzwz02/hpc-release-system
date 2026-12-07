@@ -41,7 +41,7 @@ JIRA agent 是按组配置的“数字员工”。网站（服务器 A）负责�
    左侧列表按网站角色区分：
    - **Owner · 查找**：留空时显示当前指派给本人且状态不是 Resolved/Closed 的工单（`assignee = <本人> AND status not in (Resolved, Closed) ORDER BY updated DESC`）；与 RM 一样可按一个 JIRA 编号或任意 JQL 查询服务令牌有权访问的工单，并打开工单查看。
    - **Owner · agent 处理过**：显示本人曾负责或创建的交单会话，以及本人作为 reporter 的已交单工单，包括已关闭的。仅作为 reporter 时可查看处理记录，不能因此获得交单或续办权限。
-   - **RM · 查找**：留空时显示 QA 提交、当前或曾经分配给本组成员、尚未 Resolved/Closed 的 Bug，按创建时间倒序（QA 用户组可通过 `[jira] JIRA_AGENT_OWNER_QA_REPORTER_GROUP` 覆盖，默认 `dl.sw_qa`）。HPC 默认 JQL 为 `type = Bug AND reporter in membersOf("dl.sw_qa") AND (assignee in membersOf("pde_hpc") OR assignee was in membersOf("pde_hpc")) AND status not in (Resolved, Closed) ORDER BY created DESC`；可按一个 JIRA 编号或任意 JQL 查询服务令牌有权访问的工单。一次只能填一个编号；查询多张请用 JQL。
+   - **RM · 查找**：留空时显示 QA 提交、当前或曾经分配给本组成员、尚未 Resolved/Closed 的 Bug，按创建时间倒序（QA 用户组可通过 `[jira] AGENT_OWNER_QA_REPORTER_GROUP` 覆盖，默认 `dl.sw_qa`）。HPC 默认 JQL 为 `type = Bug AND reporter in membersOf("dl.sw_qa") AND (assignee in membersOf("pde_hpc") OR assignee was in membersOf("pde_hpc")) AND status not in (Resolved, Closed) ORDER BY created DESC`；可按一个 JIRA 编号或任意 JQL 查询服务令牌有权访问的工单。一次只能填一个编号；查询多张请用 JQL。
    - **RM · agent 处理过**：显示全部交给过 agent 的工单（含已关闭的），可按编号、标题、状态或人员在列表中过滤。
 
    Owner 和 RM 都能打开任意工单查看；交单及续办仍要求当前 JIRA assignee 或 RM，历史对话仍只对对话 owner、交单人、该工单 reporter（Owner）和 RM 可见。JIRA 令牌无权读取的工单不会显示。
@@ -152,7 +152,7 @@ WantedBy=multi-user.target
 4. 网站保持单 worker（队列 runner 在进程内）。A 到 B 若经过 HTTP 代理，把 B 的地址加入 `NO_PROXY`。
 5. 打开 **JIRA agent** 页，或调用 `GET /api/jira-agent/health` 确认连通。
 
-部署前可运行隔离回归 `tests/test_jira_agent_pack.py`；它验证网站生成的真实快照能被新 loader 读取，以及知识包首次安装完整。
+部署前可运行隔离回归 `tests/jira_agent/test_jira_agent_pack.py`；它验证网站生成的真实快照能被新 loader 读取，以及知识包首次安装完整。
 
 启动后使用 [Codex app-server 的 skills/list](https://learn.chatgpt.com/docs/app-server#skills)，指定测试工作目录和 `forceReload: true`，核对主入口可见且无加载错误。这不启动模型回合，也不会操作 Jira。随后由人工在网页选工单、新建对话，首次可取消勾选“本轮结论发布到 JIRA 评论”，核对分类、执行机、报告下载与续办，再决定是否测试评论发布。
 
@@ -171,7 +171,7 @@ WantedBy=multi-user.target
 
 网站生成版本为 1 的 `issue.json`，保留 `acquisition.parts`、自定义字段及原始评论，同时生成阅读版 `issue.md`。JSON 中记录 Markdown 的 SHA-256，防止断线/中断同步后混用两轮材料。skill 优先读取 JSON，只有不存在时使用旧 Markdown；无效 JSON 不静默降级。每轮重新采集，现有对话可在下一轮使用该能力，无需数据库迁移。
 
-回归入口为 `tests/test_jira_agent_snapshot.py`（真实本地 HTTP 采集到 skill 读取）、`tests/test_jira_agent_pack.py` 与 `tests/test_jira_agent.py`。JSON 格式细节见部署 skill 的 `modules/jira-evidence/references/input-acquisition.md`。
+回归入口为 `tests/jira_agent/test_jira_agent_snapshot.py`（真实本地 HTTP 采集到 skill 读取）、`tests/jira_agent/test_jira_agent_pack.py` 与 `tests/jira_agent/test_jira_agent.py`。JSON 格式细节见部署 skill 的 `modules/jira-evidence/references/input-acquisition.md`。
 
 ## 简短评论与同轮恢复
 

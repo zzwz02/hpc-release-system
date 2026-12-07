@@ -17,13 +17,16 @@ description: Develop, debug, or review this HPC release collaboration repository
 
 ## 修改落点与事实源
 
-当前运行层为 `app/`、`web/`、`shared/`；离线工具在 `tools/`。日常变更保留 `server.py`、根 `index.html` 和 `release_system/` 为旧实现参考，不顺手重写它们。针对这些文件的明确用户要求另按任务处理。
+当前运行层为 `app/`、`web/`、`shared/`；离线工具在 `tools/`；隔离测试与脚本在 `tests/`（按 `architecture/`、`core/`、`platform/`、`release_lifecycle/`、`cicd_agent/`、`jira_agent/`、`ai_tools/`、`harnesses/` 组织）。
 
-- Router 负责 HTTP 与依赖鉴权；service 编排业务和事务；repository 负责数据访问；纯判断放 domain。现有 service 中仍有 SQL，不把“已完成全部分层”当成事实。
-- 静态权限唯一来源为 `shared/access_control.json`；词表与字段描述为 `shared/domain_metadata.json`；Gerrit 路径为 `shared/integrations.json`；运行时服务配置见下节。
+`app/` 采用模块化单体分层，由 `tests/architecture/test_boundaries.py` 静态校验 5 条结构边界：
+- `app/core/`：基础设施（`config.py`、`runtime_config.py`、`context.py`、`identity.py`、`timeutil.py`、`shared_metadata.py`、`db/`、`security/`、`api/`），只依赖标准库/三方库。
+- `app/integrations/`：纯外部适配器（含 `jira/` 与 `agent_runtime/`），只可导入 `app.core.*`，不可导入 `app.modules.*`。
+- `app/modules/`：五个业务子域（`platform`、`release_lifecycle`、`cicd_agent`、`jira_agent`、`ai_tools`）。跨子域调用**必须**通过 `app.modules.<name>.public` 且遵守无环 DAG（`platform` 无出边）；router 必须保持薄层（禁止直连 integrations/repo 或写 SQL）；service/domain 禁止原生 SQL（SQL 集中于 `repo*.py`、`schema/`、`app/core/db/`、`archive_repo.py`）；禁止模块级后台单例（全部 runner/poller/registry 由 `AppContext` 管理）。
+- 静态权限唯一来源为 `shared/access_control.json`（`app/modules/platform/auth/permissions.py` / `web/src/lib/accessControl.ts`）；词表与字段描述为 `shared/domain_metadata.json`（`app/core/shared_metadata.py`）；Gerrit 路径为 `shared/integrations.json`（`app/core/config.py`）；路径解析统一从 `app.core.config` 导入 `PROJECT_ROOT`。
 - 修改常量、默认值、状态、身份或权限前，先全仓搜索同义定义。让消费者使用现有权威实现，不复制角色数组、状态谓词或仓库解析。
 - 所有权、阶段、锁定与申请状态由后端组合静态权限。读取模型已有 `allowed_actions` 时前端消费它；后端仍需重新鉴权，缓存中的动作列表不是写入凭证。
-- `app/identity.py` 处理仓库短路径、manifest 存储身份与 Git 解析。使用 App ID 做当前身份；涉及历史匹配同时检查仓库与分支，不能仅按 URL、名称或模型名合并。
+- `app/core/identity.py` 处理仓库短路径、manifest 存储身份与 Git 解析。使用 App ID 做当前身份；涉及历史匹配同时检查仓库与分支，不能仅按 URL、名称或模型名合并。
 
 ## MCP 开发第一原则：用户接入后自动获得更新
 
@@ -39,16 +42,16 @@ MCP 的功能、权限规则和 skill 内容应由网站服务端统一提供和
 
 | 放在哪 | 放什么 | 例子 |
 | --- | --- | --- |
-| `release_system.conf`（`app/runtime_config.py` 读取） | 随部署变化的外部连接、账号与密钥、按服务器能力调的参数 | JIRA 地址/token、LDAP、LLM、CICD Agent、`[jira_agent:<组>]`、`[site] PUBLIC_BASE_URL` |
-| 环境变量（`app/config.py` 的 `Settings`，可写 `.env`） | 文件在哪里，以及测试/隔离实例需要切换的开关 | 各库路径、`RUNTIME_CONF_PATH`、`JIRA_AGENT_RUNNER_ENABLED`、`ASSISTANT_*` |
+| `release_system.conf`（`app/core/runtime_config.py` 读取） | 随部署变化的外部连接、账号与密钥、按服务器能力调的参数 | JIRA 地址/token、LDAP、LLM、CICD Agent、`[jenkins:<站点>]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`、`[site] PUBLIC_BASE_URL` |
+| 环境变量（`app/core/config.py` 的 `Settings`，可写 `.env`） | 文件在哪里，以及测试/隔离实例需要切换的开关 | 各库路径、`RUNTIME_CONF_PATH`、`JIRA_AGENT_RUNNER_ENABLED`、`ASSISTANT_*` |
 | `shared/*.json` | 前后端必须一致、需版本化的约定 | 权限矩阵、词表、Gerrit 项目路径 |
 | 所在模块顶部的常量 | 其余一切：调优参数、固定业务规则、固定外部实例的标识 | `GERRIT_FETCH_WORKERS`、派单 JIRA 的项目/Component/类型/ETA 字段 |
 
 `release_system.conf` 的规则：
 
-- 键名大写，节名小写；每个集成一节，按组的对象用 `[前缀:<名>]`。新增键同步更新 `release_system.conf.example`（`tests/test_runtime_config.py` 会解析它）和 README 的节列表。
+- 键名大写，节名小写；每个集成一节，按组的对象用 `[前缀:<名>]`（如 `[jenkins:pde]`、`[jenkins:cicd]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`），`[jira]` 与 `[llm]` 使用无前缀键名。新增键同步更新 `release_system.conf.example`（`tests/core/test_runtime_config.py` 与 `tests/core/test_migrate_runtime_conf.py` 会校验它）和 README 的节列表；`app/core/runtime_config.py` 严格拒绝旧节名/旧前缀键并抛出指明迁移的 `ConfigError`。
 - 代码不替缺失的键补值：整节缺省表示该集成未配置；必填键用 `runtime_config.required()` / `required_int()` 读取，缺失时抛出指明节与键的 `ConfigError`；可选键为空只表示关闭对应功能，不能在代码里换成某个具体值。
-- 每次使用时调用 `runtime_config.section()` 现读，不在模块级、`app.state` 或启动时缓存，保证改文件即时生效。
+- 每次使用时调用 `runtime_config.section()` 现读，不在模块级、`app.state` 或启动时缓存，保证改文件即时生效；配置升级或核验可使用 `tools/migrate_runtime_conf.py --check / --write`。
 - 不为这些键再开环境变量覆盖，也不恢复旧的单独配置文件；密钥只出现在该文件中，不写入日志、接口返回或提交。
 - 配置错误要让使用者看得到：接口返回可读的错误或提示，不能只写日志后静默跳过。
 
@@ -58,7 +61,7 @@ MCP 的功能、权限规则和 skill 内容应由网站服务端统一提供和
 
 仓库根 `release_system.db` 可能是真实业务库：只读检查和测试隔离按 [verification.md](references/verification.md)，不读取认证密钥、口令哈希、会话 token。测试、迁移演练和故障复现用临时库或一致性备份；只有任务范围包含真实数据变更时才执行迁移、清理或恢复。
 
-只有 JIRA agent 相关数据（对话与轮次、知识学习、测试用例与评测，以及 `jira_agent_turn` 通知回执）放在 `jira_agent_tasks.db`（CICD 助手会话在 `assistant_conversations.db`）；其他业务数据以及非 JIRA agent 的定时通知状态与去重回执（如 `notification_channels`、`notification_receipts`、`notification_repo_watches`）默认放在主库 `release_system.db`。
+只有 JIRA agent 相关数据（对话与轮次、知识学习、测试用例与评测，以及 `jira_agent_turn` 通知回执）放在 `jira_agent_tasks.db`（CICD 助手会话在 `assistant_conversations.db`）；其他业务数据以及非 JIRA agent 的定时通知状态与去重回执（如 `notification_channels`、`notification_receipts`、`notification_repo_watches`）默认放在主库 `release_system.db`。三套数据库均通过 `app/core/db/migrations.py` 的 `_schema_migrations` 机制在 `open_*_db()` 初始化。
 
 新增写操作把读取最新状态、检查权限/锁定、条件更新及审计放在同一事务边界。考虑 SQLite 写锁和冲突处理；整份 JSON 写回应有版本校验，不能只因套了 `transaction()` 就认定不会丢失更新。保存冲突必须可见，禁止静默覆盖。
 
@@ -71,7 +74,7 @@ MCP 的功能、权限规则和 skill 内容应由网站服务端统一提供和
 - 设计缓存时同时考虑用户身份、release、查询参数与返回形状；账号切换、401、写操作需要合适的取消/清理/失效。共用查询键不能对应不同权限或字段集合。
 - 共享周期选择使用 `uiStore`；编辑表单保留未保存变更保护。密集列表采用可检索表格或主从布局，选中项目后详情应直接可见。
 - Markdown 使用统一 `Markdown.tsx` + DOMPurify，不增加任意 HTML 注入出口。
-- 新业务事件使用 `beijing_timestamp()`；deadline、日期分别使用对应归一化函数。日期输入使用 `DateInput`，提交 `YYYY-MM-DD`。
+- 新业务事件使用 `app/core/timeutil.py` 的 `beijing_timestamp()`；deadline、日期分别使用对应归一化函数。日期输入使用 `DateInput`，提交 `YYYY-MM-DD`。
 - 旧库可同时含带时区 ISO 与北京时间字符串。先统计列与嵌套字段的格式，再在副本制定迁移；禁止整库无差别加 8 小时或去掉 offset 后声称时区已转换。
 
 ## 完成标准
