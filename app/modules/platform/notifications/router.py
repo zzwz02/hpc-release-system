@@ -1,29 +1,36 @@
 """Notification settings (one DingTalk robot per kind) and poller status."""
+
 from __future__ import annotations
 
 import sqlite3
 
 from fastapi import APIRouter, Depends
 
-from app.deps import get_db, require_capability
-from app.services import notification_channels
-from app.services.notification_service import poller
+from app.core.context import AppContext
+from app.modules.platform.deps import get_app_context, get_db, require_capability
+from app.modules.platform.notifications import service
 
-router = APIRouter(prefix="/api/notifications", tags=["notifications"])
+router = APIRouter(prefix="/api/platform/notifications", tags=["notifications"])
 require_manage = require_capability("notification.manage", message="RM role required")
 
 
 @router.get("/status")
-def notification_status(user: dict = Depends(require_manage)) -> dict:
-    return poller.status()
+def notification_status(
+    _user: dict = Depends(require_manage),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    poller = ctx.notification_poller
+    if poller is None:
+        return {"enabled": False, "last_check": "", "errors": {}}
+    return dict(poller.status())
 
 
 @router.get("/channels")
 def list_channels(
-    user: dict = Depends(require_manage),
+    _user: dict = Depends(require_manage),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    return {"channels": notification_channels.list_settings(conn)}
+    return {"channels": service.list_settings(conn)}
 
 
 @router.post("/channels/save")
@@ -32,11 +39,7 @@ def save_channel(
     user: dict = Depends(require_manage),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    """Body: {kind, enabled, access_token?, secret?, at_user_ids}.
-
-    Omit (or send null for) access_token / secret to keep the stored value.
-    """
-    channel = notification_channels.save_settings(
+    channel = service.save_settings(
         conn,
         body["kind"],
         enabled=bool(body.get("enabled")),
@@ -55,5 +58,5 @@ def test_channel(
     user: dict = Depends(require_manage),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    notification_channels.send_test(conn, body["kind"], user=user["username"])
+    service.send_test(conn, body["kind"], user=user["username"])
     return {"ok": True}

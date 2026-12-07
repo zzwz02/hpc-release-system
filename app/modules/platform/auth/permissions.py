@@ -4,16 +4,17 @@
 authorization (ownership, phase, lock, request status) composes these base
 capabilities in services/domain helpers instead of copying role sets.
 """
+
 from __future__ import annotations
 
 import fnmatch
 import json
-from pathlib import Path
+from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Mapping
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_POLICY_PATH = _PROJECT_ROOT / "shared" / "access_control.json"
+from app.core.config import PROJECT_ROOT
+
+_POLICY_PATH = PROJECT_ROOT / "shared" / "access_control.json"
 
 
 def _role_mapping(
@@ -46,9 +47,11 @@ def _load_policy() -> tuple[
     Mapping[str, tuple[str, ...]],
 ]:
     raw = json.loads(_POLICY_PATH.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or set(raw) != {"roles", "tabs", "capabilities", "ldap_group_grants"}:
+    expected_keys = {"roles", "tabs", "capabilities", "ldap_group_grants"}
+    if not isinstance(raw, dict) or set(raw) != expected_keys:
         raise RuntimeError(
-            "shared/access_control.json must contain roles, tabs, capabilities, and ldap_group_grants"
+            "shared/access_control.json must contain roles, tabs, capabilities, "
+            "and ldap_group_grants"
         )
     roles = raw["roles"]
     if (
@@ -62,11 +65,15 @@ def _load_policy() -> tuple[
     known_roles = frozenset(ordered_roles)
     grants = raw["ldap_group_grants"]
     if not isinstance(grants, dict) or any(
-        not isinstance(name, str) or not isinstance(patterns, list) or not patterns
+        not isinstance(name, str)
+        or not isinstance(patterns, list)
+        or not patterns
         or any(not isinstance(pattern, str) or not pattern for pattern in patterns)
         for name, patterns in grants.items()
     ):
-        raise RuntimeError("access_control.ldap_group_grants must map capabilities to group patterns")
+        raise RuntimeError(
+            "access_control.ldap_group_grants must map capabilities to group patterns"
+        )
     return (
         ordered_roles,
         _role_mapping(raw["tabs"], section="tabs", known_roles=known_roles),
@@ -111,9 +118,7 @@ def capabilities_for_role(role: str) -> tuple[str, ...]:
     if role not in ROLES:
         return ()
     return tuple(
-        capability
-        for capability, roles in CAPABILITY_PERMISSIONS.items()
-        if role in roles
+        capability for capability, roles in CAPABILITY_PERMISSIONS.items() if role in roles
     )
 
 
@@ -128,7 +133,7 @@ APP_DECISION_ROLES = frozenset(
 )
 ADMIN_ROLES = frozenset(roles_for_capability("admin.manage"))
 
-# LDAP group patterns (mirrors core.py:492-494)
+# LDAP group patterns
 LDAP_OWNER_GROUP_PATTERNS: tuple[str, ...] = ("dl.pde_sc*", "dl.pde_sa*")
 LDAP_QA_GROUP_PATTERNS: tuple[str, ...] = ("dl.sw_qa*",)
 LDAP_SPD_GROUP_PATTERNS: tuple[str, ...] = ("dl.sw_spd*",)

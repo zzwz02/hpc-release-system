@@ -1,22 +1,18 @@
 """Audit repository — audit table writes and queries.
 
-Convention: pure functions fn(conn, ...), SQL only, no business rules.
-detail serialization (dict → JSON string) is the responsibility of the caller
-(services/authz), consistent with core.py:audit().
+Pure SQL functions fn(conn, ...), no business rules.
 """
+
 from __future__ import annotations
 
 import sqlite3
 from typing import Any
 
-from app.repositories.base import dumps_json, loads_json, row_to_dict
+from app.core.db.sqlite import dumps_json, loads_json, row_to_dict
 
 
-def _parse_detail(raw: Any) -> list:
-    """Best-effort JSON parse of an audit detail field.
-
-    Returns [] for empty/None/non-JSON values so the caller always gets a list.
-    """
+def _parse_detail(raw: Any) -> Any:
+    """Best-effort JSON parse of an audit detail field."""
     if not raw:
         return []
     try:
@@ -28,6 +24,7 @@ def _parse_detail(raw: Any) -> list:
 # ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
+
 
 def log_audit(
     conn: sqlite3.Connection,
@@ -41,10 +38,7 @@ def log_audit(
     event: str = "",
     detail: Any = "",
 ) -> None:
-    """Append an audit log entry.
-
-    *detail* may be a string (stored as-is) or any JSON-serializable value.
-    """
+    """Append an audit log entry."""
     detail_text = detail if isinstance(detail, str) else dumps_json(detail)
     conn.execute(
         "INSERT INTO audit(ts, user, role, app_id, release_id, event, message, detail) "
@@ -57,15 +51,13 @@ def log_audit(
 # Reads
 # ---------------------------------------------------------------------------
 
+
 def app_audit_log(
     conn: sqlite3.Connection,
     app_id: str,
     release_id: str = "",
 ) -> list[dict[str, Any]]:
-    """Return audit entries for an app (optionally one release plus App-level events).
-
-    Mirrors core.py:app_audit_log.
-    """
+    """Return audit entries for an app (optionally one release plus App-level events)."""
     cols = (
         "SELECT ts, user, role, release_id, event, message, detail "
         "FROM audit WHERE (app_id = ? OR (event = 'qa_build_lock_batch' AND EXISTS "
@@ -74,7 +66,8 @@ def app_audit_log(
     )
     if release_id:
         rows = conn.execute(
-            cols + " AND release_id IN (?, '') ORDER BY id DESC", (app_id, app_id, release_id)
+            cols + " AND release_id IN (?, '') ORDER BY id DESC",
+            (app_id, app_id, release_id),
         )
     else:
         rows = conn.execute(cols + " ORDER BY id DESC", (app_id, app_id))
@@ -84,7 +77,11 @@ def app_audit_log(
         entry = row_to_dict(row)
         entry["detail"] = _parse_detail(entry.get("detail"))
         if entry["event"] == "qa_build_lock_batch":
-            entry["detail"] = [item for item in entry["detail"] if isinstance(item, dict) and item.get("app_id") == app_id]
+            entry["detail"] = [
+                item
+                for item in entry["detail"]
+                if isinstance(item, dict) and item.get("app_id") == app_id
+            ]
         entries.append(entry)
     return entries
 
@@ -120,10 +117,7 @@ def qa_audit_logs_by_app(
     release_id: str,
     app_ids: list[str],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Return QA verdict and build-lock audit entries grouped by app_id.
-
-    Mirrors core.py:release_qa_audit_logs (inner query only).
-    """
+    """Return QA verdict and build-lock audit entries grouped by app_id."""
     if not app_ids:
         return {}
     placeholders = ",".join("?" for _ in app_ids)

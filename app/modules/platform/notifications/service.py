@@ -1,10 +1,5 @@
-"""Per-kind DingTalk robots: settings for RM and best-effort sending.
+"""Per-kind DingTalk robots: settings for RM and best-effort sending."""
 
-Each notification kind (``shared/domain_metadata.json`` → notification_kinds)
-has its own robot.  A kind that is not configured or not enabled sends
-nothing.  Secrets are never returned to the browser; the settings page only
-sees masks.
-"""
 from __future__ import annotations
 
 import logging
@@ -12,12 +7,12 @@ import sqlite3
 import threading
 from typing import Any
 
-from app.db.connection import transaction
-from app.domain.shared_metadata import mapping_section
+from app.core.db.sqlite import transaction
+from app.core.shared_metadata import mapping_section
+from app.core.timeutil import beijing_timestamp
 from app.integrations import dingtalk
-from app.repositories import notification_channels_repo as channels_repo
-from app.repositories.audit_repo import log_audit
-from app.timeutil import beijing_timestamp
+from app.modules.platform.admin.audit_repo import log_audit
+from app.modules.platform.notifications import repo
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +35,7 @@ def _mask(value: str) -> str:
 
 
 def list_settings(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    channels = channels_repo.list_channels(conn)
+    channels = repo.list_channels(conn)
     rows = []
     for kind in KINDS:
         channel = channels.get(kind) or {}
@@ -72,9 +67,9 @@ def save_settings(
     user: str,
     role: str,
 ) -> dict[str, Any]:
-    """Save one kind's robot.  ``None`` token/secret keeps the stored value."""
+    """Save one kind's robot. ``None`` token/secret keeps the stored value."""
     _require_kind(kind)
-    current = channels_repo.get_channel(conn, kind) or {}
+    current = repo.get_channel(conn, kind) or {}
     token = current.get("access_token", "") if access_token is None else access_token.strip()
     key = current.get("secret", "") if secret is None else secret.strip()
     users = [str(item).strip() for item in at_user_ids if str(item).strip()]
@@ -82,7 +77,7 @@ def save_settings(
         raise ValueError("启用前必须填写 ACCESS_TOKEN 和 SECRET")
     ts = beijing_timestamp()
     with transaction(conn):
-        channels_repo.save_channel(
+        repo.save_channel(
             conn,
             kind,
             enabled=enabled,
@@ -99,15 +94,20 @@ def save_settings(
             user=user,
             role=role,
             event="notification_settings",
-            detail={"kind": kind, "enabled": enabled, "at_user_ids": users,
-                    "token_changed": access_token is not None, "secret_changed": secret is not None},
+            detail={
+                "kind": kind,
+                "enabled": enabled,
+                "at_user_ids": users,
+                "token_changed": access_token is not None,
+                "secret_changed": secret is not None,
+            },
         )
     return next(row for row in list_settings(conn) if row["kind"] == kind)
 
 
 def send_test(conn: sqlite3.Connection, kind: str, *, user: str) -> None:
     _require_kind(kind)
-    channel = channels_repo.get_channel(conn, kind)
+    channel = repo.get_channel(conn, kind)
     if not channel or not channel.get("access_token"):
         raise ValueError("该通知类型尚未配置机器人")
     dingtalk.send_text_sync(
@@ -118,18 +118,14 @@ def send_test(conn: sqlite3.Connection, kind: str, *, user: str) -> None:
 
 def enabled_channel(conn: sqlite3.Connection, kind: str) -> dict[str, Any] | None:
     _require_kind(kind)
-    channel = channels_repo.get_channel(conn, kind)
+    channel = repo.get_channel(conn, kind)
     if not channel or not channel.get("enabled") or not channel.get("access_token"):
         return None
     return channel
 
 
 def notify(conn: sqlite3.Connection, kind: str, message: str) -> None:
-    """Send *message* in a background thread if *kind* is enabled.
-
-    Call after the triggering change is committed.  Failures are logged and
-    never affect the caller.
-    """
+    """Send *message* in a background thread if *kind* is enabled."""
     channel = enabled_channel(conn, kind)
     if channel is None:
         return
