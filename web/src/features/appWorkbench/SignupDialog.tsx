@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet, apiPost } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { signupOpen } from "../../lib/phase";
 import { toast } from "../../lib/toast";
-import type { App, Entry, ReleaseDetail, ReleaseSummary, StatePayload } from "../../types";
+import type { App } from "./types";
+import type { Entry, ReleaseDetail, ReleaseSummary } from "../init/types";
+import type { StatePayload } from "../../types/state";
 import { appEntry } from "./helpers";
 
 function signupBlocker(app: App, release: ReleaseDetail): string {
@@ -36,7 +39,7 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
   const [submitError, setSubmitError] = useState("");
   const selectRef = useRef<HTMLSelectElement>(null);
   const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ["app-signup", user?.username, user?.role, releaseId],
+    queryKey: queryKeys.appWorkbench.signup(user, releaseId),
     queryFn: () => apiGet<StatePayload>(`/api/state?release_id=${encodeURIComponent(releaseId)}&include_allowed_actions=1`),
     enabled: !!releaseId,
     staleTime: 0,

@@ -52,7 +52,7 @@ test("App details show all migrated publications and replace the final record af
   await history.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "/tmp/app-official-history.png", fullPage: true });
 
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await page.request.post(base + "/api/login", { data: { username: "app_owner", password: "test-password" } });
   await page.reload();
   await page.getByTestId("app-row-release-pass").click();

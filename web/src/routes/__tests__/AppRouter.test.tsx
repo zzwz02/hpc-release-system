@@ -52,9 +52,6 @@ vi.mock("../../features/cicdAgent/JenkinsFailuresPage", () => ({
 vi.mock("../../features/cicdAgent/CicdAssistantPage", () => ({
   CicdAssistantPage: () => <div data-testid="cicd-assistant-page">cicd-assistant</div>,
 }));
-vi.mock("../../features/cicdAgent/CicdAssistantV2Page", () => ({
-  CicdAssistantV2Page: () => <div data-testid="cicd-assistant-v2-page">cicd-assistant-v2</div>,
-}));
 vi.mock("../../features/jiraAgent/JiraAgentPage", () => ({
   JiraAgentPage: () => <div data-testid="jira-agent-page">jira-agent</div>,
 }));
@@ -138,7 +135,6 @@ describe("AppRouter", () => {
     { view: "dependencies", testId: "dependencies-page" },
     { view: "jenkins-failures", testId: "jenkins-failures-page" },
     { view: "cicd-assistant", testId: "cicd-assistant-page" },
-    { view: "cicd-assistant-v2", testId: "cicd-assistant-v2-page" },
     { view: "jira-agent", testId: "jira-agent-page" },
     { view: "weekly-report", testId: "weekly-report-page" },
     { view: "mcp", testId: "mcp-page" },
@@ -152,6 +148,13 @@ describe("AppRouter", () => {
       });
     });
   }
+
+  it("redirects legacy /cicd-assistant-v2 to /cicd-assistant", async () => {
+    renderAt("RM", "/cicd-assistant-v2");
+    await waitFor(() => {
+      expect(screen.getByTestId("cicd-assistant-page")).toBeInTheDocument();
+    });
+  });
 
   // ── Non-Admin: no redirect ─────────────────────────────────────────────────
 

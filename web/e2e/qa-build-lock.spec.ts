@@ -84,7 +84,7 @@ test("QA/RM lock an App per cycle; final publication locks all builds and workbe
   await expect.poll(() => card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await card.screenshot({ path: "/tmp/qa-build-lock.png" });
 
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("app_owner");
   await page.reload();
   await page.getByLabel("选择 release").selectOption(first.id);
@@ -95,7 +95,7 @@ test("QA/RM lock an App per cycle; final publication locks all builds and workbe
   } });
   expect(denied.status()).toBe(403);
 
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("app_rm");
   expect((await page.request.post(base + "/api/releases/update", { data: { release_id: second.id, name: second.name,
     signup_deadline: "2000-01-01 23:59", qa_deadline: "2000-01-26 23:59", release_date: "2000-01-31" } })).ok()).toBeTruthy();

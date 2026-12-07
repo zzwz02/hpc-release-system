@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { DateInput } from "../../components/DateInput";
 import { Markdown } from "../../components/Markdown";
 import { can } from "../../lib/accessControl";
@@ -32,11 +33,11 @@ export function AutoWeeklyReportPane() {
   const [retry, setRetry] = useState(0);
   const alive = useRef(true);
   const picked = useRef(new Set<string>());
-  const defaults = useQuery({ queryKey: ["auto-weekly", "defaults", viewer], queryFn: autoDefaults, refetchOnMount: "always" });
-  const reports = useQuery({ queryKey: ["auto-weekly", "reports", viewer], queryFn: autoReports, refetchOnMount: "always" });
-  const jobs = useQuery({ queryKey: ["auto-weekly", "jobs", viewer], queryFn: autoJobs, enabled: canRun, refetchOnMount: "always" });
+  const defaults = useQuery({ queryKey: queryKeys.autoWeeklyReport.defaults(user), queryFn: autoDefaults, refetchOnMount: "always" });
+  const reports = useQuery({ queryKey: queryKeys.autoWeeklyReport.reports(user), queryFn: autoReports, refetchOnMount: "always" });
+  const jobs = useQuery({ queryKey: queryKeys.autoWeeklyReport.jobs(user), queryFn: autoJobs, enabled: canRun, refetchOnMount: "always" });
   const selected = params.get("report") || reports.data?.[0]?.id || "";
-  const report = useQuery({ queryKey: ["auto-weekly", "report", viewer, selected], queryFn: () => autoReport(selected), enabled: Boolean(selected), refetchOnMount: "always" });
+  const report = useQuery({ queryKey: queryKeys.autoWeeklyReport.report(user, selected), queryFn: () => autoReport(selected), enabled: Boolean(selected), refetchOnMount: "always" });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     const next = jobs.data?.find(item => !picked.current.has(item.id));
@@ -52,10 +53,10 @@ export function AutoWeeklyReportPane() {
       if (next.status !== "running") {
         terminal = true;
         setJobId("");
-        void client.invalidateQueries({ queryKey: ["auto-weekly", "jobs", viewer] });
+        void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.jobs(user) });
         if (next.status === "completed") {
-          void client.invalidateQueries({ queryKey: ["auto-weekly", "reports", viewer] });
-          void client.invalidateQueries({ queryKey: ["auto-weekly", "report", viewer, next.report_id] });
+          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
+          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, next.report_id) });
           if (!useUiStore.getState().autoWeeklyReportDirty) {
             setParams(current => { current.set("report", next.report_id); return current; });
           }
@@ -68,7 +69,7 @@ export function AutoWeeklyReportPane() {
       if (!controller.signal.aborted && alive.current) setError(message(err));
     });
     return () => controller.abort();
-  }, [jobId, canRun, retry, client, viewer, setParams]);
+  }, [jobId, canRun, retry, client, viewer, setParams, user]);
 
   async function select(id: string) {
     if (useUiStore.getState().autoWeeklyReportDirty && !(await confirmDialog({ body: "有未保存的周报修改，确认放弃？", confirmText: "放弃修改", danger: true }))) return;
@@ -127,8 +128,8 @@ export function AutoWeeklyReportPane() {
         <div className="weekly-report-main">
           {report.isError ? <p role="alert">{message(report.error)}</p> : report.data ?
             <ReportView key={`${viewer}:${selected}:${refreshKey}`} report={report.data} canRun={canRun} onSaved={next => {
-              client.setQueryData(["auto-weekly", "report", viewer, selected], next);
-              void client.invalidateQueries({ queryKey: ["auto-weekly", "reports", viewer] });
+              client.setQueryData(queryKeys.autoWeeklyReport.report(user, selected), next);
+              void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
             }} /> : <div className="panel empty">{selected ? "加载中…" : "从左侧选择自动周报。"}</div>}
         </div>
       </div>

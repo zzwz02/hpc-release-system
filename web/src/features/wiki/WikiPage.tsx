@@ -12,22 +12,24 @@
  *   "new"   — inline editor dialog (new article)
  *
  * Data:
- *   GET /api/wiki/articles            → list
- *   GET /api/wiki/articles/{id}       → single article
- *   POST /api/wiki/articles/save      → create/update
- *   POST /api/wiki/articles/pin       → toggle pin
- *   POST /api/wiki/articles/delete    → delete
- *   POST /api/wiki/images/upload      → paste-image upload (base64)
+ *   GET /api/platform/wiki/articles            → list
+ *   GET /api/platform/wiki/articles/{id}       → single article
+ *   POST /api/platform/wiki/articles/save      → create/update
+ *   POST /api/platform/wiki/articles/pin       → toggle pin
+ *   POST /api/platform/wiki/articles/delete    → delete
+ *   POST /api/platform/wiki/images/upload      → paste-image upload (base64)
  *
  * Markdown sole sink: <Markdown> component is the only allowed innerHTML sink.
  */
 
 import React, { useState, useRef, useCallback } from "react";
+import "./wiki.css";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshBar } from "../../components/RefreshBar";
 import { Markdown } from "../../components/Markdown";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { canEditWiki } from "../../lib/roles";
 import { formatServerTime } from "../../lib/time";
 import type { MarkdownOutlineItem } from "../../lib/markdown";
@@ -41,21 +43,18 @@ import type {
   WikiPinResponse,
   WikiImage,
   WikiImageUploadResponse,
-} from "../../types";
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Query keys + fetchers
 // ---------------------------------------------------------------------------
 
-const ARTICLES_QK = ["wiki", "articles"] as const;
-const ARTICLE_QK = (id: string) => ["wiki", "article", id] as const;
-
 async function fetchArticles(): Promise<WikiArticlesResponse> {
-  return apiGet<WikiArticlesResponse>("/api/wiki/articles");
+  return apiGet<WikiArticlesResponse>("/api/platform/wiki/articles");
 }
 
 async function fetchArticle(id: string): Promise<WikiArticleResponse> {
-  return apiGet<WikiArticleResponse>(`/api/wiki/articles/${encodeURIComponent(id)}`);
+  return apiGet<WikiArticleResponse>(`/api/platform/wiki/articles/${encodeURIComponent(id)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -374,7 +373,7 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
           setLog(`正在上传图片 ${file.name || ""}...`);
           const content_base64 = await fileToBase64(file);
           const res = await apiPost<WikiImageUploadResponse>(
-            "/api/wiki/images/upload",
+            "/api/platform/wiki/images/upload",
             {
               filename: file.name || "pasted-image.png",
               content_type: file.type || "image/png",
@@ -402,7 +401,7 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
     setSaving(true);
     setLog("保存中...");
     try {
-      const res = await apiPost<WikiSaveResponse>("/api/wiki/articles/save", {
+      const res = await apiPost<WikiSaveResponse>("/api/platform/wiki/articles/save", {
         id: article?.id ?? "",
         title: title.trim(),
         body_md: body,
@@ -517,7 +516,7 @@ export function WikiPage() {
     refetch: refetchList,
     error: listError,
   } = useQuery({
-    queryKey: ARTICLES_QK,
+    queryKey: queryKeys.wiki.articles(user),
     queryFn: fetchArticles,
     staleTime: Infinity,
     refetchInterval: false,
@@ -534,7 +533,7 @@ export function WikiPage() {
     isFetching: articleFetching,
     error: articleError,
   } = useQuery({
-    queryKey: ARTICLE_QK(selectedId),
+    queryKey: queryKeys.wiki.article(user, selectedId),
     queryFn: () => fetchArticle(selectedId),
     enabled: mode === "view" && !!selectedId,
     staleTime: Infinity,
@@ -548,20 +547,20 @@ export function WikiPage() {
   // ── Pin mutation ──────────────────────────────────────────────────────────
   const pinMutation = useMutation({
     mutationFn: (vars: { id: string; pinned: boolean }) =>
-      apiPost<WikiPinResponse>("/api/wiki/articles/pin", vars),
+      apiPost<WikiPinResponse>("/api/platform/wiki/articles/pin", vars),
     onSuccess: (res) => {
       // Update the article cache + invalidate list
-      queryClient.setQueryData(ARTICLE_QK(res.article.id), { article: res.article });
-      void queryClient.invalidateQueries({ queryKey: ARTICLES_QK });
+      queryClient.setQueryData(queryKeys.wiki.article(user, res.article.id), { article: res.article });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wiki.articles(user) });
     },
   });
 
   // ── Delete mutation ───────────────────────────────────────────────────────
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
-      apiPost("/api/wiki/articles/delete", { id }),
+      apiPost("/api/platform/wiki/articles/delete", { id }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ARTICLES_QK });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wiki.articles(user) });
       setMode("list");
       setSelectedId("");
     },
@@ -607,10 +606,10 @@ export function WikiPage() {
 
   function handleSaved(savedArticle: WikiArticle) {
     // Update article cache, invalidate list, then navigate to view mode
-    queryClient.setQueryData(ARTICLE_QK(savedArticle.id), {
+    queryClient.setQueryData(queryKeys.wiki.article(user, savedArticle.id), {
       article: savedArticle,
     });
-    void queryClient.invalidateQueries({ queryKey: ARTICLES_QK });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.wiki.articles(user) });
     setSelectedId(savedArticle.id);
     setMode("view");
   }

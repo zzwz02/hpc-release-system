@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test.use({ baseURL: process.env.REPRO_UI_URL || "http://127.0.0.1:8033" });
+test.use({ baseURL: process.env.REPRO_UI_URL || "http://127.0.0.1:5176" });
 
 for (const width of [1366, 1920]) {
   test(`SPD can reconsider a DevOps failure at ${width}px`, async ({ page }, testInfo) => {
@@ -16,11 +16,12 @@ for (const width of [1366, 1920]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.context().route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
       let data: unknown = {};
       if (route.request().method() === "POST") {
         posts.push({ path, body: route.request().postDataJSON() });
         data = { id: "e".repeat(32), status: "queued" };
-      } else if (path === "/api/me") data = { user: { username: "m00930", display_name: "DevOps", role: "SPD" } };
+      } else if (path === "/api/platform/auth/me") data = { user: { username: "m00930", display_name: "DevOps", role: "SPD" } };
       else if (path === "/api/state") data = { user_display_names: { m00930: "DevOps" }, releases: [], apps: [] };
       else if (path.endsWith("/summary")) data = { total_records: 1, groups: [] };
       else if (path.endsWith("/repro-tasks")) data = { tasks: [], enabled: true, worker_online: true };
@@ -59,7 +60,7 @@ for (const width of [1366, 1920]) {
       build_url: "https://jenkins.example/job/Hpc_Diffdock_Release/1543/", responsibility_events: [],
     };
     const task = {
-      id: "f".repeat(32), failure_id: 2188, status: "completed", requested_by: "hajiang", reason: "复现构建并核验根因",
+      id: "f".repeat(32), failure_id: 2188, status: "completed", adoptable: true, requested_by: "hajiang", reason: "复现构建并核验根因",
       node_name: "owner-x86-133", created_at: "2026-10-16T09:00:00", stale: false, resolved_by: null, cancel_requested: false,
       history: [{ status: "diagnosing", at: "2026-10-16T09:01:00", detail: "" }],
       report: {
@@ -82,6 +83,7 @@ for (const width of [1366, 1920]) {
     let writes = 0;
     await page.context().route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
       let data: unknown = {};
       if (route.request().method() !== "GET") writes++;
       if (path.endsWith("/download")) {
@@ -90,7 +92,7 @@ for (const width of [1366, 1920]) {
       }
       if (path.endsWith("/logs")) data = { logs: [{ name: "build-0-1.log", label: "未修改副本构建", bytes: 1234 }, { name: "build-3-1.log", label: "补丁副本构建", bytes: 5678 }] };
       else if (path.includes("/logs/")) data = { content: "#13 Successfully installed grpcio-tools-1.48.2 protobuf-3.20.0\n#27 [dbg 21/21] WORKDIR /workspace/tests\n#27 DONE 1.0s", start_line: 301, end_line: 600, total_lines: 600, previous_before: 300 };
-      else if (path === "/api/me") data = { user: { username: "hajiang", display_name: "Haiyang", role: "RM" } };
+      else if (path === "/api/platform/auth/me") data = { user: { username: "hajiang", display_name: "Haiyang", role: "RM" } };
       else if (path === "/api/state") data = { user_display_names: { m00859: "Jiazhen Gong" }, releases: [], apps: [] };
       else if (path.endsWith("/filter-options")) data = {};
       else if (path.endsWith("/summary")) data = { total_records: 1, groups: [] };

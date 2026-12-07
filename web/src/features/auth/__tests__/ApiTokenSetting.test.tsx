@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetch, apiGet, apiPost } from "../../../api/http";
+import { queryKeys } from "../../../api/queryKeys";
 import { confirmDialog } from "../../../lib/confirm";
 import { AccountMenu } from "../AccountMenu";
 
@@ -31,7 +32,7 @@ describe("Account API tokens", () => {
     await openTokens();
     expect(await screen.findByText("暂无 Token")).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledTimes(1);
-    expect(apiGet).toHaveBeenCalledWith("/api/account/tokens");
+    expect(apiGet).toHaveBeenCalledWith("/api/platform/account/tokens");
     expect(screen.getByText("hajiang")).toBeInTheDocument();
   });
   it("shows the generated secret once without putting it in caches", async () => {
@@ -41,8 +42,8 @@ describe("Account API tokens", () => {
     await openTokens();
     await user.click(await screen.findByRole("button", { name: "生成 Token" }));
     expect(await screen.findByLabelText("完整 API Token")).toHaveValue("rsapi_one-time-secret");
-    expect(apiPost).toHaveBeenCalledWith("/api/account/tokens", { name: "Jenkins" });
-    expect(JSON.stringify(client.getQueryData(["account-api-tokens", "hajiang"]))).not.toContain("one-time-secret");
+    expect(apiPost).toHaveBeenCalledWith("/api/platform/account/tokens", { name: "Jenkins" });
+    expect(JSON.stringify(client.getQueryData(queryKeys.admin.apiTokens({ username: "hajiang", role: "Owner" })))).not.toContain("one-time-secret");
     expect(client.getMutationCache().getAll()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "已保存" }));
     expect(screen.queryByLabelText("完整 API Token")).not.toBeInTheDocument();
@@ -72,7 +73,7 @@ describe("Account API tokens", () => {
     expect(apiPost).not.toHaveBeenCalled();
     vi.mocked(confirmDialog).mockResolvedValue(true);
     await user.click(screen.getByRole("button", { name: "撤销 Jenkins" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/account/tokens/1/revoke", {}));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/platform/account/tokens/1/revoke", {}));
     expect(screen.getByText("rsapi_...abcdef")).toBeInTheDocument();
   });
   it("shows errors and role status without granting new capabilities", async () => {
@@ -102,6 +103,6 @@ describe("Account API tokens", () => {
     vi.mocked(apiGet).mockResolvedValue({ tokens: [token], ci_allowed: true });
     await user.click(screen.getByRole("button", { name: "删除 Old" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "删除 Old" })).not.toBeInTheDocument());
-    expect(apiFetch).toHaveBeenLastCalledWith("/api/account/tokens/2", { method: "DELETE" });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/platform/account/tokens/2", { method: "DELETE" });
   });
 });

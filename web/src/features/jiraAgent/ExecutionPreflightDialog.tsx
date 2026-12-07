@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { SshKeyUploadDialog } from "./SshKeyUploadDialog";
-import { checkExecution, executionRequestId, getSshKeyInfo, jiraAgentSshKeyInfoKey, type ExecutionConfig, type ExecutionPreflight, type ExecutionSubmission, type ExecutionTargetResult, type PreflightContext } from "./jiraAgentApi";
+import { checkExecution, executionRequestId, getSshKeyInfo, type ExecutionConfig, type ExecutionPreflight, type ExecutionSubmission, type ExecutionTargetResult, type PreflightContext } from "./jiraAgentApi";
 
-export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", execution, context, onReady, onClose }: {
+export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", execution, context, onReady, onClose, auth }: {
   agentGroup: string; executorBackend?: string; execution: ExecutionConfig; context: PreflightContext;
-  onReady: (submission: ExecutionSubmission) => Promise<void>; onClose: () => void;
+  onReady: (submission: ExecutionSubmission) => Promise<void>; onClose: () => void; auth?: AuthScope | null;
 }) {
   const [sessions, setSessions] = useState<Record<string, string>>({});
   const [uploadTarget, setUploadTarget] = useState("");
@@ -16,7 +17,7 @@ export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", exe
   const [error, setError] = useState("");
   const controller = useRef<AbortController>();
   const requestId = useRef(executionRequestId());
-  const keyQuery = useQuery({ queryKey: jiraAgentSshKeyInfoKey(agentGroup, executorBackend), queryFn: () => getSshKeyInfo(agentGroup, executorBackend) });
+  const keyQuery = useQuery({ queryKey: queryKeys.jiraAgent.sshKeyInfo(auth, agentGroup, executorBackend), queryFn: () => getSshKeyInfo(agentGroup, executorBackend) });
   useEffect(() => () => controller.current?.abort(), []);
 
   async function submit(value: ExecutionPreflight) {

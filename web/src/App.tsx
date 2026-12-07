@@ -2,18 +2,20 @@
  * App — top-level shell.
  *
  * Mirrors the legacy three-state pattern (index.html):
- *   - loadingPage (null user = still bootstrapping from /api/me)
+ *   - loadingPage (null user = still bootstrapping from /api/platform/auth/me)
  *   - loginPage (undefined user = logged out, 401)
  *   - main shell + tabs (User = logged in)
  *
  * The header + sessionBox are rendered here; TabNav provides the tab bar.
  */
+import "./styles/index.css";
 import { useEffect } from "react";
 import { BrowserRouter, useLocation } from "react-router-dom";
 import { useAuth } from "./api/AuthContext";
 import { apiGet } from "./api/http";
 import { useUiStore } from "./store/uiStore";
-import type { StatePayload } from "./types";
+import type { User } from "./api/auth";
+import type { StatePayload } from "./types/state";
 import { LoginPage } from "./features/auth/LoginPage";
 import { AccountMenu } from "./features/auth/AccountMenu";
 import { TabNav } from "./routes/TabNav";
@@ -22,7 +24,6 @@ import { Toaster } from "./components/Toaster";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { qaPaneFromSearch } from "./features/qa/qaNavigation";
 import { pathMatches, routeForView } from "./routes/routeConfig";
-import "./App.css";
 
 /**
  * Seeds the shared `selectedReleaseId` from the current release once after
@@ -56,24 +57,13 @@ function ReleaseSeeder() {
   return null;
 }
 
-function AppShell() {
-  const { user, logout } = useAuth();
-
-  // null = bootstrapping
-  if (user === null) {
-    return (
-      <div id="loadingPage" className="fullscreen-center">
-        <span className="muted">加载中…</span>
-      </div>
-    );
-  }
-
-  // undefined = logged out
-  if (user === undefined) {
-    return <LoginPage />;
-  }
-
-  // Logged in
+function AuthenticatedShell({
+  user,
+  logout,
+}: {
+  user: User;
+  logout: () => Promise<void>;
+}) {
   const label = user.display_name
     ? `${user.display_name} (${user.username})`
     : user.username;
@@ -104,6 +94,27 @@ function AppShell() {
       </main>
     </>
   );
+}
+
+function AppShell() {
+  const { user, logout } = useAuth();
+
+  // null = bootstrapping
+  if (user === null) {
+    return (
+      <div id="loadingPage" className="fullscreen-center">
+        <span className="muted">加载中…</span>
+      </div>
+    );
+  }
+
+  // undefined = logged out
+  if (user === undefined) {
+    return <LoginPage />;
+  }
+
+  // Logged in
+  return <AuthenticatedShell key={user.username} user={user} logout={logout} />;
 }
 
 export function App() {

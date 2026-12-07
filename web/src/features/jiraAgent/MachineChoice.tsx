@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { JIRA_AGENT_MACHINES_KEY, SSH_TARGET_RE, defaultExecution, listMachines, type ExecutionConfig } from "./jiraAgentApi";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { SSH_TARGET_RE, defaultExecution, listMachines, type ExecutionConfig } from "./jiraAgentApi";
 
-export function MachineChoice({ agentGroup, disabled, onChange, initialValue }: {
-  agentGroup: string; disabled: boolean; onChange: (value: ExecutionConfig | null) => void; initialValue?: ExecutionConfig;
+export function MachineChoice({ agentGroup, disabled, onChange, initialValue, auth }: {
+  agentGroup: string; disabled: boolean; onChange: (value: ExecutionConfig | null) => void; initialValue?: ExecutionConfig; auth?: AuthScope | null;
 }) {
   const [value, setValue] = useState<ExecutionConfig>(() => ({ ...(initialValue ?? defaultExecution()), selection_policy: "as_needed", dataset_requirement: "auto" }));
   const [rows, setRows] = useState(initialValue?.targets.length ? initialValue.targets : [{ target: "", purpose: "" }]);
-  const machinesQuery = useQuery({ queryKey: JIRA_AGENT_MACHINES_KEY, queryFn: listMachines });
+  const machinesQuery = useQuery({ queryKey: queryKeys.jiraAgent.machines(auth), queryFn: listMachines });
   const count = (machinesQuery.data?.machines ?? []).filter(m => m.agent_group === agentGroup).length;
   const normalized = useMemo(() => rows.map(row => {
     const parts = row.target.trim().split("@");

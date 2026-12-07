@@ -4,7 +4,8 @@
  * (docTargetLabels, qaStatusLabels, cicdTaskStatusLabels, …).
  */
 
-import type { QaStatus, ArtifactKind } from "../types";
+import type { QaStatus } from "../features/appWorkbench/types";
+import type { ArtifactKind } from "../features/artifacts/types";
 import {
   DOC_TARGETS,
   QA_STATUSES,

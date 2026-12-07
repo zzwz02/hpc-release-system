@@ -148,7 +148,6 @@ test("register one reviewed commit and its deployment through the shared handoff
   const { job } = await response.json();
   const detail = async () => (await page.request.get(`${base}/api/jira-agent/learning/jobs/${job.id}`)).json();
   await expect.poll(async () => (await detail()).job.status).toBe("completed");
-  const proposal = (await detail()).proposals[0];
 
   // Uploaded baselines register an engineer-provided commit without Git access.
   const commit_sha = "a".repeat(40);

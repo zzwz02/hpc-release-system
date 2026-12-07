@@ -40,7 +40,7 @@ function mockApi(state: StatePayload) {
     if (url.startsWith("/api/cicd/requests")) return { requests: [] };
     if (url.startsWith("/api/cicd/deliveries")) return { deliveries: [] };
     if (url.startsWith("/api/apps/detail")) return { app_info_versions: [], official_versions: [] };
-    if (url.startsWith("/api/app-audit")) return { entries: [] };
+    if (url.startsWith("/api/apps/audit")) return { entries: [] };
     throw new Error(`unexpected GET ${url}`);
   });
   vi.mocked(apiPost).mockResolvedValue({});
@@ -92,7 +92,7 @@ describe("App list", () => {
     const button = await screen.findByTestId("sync-all-app-info-btn");
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/app-info/sync-all", { release_id: "rel-1" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/apps/app-info/sync-all", { release_id: "rel-1" }));
     expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("报名截止时间后停止保存后续结果") }));
   });
 
@@ -268,7 +268,7 @@ describe("basic information and app_info", () => {
     expect(screen.queryByTestId("app-info-sync")).toBeNull();
     fireEvent.click(screen.getByTestId("detail-tab-app_info"));
     fireEvent.click(screen.getByRole("button", { name: "更新 commit 和 app_info" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/app-info/sync", { app_id: "a", force: true }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/apps/app-info/sync", { app_id: "a", force: true }));
     expect(await screen.findByTestId("app-scope-warning")).toHaveTextContent("新增芯片 C600");
     expect(screen.getByTestId("app-scope-warning")).toHaveTextContent("最新 app_info 已同步");
     expect(screen.getByTestId("latest-app-info-section")).toHaveAttribute("open");
@@ -310,7 +310,7 @@ describe("basic information and app_info", () => {
     const section = await screen.findByTestId("latest-app-info-section");
     expect(within(section).getByText("尚未取得 app_info。")).toBeInTheDocument();
     fireEvent.click(within(section).getByRole("button", { name: "更新 commit 和 app_info" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/app-info/sync", { app_id: "a", force: true }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/apps/app-info/sync", { app_id: "a", force: true }));
   });
 
   it("shows a persistent sync failure and a scope warning after QA rejects the expansion", async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { ModelChoice, type ModelSelection } from "../jiraAgent/ModelChoice";
 import { getReviewSettings, listAgentConnections, saveReviewSettings, type ReviewSettings } from "../jiraAgent/jiraAgentApi";
 import { AgentConnections } from "./AgentConnections";
@@ -9,7 +10,7 @@ export function ReviewDefaults({ group, purpose, onDirty }: { group: string; pur
   const { user } = useAuth();
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
-  const query = useQuery({ queryKey: ["jira-review-defaults", group, purpose, user?.username, user?.role],
+  const query = useQuery({ queryKey: queryKeys.jiraAgent.reviewDefaults(user, group, purpose),
     queryFn: () => getReviewSettings(group, purpose), staleTime: 0, refetchOnMount: "always" });
   return <>
     {notice && <p className="platform-saved" role="status">{notice}</p>}
@@ -27,7 +28,7 @@ export function ReviewDefaults({ group, purpose, onDirty }: { group: string; pur
 function ReviewForm({ group, purpose, saved, onSaved, onReload, onDirty }: { group: string; purpose: string; saved: ReviewSettings; onSaved: () => Promise<unknown>; onReload: () => Promise<unknown>; onDirty: (dirty: boolean) => void }) {
   const { user } = useAuth();
   const cache = useQueryClient();
-  const connections = useQuery({ queryKey: ["jira-agent-connections", group, "review", user?.username, user?.role],
+  const connections = useQuery({ queryKey: queryKeys.jiraAgent.connections(user, group, "review"),
     queryFn: () => listAgentConnections(group, "review"), staleTime: 0, refetchOnMount: "always" });
   const [draft, setDraft] = useState(saved);
   const [dirty, setDirty] = useState(false);
@@ -80,6 +81,6 @@ function ReviewForm({ group, purpose, saved, onSaved, onReload, onDirty }: { gro
       </div></footer>
     </form>
     <AgentConnections purpose="review" group={group} rows={connections.data?.connections || []} defaultBackend={saved.backend} defaultConnection={saved.connection_id}
-      onSaved={async () => { await cache.invalidateQueries({ queryKey: ["jira-agent-connections", group, "review"] }); await cache.invalidateQueries({ queryKey: ["jira-agent-models", group] }); }} />
+      onSaved={async () => { await cache.invalidateQueries({ queryKey: queryKeys.jiraAgent.connections(user, group, "review") }); await cache.invalidateQueries({ queryKey: queryKeys.jiraAgent.modelsRoot(user, group) }); }} />
   </>;
 }

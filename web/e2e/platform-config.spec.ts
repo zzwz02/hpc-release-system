@@ -6,9 +6,10 @@ for (const width of [1440,390]) {
     const p={id:"glm",name:"OpenCode GLM",engine:"opencode",revision:1,enabled:true,model:"litellm/GLM-5.3",timeout_seconds:600,base_url:"https://agent.example",has_api_key:true};
     await page.route("**/api/**",async route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
+      if(!path.startsWith("/api/")) return route.continue();
       if(req.method()!=="GET")writes.push(path);
       let data:unknown={};
-      if(path==="/api/me") data={user:{username:"rm",role:"RM"}};
+      if(path==="/api/platform/auth/me") data={user:{username:"rm",role:"RM"}};
       if(path==="/api/state")data={releases:[],apps:[],user_display_names:{}};
       if(path==="/api/cicd-agent/repro-agents")data={default_agent_id:"glm",selection_revision:1,active:{agent_name:p.name,revision:1,model:p.model},agents:[p]};
       if(path==="/api/cicd-agent/repro-agents/discover-models") data={version:"test",models:[
@@ -38,8 +39,10 @@ for (const width of [1440,390]) {
 }
 test("non RM cannot mount profile management",async({page})=>{
   const seen:string[]=[];
-  await page.route("**/api/**",async route=>{const path=new URL(route.request().url()).pathname;seen.push(path);
-    await route.fulfill({json:path==="/api/me"?{user:{username:"owner",role:"Owner"}}:{}});});
+  await page.route("**/api/**",async route=>{const path=new URL(route.request().url()).pathname;
+    if(!path.startsWith("/api/")) return route.continue();
+    seen.push(path);
+    await route.fulfill({json:path==="/api/platform/auth/me"?{user:{username:"owner",role:"Owner"}}:{}});});
   await page.goto("/platform-config");await expect(page.getByText("无权限访问此页面。")).toBeVisible();
   expect(seen.some(p=>p.includes("repro-agents"))).toBeFalsy();
 });

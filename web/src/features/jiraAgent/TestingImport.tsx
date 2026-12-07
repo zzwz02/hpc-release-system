@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download, FileText, MessageSquare, Paperclip, X } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { downloadTestImport, importTestCase, prepareTestImport, type CaseDraft, type CaseImport } from "./jiraTestingApi";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -10,7 +11,7 @@ export function TestingImport({ conversation, ready, close }: {
   conversation: string; ready: (draft: CaseDraft) => void; close: () => void;
 }) {
   const { user } = useAuth();
-  const source = useQuery({ queryKey: ["jira-testing", `${user?.username}:${user?.role}`, "import", conversation],
+  const source = useQuery({ queryKey: queryKeys.jiraTesting.importSource(user, conversation),
     queryFn: () => importTestCase(conversation), retry: false, staleTime: 0, refetchOnMount: "always" });
   return <>
     {source.isPending && <p role="status">正在读取评论和文件列表…</p>}

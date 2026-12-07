@@ -27,7 +27,7 @@ it("posts all image lines, shows partial errors and exports flattened numeric an
   fireEvent.change(screen.getByLabelText("完整镜像名"), { target: { value: `docker pull ${image}\n${image}\nbad` } });
   fireEvent.click(screen.getByTestId("lookup-search"));
   const table = await screen.findByRole("table", { name: "测试命令" });
-  expect(apiPost).toHaveBeenCalledWith("/api/lookup/images", { images: [image, image, "bad"] });
+  expect(apiPost).toHaveBeenCalledWith("/api/qa/lookup/images", { images: [image, image, "bad"] });
   expect(screen.getByRole("alert")).toHaveTextContent("bad：不存在");
   expect(within(table).getByText("0")).toBeVisible();
   fireEvent.change(screen.getByLabelText("筛选测试命令"), { target: { value: "X301" } });
@@ -76,7 +76,7 @@ it("reads references from CSV cells without treating docker commands as image re
   await waitFor(() => expect(screen.getByLabelText("完整镜像名")).toHaveValue(image));
   fireEvent.click(screen.getByTestId("lookup-search"));
   await screen.findByTestId("lookup-image-result");
-  expect(apiPost).toHaveBeenCalledWith("/api/lookup/images", { images: [image] });
+  expect(apiPost).toHaveBeenCalledWith("/api/qa/lookup/images", { images: [image] });
 });
 
 it("prefers the digest reference column over a second reference containing tags", async () => {
@@ -88,7 +88,7 @@ it("prefers the digest reference column over a second reference containing tags"
   await waitFor(() => expect(screen.getByLabelText("完整镜像名")).toHaveValue(image));
   fireEvent.click(screen.getByTestId("lookup-search"));
   await screen.findByTestId("lookup-image-result");
-  expect(apiPost).toHaveBeenCalledWith("/api/lookup/images", { images: [image] });
+  expect(apiPost).toHaveBeenCalledWith("/api/qa/lookup/images", { images: [image] });
 });
 
 it("combines QA-style column filters and sorting while exporting full commits and numeric results", async () => {

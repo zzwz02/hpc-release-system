@@ -55,7 +55,7 @@ it("opens notification settings from platform config nav and renders channels", 
   mount();
   const row = await screen.findByTestId("channel-jenkinslib_replacer_changes");
   expect(screen.getByRole("link", { name: /通知设置/ })).toHaveAttribute("aria-current", "page");
-  expect(apiGet).toHaveBeenCalledWith("/api/notifications/channels");
+  expect(apiGet).toHaveBeenCalledWith("/api/platform/notifications/channels");
   expect(row).toHaveTextContent("白牌关键字替换规则变更提醒");
   expect(within(row).getByRole("button", { name: "测试" })).toBeDisabled();
 });
@@ -66,7 +66,7 @@ it("saves a notification channel without resending unchanged secrets and refresh
   expect(within(row).getByLabelText("ACCESS_TOKEN")).toHaveAttribute("placeholder", "****abcd");
   await userEvent.click(within(row).getByRole("button", { name: "保存" }));
   await waitFor(() =>
-    expect(apiPost).toHaveBeenCalledWith("/api/notifications/channels/save", {
+    expect(apiPost).toHaveBeenCalledWith("/api/platform/notifications/channels/save", {
       kind: "scope_request",
       enabled: true,
       access_token: null,
@@ -82,7 +82,7 @@ it("sends test notification when configured", async () => {
   const row = await screen.findByTestId("channel-scope_request");
   await userEvent.click(within(row).getByRole("button", { name: "测试" }));
   await waitFor(() =>
-    expect(apiPost).toHaveBeenCalledWith("/api/notifications/channels/test", { kind: "scope_request" }),
+    expect(apiPost).toHaveBeenCalledWith("/api/platform/notifications/channels/test", { kind: "scope_request" }),
   );
 });
 

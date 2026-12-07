@@ -37,15 +37,14 @@ import { ArtifactsPage } from "../features/artifacts/ArtifactsPage";
 import { DependenciesPage } from "../features/dependencies/DependenciesPage";
 import { LookupPage } from "../features/lookup/LookupPage";
 import { CicdPage } from "../features/cicd/CicdPage";
-import { CicdAssistantPage } from "../features/cicdAgent/CicdAssistantPage";
 import { JenkinsFailuresPage } from "../features/cicdAgent/JenkinsFailuresPage";
 import { WeeklyReportPage } from "../features/weeklyReport/WeeklyReportPage";
 import { WikiPage } from "../features/wiki/WikiPage";
 import { AdminPage } from "../features/admin/AdminPage";
 
-const CicdAssistantV2Page = lazyWithReload("cicd-assistant-v2", () =>
-  import("../features/cicdAgent/CicdAssistantV2Page").then((module) => ({
-    default: module.CicdAssistantV2Page,
+const CicdAssistantPage = lazyWithReload("cicd-assistant", () =>
+  import("../features/cicdAgent/CicdAssistantPage").then((module) => ({
+    default: module.CicdAssistantPage,
   })),
 );
 
@@ -75,10 +74,9 @@ const FEATURE_MAP: Record<string, React.ReactNode> = {
   lookup:    <LookupPage />,
   cicd:      <CicdPage />,
   "jenkins-failures": <JenkinsFailuresPage />,
-  "cicd-assistant":   <CicdAssistantPage />,
-  "cicd-assistant-v2": (
+  "cicd-assistant": (
     <Suspense fallback={<section className="view active p-2r muted">加载 CICD助手 中...</section>}>
-      <CicdAssistantV2Page />
+      <CicdAssistantPage />
     </Suspense>
   ),
   "jira-agent": (
@@ -146,6 +144,7 @@ export function AppRouter() {
           }
         />
       ))}
+      <Route path="/cicd-assistant-v2" element={<Navigate to="/cicd-assistant" replace />} />
       {/* Catch-all: redirect to root */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

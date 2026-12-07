@@ -1,6 +1,6 @@
 /** App display helpers. */
 
-import type { App } from "../types";
+import type { App } from "../features/appWorkbench/types";
 
 /** Human-readable name: official name plus latest app_info version (from the backend). */
 export function displayName(app: Pick<App, "name" | "id"> | null | undefined): string {

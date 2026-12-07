@@ -83,7 +83,7 @@ async function mockFailures(page: Page, role = "RM") {
     const matches = records.filter(record => record.record_state === state
       && (!url.searchParams.get("code_owner") || record.code_owner === url.searchParams.get("code_owner")));
     let data: unknown = {};
-    if (path === "/api/me") data = { user: { username: "alice", display_name: "Alice", role } };
+    if (path === "/api/platform/auth/me") data = { user: { username: "alice", display_name: "Alice", role } };
     else if (path === "/api/state") data = { apps: [], releases: [], user_display_names: { alice: "Alice", bob: "Bob" } };
     else if (path.endsWith("/preferences")) data = { enabled: false, send_time: "09:45", timezone: "Asia/Shanghai" };
     else if (path.endsWith("/filter-options")) data = { owners: [{ code_owner: "alice" }, { code_owner: "bob" }], owner_accounts: ["bob"] };

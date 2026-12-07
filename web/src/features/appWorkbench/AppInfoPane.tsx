@@ -3,9 +3,12 @@
  * synchronization, stored history and official (released) versions.
  */
 import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { formatServerTime } from "../../lib/time";
-import type { App, DeliveryImage } from "../../types";
+import type { App } from "./types";
+import type { DeliveryImage } from "../../types/common";
 import { DeliveryImages } from "../../components/DeliveryImages";
 import { recordedImages } from "../../lib/deliveryImages";
 import { orderChips, shortCommit } from "./helpers";
@@ -44,9 +47,10 @@ interface AppInfoPaneProps {
 }
 
 export function AppInfoPane({ app, canEdit, canEditRmFields, onSaved, onDirtyChange, onSync, syncing, syncDisabled }: AppInfoPaneProps) {
+  const { user } = useAuth();
   const info = app.latest_app_info;
   const { data: detail, error, isPending } = useQuery({
-    queryKey: ["app-detail", app.id, info?.id ?? 0],
+    queryKey: queryKeys.appWorkbench.detail(user, app.id, info?.id ?? 0),
     queryFn: () => apiGet<AppDetailResponse>(`/api/apps/detail?app_id=${encodeURIComponent(app.id)}`),
     staleTime: 0,
     refetchOnMount: true,

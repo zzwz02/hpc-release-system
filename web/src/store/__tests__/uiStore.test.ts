@@ -1,32 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useUiStore } from "../uiStore";
 
-// Reset store state between tests
 beforeEach(() => {
-  useUiStore.setState({
-    selectedApp: "",
-    appDetailDirty: false,
-    appDetailEditMode: false,
-    appDetailEditAppId: "",
-    lateDecisionEditAppId: "",
-    detailSectionOpen: {},
-    qaEditMode: false,
-    qaEditReleaseId: "",
-    qaAiSuggestions: {},
-    qaAiJob: null,
-    qaReportsReleaseId: "",
-    qaReportCompareId: "",
-    qaReportFilters: {
-      release: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 } },
-      test: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 } },
-      manager: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 } },
-    },
-    qaReportVisibleColumns: { release: null, test: null, manager: null },
-    cicdOverviewFilter: "Running",
-    cicdRecentDays: 30,
-    wikiUi: { selectedId: "", filter: "", mode: "list" },
-    ldapStatus: { enabled: false, uri: "" },
-  });
+  useUiStore.getState().resetForAccountChange();
 });
 
 describe("selectedApp", () => {
@@ -88,76 +64,6 @@ describe("QA edit mode", () => {
   });
 });
 
-describe("QA AI suggestions", () => {
-  it("setQaAiSuggestions stores suggestions", () => {
-    const suggestions = {
-      app1: { qa_status: "qa_passed", qa_issue_note: "", test_results: [] },
-    };
-    useUiStore.getState().setQaAiSuggestions(suggestions);
-    expect(useUiStore.getState().qaAiSuggestions["app1"].qa_status).toBe("qa_passed");
-  });
-
-  it("clearQaAiSuggestions resets to empty object", () => {
-    useUiStore.getState().setQaAiSuggestions({
-      app1: { qa_status: "cannot_release", qa_issue_note: "x", test_results: [] },
-    });
-    useUiStore.getState().clearQaAiSuggestions();
-    expect(useUiStore.getState().qaAiSuggestions).toEqual({});
-  });
-});
-
-describe("QA log filters", () => {
-  it("setQaReportFilter updates the text filter for a kind", () => {
-    useUiStore.getState().setQaReportFilter("release", "search text");
-    expect(useUiStore.getState().qaReportFilters.release.filter).toBe("search text");
-    // Other kinds unaffected
-    expect(useUiStore.getState().qaReportFilters.test.filter).toBe("");
-  });
-
-  it("setQaReportColFilter updates a specific column filter", () => {
-    useUiStore.getState().setQaReportColFilter("test", "Owner", "alice");
-    expect(useUiStore.getState().qaReportFilters.test.colFilters["Owner"]).toBe("alice");
-  });
-
-  it("setQaReportSort updates sort state", () => {
-    useUiStore.getState().setQaReportSort("manager", 3, -1);
-    const sort = useUiStore.getState().qaReportFilters.manager.sort;
-    expect(sort.col).toBe(3);
-    expect(sort.dir).toBe(-1);
-  });
-
-  it("resetQaReportState resets a kind to defaults", () => {
-    useUiStore.getState().setQaReportFilter("release", "some text");
-    useUiStore.getState().setQaReportSort("release", 2, -1);
-    useUiStore.getState().resetQaReportState("release");
-
-    const state = useUiStore.getState().qaReportFilters.release;
-    expect(state.filter).toBe("");
-    expect(state.sort.col).toBe(-1);
-    expect(state.sort.dir).toBe(1);
-  });
-});
-
-describe("CICD filters", () => {
-  it("cicdOverviewFilter defaults to Running", () => {
-    expect(useUiStore.getState().cicdOverviewFilter).toBe("Running");
-  });
-
-  it("setCicdOverviewFilter updates filter", () => {
-    useUiStore.getState().setCicdOverviewFilter("Stopped");
-    expect(useUiStore.getState().cicdOverviewFilter).toBe("Stopped");
-  });
-
-  it("cicdRecentDays defaults to 30", () => {
-    expect(useUiStore.getState().cicdRecentDays).toBe(30);
-  });
-
-  it("setCicdRecentDays updates days", () => {
-    useUiStore.getState().setCicdRecentDays(7);
-    expect(useUiStore.getState().cicdRecentDays).toBe(7);
-  });
-});
-
 describe("wiki UI state", () => {
   it("defaults to list mode", () => {
     expect(useUiStore.getState().wikiUi.mode).toBe("list");
@@ -167,19 +73,40 @@ describe("wiki UI state", () => {
     useUiStore.getState().setWikiUi({ selectedId: "wiki_123", mode: "view" });
     expect(useUiStore.getState().wikiUi.selectedId).toBe("wiki_123");
     expect(useUiStore.getState().wikiUi.mode).toBe("view");
-    // Other fields preserved
     expect(useUiStore.getState().wikiUi.filter).toBe("");
   });
 });
 
-describe("LDAP status", () => {
-  it("defaults to disabled", () => {
-    expect(useUiStore.getState().ldapStatus.enabled).toBe(false);
-  });
+describe("resetForAccountChange", () => {
+  it("clears release, app selection, dirty flags, edit locks, and wiki UI state", () => {
+    const store = useUiStore.getState();
+    store.setSelectedReleaseId("rel-1");
+    store.setSelectedApp("app-1");
+    store.setAppDetailDirty(true);
+    store.setComponentCompatibilityDirty(true);
+    store.setAutoWeeklyReportDirty(true);
+    store.setAppDetailEditMode(true);
+    store.setAppDetailEditAppId("app-1");
+    store.setLateDecisionEditAppId("app-2");
+    store.setDetailSectionOpen("doc", true);
+    store.setQaEditMode(true);
+    store.setQaEditReleaseId("rel-1");
+    store.setWikiUi({ selectedId: "w-1", filter: "hpc", mode: "edit" });
 
-  it("setLdapStatus updates the value", () => {
-    useUiStore.getState().setLdapStatus({ enabled: true, uri: "ldap://example.com" });
-    expect(useUiStore.getState().ldapStatus.enabled).toBe(true);
-    expect(useUiStore.getState().ldapStatus.uri).toBe("ldap://example.com");
+    useUiStore.getState().resetForAccountChange();
+
+    const reset = useUiStore.getState();
+    expect(reset.selectedReleaseId).toBe("");
+    expect(reset.selectedApp).toBe("");
+    expect(reset.appDetailDirty).toBe(false);
+    expect(reset.componentCompatibilityDirty).toBe(false);
+    expect(reset.autoWeeklyReportDirty).toBe(false);
+    expect(reset.appDetailEditMode).toBe(false);
+    expect(reset.appDetailEditAppId).toBe("");
+    expect(reset.lateDecisionEditAppId).toBe("");
+    expect(reset.detailSectionOpen).toEqual({});
+    expect(reset.qaEditMode).toBe(false);
+    expect(reset.qaEditReleaseId).toBe("");
+    expect(reset.wikiUi).toEqual({ selectedId: "", filter: "", mode: "list" });
   });
 });

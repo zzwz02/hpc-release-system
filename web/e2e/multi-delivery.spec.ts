@@ -85,7 +85,7 @@ test("QA records separate OS/CPU images and publication/history retain both dige
   await expect(arm).toContainText(armImage + "b".repeat(64));
   await page.screenshot({ path: "/tmp/qa-multi-delivery.png", fullPage: true });
 
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await page.request.post(base + "/api/login", { data: { username: "app_rm", password: "test-password" } });
   expect((await page.request.post(base + "/api/releases/update", { data: { release_id: release.id, name: release.name,
     signup_deadline: "2000-01-01 23:59", qa_deadline: "2000-01-26 23:59", release_date: "2000-01-31" } })).ok()).toBeTruthy();

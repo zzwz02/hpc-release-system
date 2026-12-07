@@ -8,6 +8,8 @@
  */
 import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { submitCicdRequest } from "../cicd/cicdApi";
 import {
   CICD_REQ_TYPE_LABEL,
@@ -32,7 +34,8 @@ import {
 } from "../../lib/git";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
-import type { App, CicdRequest } from "../../types";
+import type { App } from "./types";
+import type { CicdRequest } from "../cicd/types";
 import { CicdStatusPill } from "./pills";
 
 export function RepoPathInput({
@@ -108,6 +111,7 @@ interface AppCicdPaneProps {
 export function AppCicdPane({
   app, signedUpCycles, canEdit, pendingRequests, historyRequests, onSubmitted, onDirtyChange,
 }: AppCicdPaneProps) {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [editMode, setEditMode] = React.useState(false);
   const [form, setForm] = React.useState<ConfigForm>(() => formFromApp(app));
@@ -135,7 +139,7 @@ export function AppCicdPane({
   }
 
   function invalidate() {
-    void queryClient.invalidateQueries({ queryKey: ["cicd"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
     onSubmitted();
   }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, RefreshCw, ShieldX, Trash2, X } from "lucide-react";
 import { apiFetch, apiGet, apiPost } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { confirmDialog } from "../../lib/confirm";
 import "./apiTokens.css";
 
@@ -10,15 +11,15 @@ type ApiToken = {
   last_used_at: string; last_operation: string; revoked_at: string;
 };
 type TokenList = { tokens: ApiToken[]; ci_allowed: boolean };
-const ENDPOINT = "/api/account/tokens";
+const ENDPOINT = "/api/platform/account/tokens";
 const OPERATIONS: Record<string, string> = {
   owner_lookup: "Owner 查询", release_check: "构建准入检查", failure_report: "构建失败上报",
   test_results: "测试结果上报", release_gate_failure: "准入失败上报",
 };
 
-export function ApiTokenDialog({ username, onClose }: { username: string; onClose: () => void }) {
+export function ApiTokenDialog({ username, role, onClose }: { username: string; role?: string; onClose: () => void }) {
   const client = useQueryClient();
-  const queryKey = ["account-api-tokens", username];
+  const queryKey = queryKeys.admin.apiTokens({ username, role });
   const query = useQuery({ queryKey, queryFn: () => apiGet<TokenList>(ENDPOINT), retry: false, staleTime: 0 });
   const panel = useRef<HTMLDivElement>(null);
   const secretField = useRef<HTMLTextAreaElement>(null);

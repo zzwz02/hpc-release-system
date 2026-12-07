@@ -40,8 +40,8 @@ test("RM saves a full base image per row, edits legacy rows and queries the pars
   expect({ name: image.name, image: image.image, digest: image.digest }).toEqual({ name: "amgx-maca", image: address, digest });
   await expect(table).toContainText(reference);
   await expect(table.getByRole("textbox", { name: "完整镜像引用", exact: true })).toHaveValue("");
-  const found = await (await page.request.get(base + `/api/lookup/digest?digest=${encodeURIComponent(digest)}`)).json();
-  expect(found.base_images.some((row: { id: number }) => row.id === image.id)).toBe(true);
+  const found = await (await page.request.get(base + `/api/state?release_id=${encodeURIComponent(releaseId)}`)).json();
+  expect(found.release.base_images.some((row: { id: number; digest: string }) => row.id === image.id && row.digest === digest)).toBe(true);
   await panel.screenshot({ path: "/tmp/base-images-merged.png" });
 
   const row = table.getByRole("row").filter({ hasText: reference });

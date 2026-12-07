@@ -1,5 +1,34 @@
 import { expect, test } from "@playwright/test";
 
+interface MockRuleConfig {
+  enabled?: boolean;
+  mode?: string;
+  owner_role?: string;
+  [key: string]: unknown;
+}
+
+interface MockKnownFaultRule {
+  id: number;
+  revision: number;
+  state: string;
+  config: MockRuleConfig;
+  updated_by: string;
+  updated_at?: string;
+  deleted_by?: string;
+  deleted_at?: string;
+}
+
+interface RecordedWrite {
+  path: string;
+  body: {
+    config?: MockRuleConfig & { platforms?: string[]; ecc_states?: string[] };
+    source_record_ids?: number[];
+    expected_revision?: number;
+    record_ids?: number[];
+    [key: string]: unknown;
+  };
+}
+
 for (const width of [1440, 390]) {
   test(`owner build JIRA signature report at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 960 });
@@ -8,24 +37,24 @@ for (const width of [1440, 390]) {
     const record = { id: 3113, job_name: "Hpc_Slurm_Release", build_number: 247, official_name: "Slurm",
       code_owner: "hajiang", owner_role: "Code Owner", owner_account: "hajiang", normalized_stage: "build image",
       record_source: "pipeline_diagnosis", record_state: "active", key_error_snippet: keyError };
-    const writes: {path: string; body: any}[] = []; let rules: any[] = [];
+    const writes: RecordedWrite[] = []; let rules: MockKnownFaultRule[] = [];
     await page.route("**/api/**", async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       if (!path.startsWith("/api/")) return route.continue();
-      const body = req.method() === "GET" ? null : req.postDataJSON();
+      const body = (req.method() === "GET" ? null : req.postDataJSON()) as RecordedWrite["body"] | null;
       if (body) writes.push({path, body});
-      let data: any = {};
-      if (path === "/api/me") data = {user: {username: "hajiang", role: "Owner"}};
+      let data: Record<string, unknown> = {};
+      if (path === "/api/platform/auth/me") data = {user: {username: "hajiang", role: "Owner"}};
       else if (path === "/api/state") data = {apps: [], releases: [], user_display_names: {}};
       else if (path.endsWith("/filter-options")) data = {owners: [], owner_accounts: []};
       else if (path.endsWith("/summary")) data = {total_records: 1, groups: []};
       else if (path.endsWith("/failures")) data = {records: [record], total: 1, page: 1, page_size: 20, total_pages: 1};
       else if (path.endsWith("/known-fault-rules")) {
-        if (body) {
+        if (body?.config) {
           expect(body.config.mode).toBe("signature"); expect(body.config.owner_role).toBe("Code Owner");
           expect(body.source_record_ids).toEqual([3113]);
-          data = {id: 5, revision: 1, state: "active", config: {...body.config, scope_owner: "hajiang"}, updated_by: "hajiang"};
-          rules = [data];
+          const rule: MockKnownFaultRule = {id: 5, revision: 1, state: "active", config: {...body.config, scope_owner: "hajiang"}, updated_by: "hajiang"};
+          rules = [rule]; data = { ...rule };
         } else data = {items: rules};
       } else if (path.endsWith("/preview")) data = {preview_id: "c".repeat(32), rule_id: 5, revision: 1, rule_active: true,
         expires_at: "2026-12-01T17:00:00", items: [{id: 3113, app: "Slurm", job: record.job_name, build: 247,
@@ -73,17 +102,17 @@ for (const width of [1440, 390]) {
       record_source: "pipeline_diagnosis", record_state: "active", responsibility_status: "ai_suggested",
       key_error_snippet: "libibumad-dev : Depends: libibumad3 but a different version is to be installed",
       reason_summary: "依赖安装失败", created_at: "2026-11-23T09:00:00" };
-    let rules: any[] = [];
-    const writes: { path: string; body: any }[] = [];
+    let rules: MockKnownFaultRule[] = [];
+    const writes: RecordedWrite[] = [];
     // All requests are intercepted: this scenario cannot modify development data or send messages.
     await page.route("**/api/**", async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (!path.startsWith("/api/")) return route.continue();
-      const body = request.method() === "GET" ? null : request.postDataJSON();
+      const body = (request.method() === "GET" ? null : request.postDataJSON()) as RecordedWrite["body"] | null;
       if (body) writes.push({ path, body });
-      let data: any = {};
-      if (path === "/api/me") data = { user: { username: "rm", display_name: "RM Test", role: "RM" } };
+      let data: Record<string, unknown> = {};
+      if (path === "/api/platform/auth/me") data = { user: { username: "rm", display_name: "RM Test", role: "RM" } };
       else if (path === "/api/state") data = { apps: [], releases: [], user_display_names: {} };
       else if (path.endsWith("/tasks")) data = { tasks: [] };
       else if (path.endsWith("/requests")) data = { requests: [] };
@@ -93,10 +122,10 @@ for (const width of [1440, 390]) {
       else if (path.endsWith("/failures")) data = { records: [record], total: 1, page: 1, page_size: 20, total_pages: 1 };
       else if (path.endsWith("/failures/10")) data = { record };
       else if (path.endsWith("/known-fault-rules")) {
-        if (request.method() === "POST") {
-          const rule = { id: 1, revision: 1, state: body.config.enabled ? "active" : "disabled",
+        if (request.method() === "POST" && body?.config) {
+          const rule: MockKnownFaultRule = { id: 1, revision: 1, state: body.config.enabled ? "active" : "disabled",
             config: body.config, updated_by: "rm", updated_at: "2026-11-23T10:00:00" };
-          rules = [rule]; data = rule;
+          rules = [rule]; data = { ...rule };
         } else data = { items: rules };
       } else if (path.endsWith("/preview")) data = { preview_id: "a".repeat(32), rule_id: 1, revision: 1,
         rule_active: true, expires_at: "2026-11-23T10:15:00", items: [{ id: 10, app: "Demo", job: record.job_name,
@@ -170,26 +199,28 @@ for (const width of [1440, 390]) {
       code_owner: 'dyu', owner_role: 'Code Owner', owner_account: 'dyu', normalized_stage: 'test case results',
       record_source: 'test_case_result', record_state: 'active', responsibility_status: 'ai_suggested', chip: 'c500' };
     const defaults = { chips: ['c500'], platforms: ['ub22_x86'], ecc_states: ['ON'], case_names: ['MultispeciesTBL'], test_statuses: ['Failed'] };
-    let rules: any[] = []; const writes: any[] = [];
+    let rules: MockKnownFaultRule[] = []; const writes: RecordedWrite[] = [];
     await page.route('**/api/**', async route => {
       const req=route.request(), path=new URL(req.url()).pathname;
       if (!path.startsWith('/api/')) return route.continue();
-      const body=req.method()==='GET' ? null : req.postDataJSON();
+      const body=(req.method()==='GET' ? null : req.postDataJSON()) as RecordedWrite["body"] | null;
       if(body) writes.push({path,body});
-      let data: any = {};
-      if(path==='/api/me') data={user:{username:'dyu',role:'Owner'}};
+      let data: Record<string, unknown> = {};
+      if(path==='/api/platform/auth/me') data={user:{username:'dyu',role:'Owner'}};
       else if(path==='/api/state') data={apps:[],releases:[],user_display_names:{}};
       else if(path.endsWith('/filter-options')) data={owners:[],owner_accounts:[]};
       else if(path.endsWith('/summary')) data={total_records:1,groups:[]};
       else if(path.endsWith('/failures')) data={records:[record],total:1,page:1,page_size:20,total_pages:1};
       else if(path.endsWith('/scope-options')) data={defaults,options:{...defaults,chips:['c500','c600'],platforms:['ub22_x86','ub24_x86'],ecc_states:['ON','OFF'],case_names:['MultispeciesTBL','Coleman'],test_statuses:['Failed','Timeout','Exception']}};
       else if(path.endsWith('/known-fault-rules')) {
-        if(body) {data={id:4,revision:1,state:'active',updated_by:'dyu',updated_at:'2026-12-01T13:00:00',config:{...body.config,scope_owner:'dyu'}};rules=[data];}
-        else data={items:rules.filter(r => new URL(req.url()).searchParams.get('include_deleted') === 'true' || r.state !== 'deleted')};
+        if(body?.config) {
+          const rule: MockKnownFaultRule = {id:4,revision:1,state:'active',updated_by:'dyu',updated_at:'2026-12-01T13:00:00',config:{...body.config,scope_owner:'dyu'}};
+          rules=[rule]; data={...rule};
+        } else data={items:rules.filter(r => new URL(req.url()).searchParams.get('include_deleted') === 'true' || r.state !== 'deleted')};
       } else if(path.endsWith('/known-fault-rules/4') && req.method()==='DELETE') {
-        expect(body.expected_revision).toBe(1);
+        expect(body?.expected_revision).toBe(1);
         rules=[{...rules[0],revision:2,state:'deleted',config:{...rules[0].config,enabled:false},deleted_by:'dyu',deleted_at:'2026-12-01T14:00:00'}];
-        data=rules[0];
+        data={...rules[0]};
       } else if(path.endsWith('/known-fault-rules/4/history')) {
         data={rule:rules[0],hit_count:1,hits:[{failure_id:3445,revision:1,actor:'dyu',created_at:'2026-12-01T13:00:00'}],
           versions:[{revision:2,config:rules[0].config,actor:'dyu',created_at:rules[0].deleted_at,action:'deleted'}]};
@@ -220,9 +251,9 @@ for (const width of [1440, 390]) {
     await modal.getByText('匹配证据 · 测试结果',{exact:true}).click();
     await expect(modal.getByText('未覆盖的异常',{exact:true})).toBeVisible();
     await page.screenshot({path:info.outputPath(`jira-preview-${width}.png`),fullPage:true});
-    const saved=writes.find(w=>w.path.endsWith('/known-fault-rules')).body;
-    expect(saved.config.platforms).toEqual(['ub22_x86','ub24_x86']);expect(saved.config.ecc_states).toEqual([]);
-    expect(saved.source_record_ids).toEqual([3445]);
+    const saved=writes.find(w=>w.path.endsWith('/known-fault-rules'))?.body;
+    expect(saved?.config?.platforms).toEqual(['ub22_x86','ub24_x86']);expect(saved?.config?.ecc_states).toEqual([]);
+    expect(saved?.source_record_ids).toEqual([3445]);
     await modal.getByRole('button',{name:'确认应用 1 条',exact:true}).click();
     await page.locator('.confirm-card').getByRole('button',{name:'确认应用',exact:true}).click();
     await expect(modal.getByRole('status')).toContainText('已应用到 1 条记录');

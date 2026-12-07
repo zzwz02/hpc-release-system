@@ -5,10 +5,11 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "../../../api/AuthContext";
 import { apiFetch, apiGet, apiPost, apiPostNdjson } from "../../../api/http";
+import { queryKeys } from "../../../api/queryKeys";
 import { confirmDialog } from "../../../lib/confirm";
 import { toast } from "../../../lib/toast";
 import { ConversationBody, JiraAgentPage } from "../JiraAgentPage";
-import { jiraAgentConversationKey, type AgentEvent } from "../jiraAgentApi";
+import { type AgentEvent } from "../jiraAgentApi";
 import { type LearningJob, type LearningProposal } from "../jiraLearningApi";
 
 vi.mock("../../../api/http", () => ({
@@ -897,7 +898,7 @@ describe("JiraAgentPage", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const update = async (value: unknown) => {
       snapshot = value;
-      await act(async () => { await client.invalidateQueries({ queryKey: jiraAgentConversationKey("jac_1") }); });
+      await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.jiraAgent.conversation(vi.mocked(useAuth)().user, "jac_1") }); });
     };
     const user = userEvent.setup();
     renderPage("/jira-agent?issue=MC3-7672&conversation=jac_1", client);
@@ -1278,9 +1279,9 @@ describe("JiraAgentPage", () => {
     // Refreshes and queued -> running must preserve unsent edits.
     await user.type(screen.getByLabelText("补充信息"), "尚未发送");
     current = { ...current, state: "running", latest_turn: { ...current.latest_turn, status: "running" } };
-    await act(async () => { await client.invalidateQueries({ queryKey: ["jira-agent", "conversation", "jac_1"] }); });
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.jiraAgent.conversation(vi.mocked(useAuth)().user, "jac_1") }); });
     current = { ...current, state: "waiting_review", latest_turn: { ...current.latest_turn, status: "completed" } };
-    await act(async () => { await client.invalidateQueries({ queryKey: ["jira-agent", "conversation", "jac_1"] }); });
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.jiraAgent.conversation(vi.mocked(useAuth)().user, "jac_1") }); });
     expect(screen.getByLabelText("补充信息")).toHaveValue("尚未发送");
     await user.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith(

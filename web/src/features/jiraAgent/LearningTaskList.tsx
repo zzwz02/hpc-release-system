@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { learningActive, LEARNING_JOB_LABELS, LEARNING_JOB_TONES, listLearningJobs } from "./jiraLearningApi";
 
 export function LearningTaskList() {
@@ -9,7 +10,7 @@ export function LearningTaskList() {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("");
   const query = useInfiniteQuery({
-    queryKey: ["jira-learning", user?.username, "jobs", ""],
+    queryKey: queryKeys.jiraLearning.jobs(user, ""),
     queryFn: ({ pageParam }) => listLearningJobs("", pageParam), initialPageParam: 0,
     getNextPageParam: (page, pages) => page.has_more ? pages.reduce((count, p) => count + p.jobs.length, 0) : undefined,
     refetchInterval: (q) => q.state.data?.pages.some((page) => page.jobs.some((job) => learningActive(job.status))) ? 5000 : false,

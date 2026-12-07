@@ -3,7 +3,7 @@ import { apiPost } from "../../api/http";
 import { appTypeOptionsForTarget, normalizeDocTarget } from "../../lib/domainMetadata";
 import { docTargetLabels, docTargetOptions } from "../../lib/labels";
 import { toast } from "../../lib/toast";
-import type { App } from "../../types";
+import type { App } from "./types";
 
 function formFromApp(app: App) {
   return {

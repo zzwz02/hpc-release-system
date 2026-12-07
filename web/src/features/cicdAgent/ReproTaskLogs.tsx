@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ArrowDownToLine, Download, RefreshCw } from "lucide-react";
 import { apiGet } from "../../api/http";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 
 interface LogPage {
   content: string;
@@ -11,12 +12,12 @@ interface LogPage {
   previous_before: number | null;
 }
 
-export function ReproTaskLogs({ taskId, running, initialName = "" }: { taskId: string; running: boolean; initialName?: string }) {
+export function ReproTaskLogs({ taskId, running, initialName = "", auth }: { taskId: string; running: boolean; initialName?: string; auth?: AuthScope | null }) {
   const [selected, setSelected] = useState(initialName);
   const [before, setBefore] = useState<number>();
   const base = `/api/cicd-agent/repro-tasks/${encodeURIComponent(taskId)}/logs`;
   const listing = useQuery({
-    queryKey: ["repro-logs", taskId], queryFn: () => apiGet<{ logs: { name: string; label: string; bytes: number }[];
+    queryKey: queryKeys.cicdAgent.reproLogs(auth, taskId), queryFn: () => apiGet<{ logs: { name: string; label: string; bytes: number }[];
       retention?: { expired_at: string } | null }>(base),
     refetchInterval: running ? 5000 : false, retry: false,
   });
@@ -24,7 +25,7 @@ export function ReproTaskLogs({ taskId, running, initialName = "" }: { taskId: s
   const name = logs.some((log) => log.name === selected) ? selected
     : logs.filter((log) => log.name.startsWith("build-")).at(-1)?.name ?? logs[0]?.name ?? "";
   const content = useQuery({
-    queryKey: ["repro-log", taskId, name, before], enabled: Boolean(name),
+    queryKey: queryKeys.cicdAgent.reproLog(auth, taskId, name, before ?? -1), enabled: Boolean(name),
     queryFn: () => apiGet<LogPage>(`${base}/${encodeURIComponent(name)}${before !== undefined ? `?before=${before}` : ""}`),
     refetchInterval: running && before === undefined ? 5000 : false, retry: false,
   });

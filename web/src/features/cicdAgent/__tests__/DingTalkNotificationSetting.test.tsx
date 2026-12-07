@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiGet, apiPost } from "../../../api/http";
+import { queryKeys } from "../../../api/queryKeys";
 import { DingTalkNotificationSetting } from "../DingTalkNotificationSetting";
 
 vi.mock("../../../api/http", () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
@@ -32,7 +33,7 @@ describe("DingTalk binding", () => {
   it("shows a successful binding without an extra confirmation and supports pause / confirmed unbind", async () => {
     const client = renderSetting();
     await userEvent.click(screen.getByRole("button", { name: /钉钉提醒/ }));
-    client.setQueryData(["dingtalk-binding", "alice"], { ...binding, bound: true, enabled: true, nickname: "Alice" });
+    client.setQueryData(queryKeys.notifications.dingtalkBinding({ username: "alice" }), { ...binding, bound: true, enabled: true, nickname: "Alice" });
     expect(await screen.findByText("提醒已开启")).toBeInTheDocument();
     vi.mocked(apiPost).mockResolvedValue({ ...binding, bound: true, enabled: false });
     await userEvent.click(screen.getByRole("button", { name: "暂停提醒" }));

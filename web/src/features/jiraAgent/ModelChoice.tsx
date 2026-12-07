@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from "react";
+import "./jiraAgent.css";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { isRM } from "../../lib/roles";
 import { getAgentDefaultModel, listAgentExecutors, listAgentModels, listReviewModels } from "./jiraAgentApi";
 
@@ -14,7 +16,7 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
   const { user } = useAuth();
   const rm = isRM(user);
   const executors = useQuery({
-    queryKey: ["jira-agent-executors", group, user?.username, user?.role],
+    queryKey: queryKeys.jiraAgent.executors(user, group),
     queryFn: () => listAgentExecutors(group),
     enabled: rm && Boolean(group) && !disabled && !lockProvider && !executorControl,
     staleTime: 0, refetchOnMount: "always",
@@ -25,7 +27,7 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
       onChange({ ...value, executor_backend: executors.data.default_executor });
   }, [executorControl, lockProvider, disabled, value, executors.data, onChange]);
   const query = useQuery({
-    queryKey: ["jira-agent-models", group, backend, conversationId, user?.username, user?.role, connectionId, review],
+    queryKey: queryKeys.jiraAgent.models(user, group, backend, conversationId, connectionId ?? "", review),
     queryFn: () => review ? listReviewModels(group, connectionId || "") : listAgentModels(group, backend, conversationId, connectionId),
     enabled: rm && Boolean(group) && !disabled,
     staleTime: 0, refetchOnMount: "always",
@@ -87,7 +89,7 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
 
 function DefaultModel({ group }: { group: string }) {
   const { user } = useAuth();
-  const query = useQuery({ queryKey: ["jira-agent-default-model", group, user?.username, user?.role],
+  const query = useQuery({ queryKey: queryKeys.jiraAgent.defaultModel(user, group),
     queryFn: () => getAgentDefaultModel(group), enabled: Boolean(group), staleTime: 0, refetchOnMount: "always" });
   return <span className={query.isError ? "error" : "muted"}>
     {query.data ? `默认模型：${query.data.model} · ${query.data.effort}`

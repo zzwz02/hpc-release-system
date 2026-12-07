@@ -51,10 +51,6 @@ vi.mock("../../../lib/confirm", () => ({
 vi.mock("../../../store/uiStore", () => {
   let _state = {
     selectedReleaseId: "",
-    cicdOverviewFilter: "Running",
-    setCicdOverviewFilter: vi.fn(),
-    cicdRecentDays: 30,
-    setCicdRecentDays: vi.fn(),
   };
   // Supports both useUiStore() and useUiStore((s) => s.x) call patterns
   const store = (selector?: (s: typeof _state) => unknown) =>
@@ -217,8 +213,7 @@ describe("CicdPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setDefaultMocks();
-    // Reset mock state to known defaults before each test
-    _uiSetState({ cicdOverviewFilter: "Running" });
+    _uiSetState({ selectedReleaseId: "" });
   });
 
   // ── Query key exports ──────────────────────────────────────────────────────

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import "./jiraAgent.css";
+import "./skillUpload.css";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { listAgentConnections, type AgentConnection } from "./jiraAgentApi";
 import { compareSkill, uploadSkill, type SkillComparison, type SkillUpload, type SkillChange } from "./skillPackagesApi";
 
@@ -14,7 +17,7 @@ export function SkillDiff({ changes }: { changes: SkillChange[] }) {
 
 export function SkillService({ group, value, onChange, disabled }: { group: string; value: string; onChange: (value: string, row?: AgentConnection) => void; disabled?: boolean }) {
   const { user } = useAuth();
-  const rows = useQuery({ queryKey: ["jira-agent-connections", user?.username, group], queryFn: () => listAgentConnections(group) });
+  const rows = useQuery({ queryKey: queryKeys.jiraAgent.connections(user, group), queryFn: () => listAgentConnections(group) });
   return <label>分析服务<select aria-label="Skill 分析服务" value={value} disabled={disabled || rows.isPending} onChange={event => onChange(event.target.value, rows.data?.connections.find(r => `${r.executor_backend}:${r.connection_id}` === event.target.value))}>
     <option value="">当前默认服务</option>{rows.data?.connections.map(row => <option key={row.id} value={`${row.executor_backend}:${row.connection_id}`}>{row.name}</option>)}</select>{rows.isError && <span role="alert">无法读取服务连接：{String(rows.error)}</span>}</label>;
 }

@@ -35,11 +35,11 @@ test("account token lifecycle, real authorization and compact responsive dialog"
   const dialog = page.getByRole("dialog", { name: "API Token", exact: true });
   const tokenName = `Jenkins browser check ${Date.now()}`;
   await dialog.getByLabel("名称", { exact: true }).fill(tokenName);
-  const response = page.waitForResponse(r => r.url().endsWith("/api/account/tokens") && r.request().method() === "POST");
+  const response = page.waitForResponse(r => r.url().endsWith("/api/platform/account/tokens") && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "生成 Token", exact: true }).click();
   const created = (await (await response).json()).token;
   try {
-    expect((await page.request.delete(base + `/api/account/tokens/${created.id}`)).status()).toBe(409);
+    expect((await page.request.delete(base + `/api/platform/account/tokens/${created.id}`)).status()).toBe(409);
     await expect(dialog.getByLabel("完整 API Token")).toHaveValue(created.token);
     await dialog.getByRole("button", { name: "复制 Token", exact: true }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(created.token);
@@ -71,7 +71,7 @@ test("account token lifecycle, real authorization and compact responsive dialog"
     await page.getByRole("menuitem", { name: "API Token", exact: true }).click();
     await expect(dialog).toContainText(tokenName);
     await expect(dialog.getByLabel("完整 API Token")).toHaveCount(0);
-    const metadata = await page.request.get(base + "/api/account/tokens");
+    const metadata = await page.request.get(base + "/api/platform/account/tokens");
     expect(await metadata.text()).not.toContain(created.token);
     await dialog.getByRole("button", { name: `删除 ${tokenName}`, exact: true }).click();
     await page.getByTestId("confirm-cancel").click();
@@ -87,11 +87,11 @@ test("account token lifecycle, real authorization and compact responsive dialog"
     await dialog.getByRole("button", { name: "关闭 Token 管理" }).click();
     expect(errors).toEqual([]);
   } finally {
-    await page.request.post(base + `/api/account/tokens/${created.id}/revoke`);
-    await page.request.delete(base + `/api/account/tokens/${created.id}`);
+    await page.request.post(base + `/api/platform/account/tokens/${created.id}/revoke`);
+    await page.request.delete(base + `/api/platform/account/tokens/${created.id}`);
   }
   await page.getByRole("button", { name: "账号设置", exact: true }).click();
   await page.getByRole("menuitem", { name: "退出登录", exact: true }).click();
   await expect(page.getByRole("button", { name: "账号设置" })).toHaveCount(0);
-  expect((await (await page.request.get(base + "/api/me")).json()).user).toBeNull();
+  expect((await (await page.request.get(base + "/api/platform/auth/me")).json()).user).toBeNull();
 });

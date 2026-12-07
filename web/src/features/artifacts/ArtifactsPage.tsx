@@ -13,16 +13,18 @@
  * Actions (role-gated):
  *   刷新 (RM/Owner) — POST /api/artifacts/generate then reload active kind
  *   Manager Review CSV (RM) — show field picker pane, POST /api/artifacts/manager-review
- *   Download test-scope.csv (RM) — GET /api/test-scope.csv
+ *   Download test-scope.csv (RM) — GET /api/artifacts/test-scope.csv
  *   Download manager_review CSV — click triggers browser download of current text
  *
  * R2: staleTime:Infinity, no polling.  Explicit refetch only.
  */
 
 import React, { useState, useCallback, useEffect } from "react";
+import "./artifacts.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
 import { RefreshBar } from "../../components/RefreshBar";
 import { Markdown } from "../../components/Markdown";
@@ -33,10 +35,9 @@ import { can } from "../../lib/accessControl";
 import { downloadCsvText, parseCsvRows } from "../../lib/csv";
 import { toast } from "../../lib/toast";
 import { MANAGER_REVIEW_FIELD_OPTIONS } from "../../lib/domainMetadata";
-import type { ArtifactKind, StatePayload } from "../../types";
+import type { ArtifactKind } from "./types";
+import type { StatePayload } from "../../types/state";
 import {
-  ARTIFACT_KEY,
-  TEST_SCOPE_KEY,
   fetchArtifact,
   fetchTestScopeCsv,
   generateArtifacts,
@@ -315,7 +316,7 @@ export function ArtifactsPage() {
   // Releases list for the version selector (shared cache key with the other
   // tabs).  R2: staleTime Infinity, no polling — explicit refetch only.
   const { data: stateData } = useQuery({
-    queryKey: ["state", releaseId || ""],
+    queryKey: queryKeys.state.summary(user, releaseId || undefined),
     queryFn: () =>
       apiGet<StatePayload>(
         releaseId ? `/api/state?release_id=${encodeURIComponent(releaseId)}` : "/api/state",
@@ -345,7 +346,7 @@ export function ArtifactsPage() {
     refetch: refetchArtifact,
     error: artifactError,
   } = useQuery({
-    queryKey: activeKind ? ARTIFACT_KEY(releaseId, activeKind) : ["artifacts", "none"],
+    queryKey: activeKind ? queryKeys.artifacts.byKind(user, releaseId, activeKind) : queryKeys.artifacts.none(user),
     queryFn: () => fetchArtifact(releaseId, activeKind!),
     enabled: !!releaseId && !!activeKind,
     staleTime: Infinity,
@@ -357,7 +358,7 @@ export function ArtifactsPage() {
 
   // Pre-fetch test-scope CSV (lazy — only queried when downloaded)
   const { refetch: refetchTestScope } = useQuery({
-    queryKey: TEST_SCOPE_KEY(releaseId),
+    queryKey: queryKeys.artifacts.testScope(user, releaseId),
     queryFn: () => fetchTestScopeCsv(releaseId),
     enabled: false,  // fetched on demand only
     staleTime: 0,
@@ -393,7 +394,7 @@ export function ArtifactsPage() {
         await generateArtifacts(releaseId);
       }
       // Invalidate all artifact queries for this release so next fetch is fresh
-      await queryClient.invalidateQueries({ queryKey: ["artifacts", releaseId] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.artifacts.root(user, releaseId) });
       if (activeKind) {
         await refetchArtifact();
       }
@@ -402,12 +403,12 @@ export function ArtifactsPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [releaseId, canGenerate, queryClient, activeKind, refetchArtifact]);
+  }, [releaseId, canGenerate, queryClient, activeKind, refetchArtifact, user]);
 
   // After manager-review CSV is generated, reload it in the viewer
   async function handleManagerGenerated() {
     await queryClient.invalidateQueries({
-      queryKey: ARTIFACT_KEY(releaseId, "manager_review"),
+      queryKey: queryKeys.artifacts.byKind(user, releaseId, "manager_review"),
     });
     if (activeKind === "manager_review") {
       await refetchArtifact();

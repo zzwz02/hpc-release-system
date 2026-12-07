@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { scoreLabel, levelLabel } from "./TestingScoring";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { scoreLabel, levelLabel } from "./testingScoringUtils";
 import { toast } from "../../lib/toast";
 import { currentResult, CURRENT_LABELS, getTestEvidence, getTestEvaluations, retryTestEvaluation, type TestRun } from "./jiraTestingApi";
 
 const CRITERION_LABELS = { met: "完全满足", partial: "部分满足", unmet: "未满足", unknown: "证据不足" };
 
-export function TestingEvaluation({ run, refresh }: { run: TestRun; refresh: () => void }) {
+export function TestingEvaluation({ run, refresh, auth }: { run: TestRun; refresh: () => void; auth?: AuthScope | null }) {
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState(false);
   const [source, setSource] = useState("");
@@ -16,9 +17,9 @@ export function TestingEvaluation({ run, refresh }: { run: TestRun; refresh: () 
     if (!source && dialog.current?.open) dialog.current.close();
   }, [source]);
   const evaluation = run.evaluation;
-  const materials = useQuery({ queryKey: ["jira-testing", "evidence", run.conversation_id, evaluation?.id],
+  const materials = useQuery({ queryKey: queryKeys.jiraTesting.evidence(auth, run.conversation_id, evaluation?.id),
     queryFn: () => getTestEvidence(run.conversation_id, evaluation!.id), enabled: !!source && !!evaluation });
-  const records = useQuery({ queryKey: ["jira-testing", "evaluations", run.conversation_id, evaluation?.id],
+  const records = useQuery({ queryKey: queryKeys.jiraTesting.evaluations(auth, run.conversation_id, evaluation?.id),
     queryFn: () => getTestEvaluations(run.conversation_id), enabled: history });
   const material = materials.data?.sources.find((item) => item.id === source);
   if (!evaluation) return null;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Copy, Link2, Pause, Play, RefreshCw, Unlink, X } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 
 const ENDPOINT = "/api/cicd-agent/failure-notifications/dingtalk";
 type Binding = {
@@ -14,9 +15,9 @@ const RECEIPTS: Record<string, string> = {
   sent: "已提交钉钉", failed: "发送失败", uncertain: "发送结果待核实", preparing: "准备中", sending: "发送中", skipped: "未发送",
 };
 
-export function DingTalkNotificationSetting({ username }: { username: string }) {
+export function DingTalkNotificationSetting({ username, role }: { username: string; role?: string }) {
   const [open, setOpen] = useState(false);
-  const key = ["dingtalk-binding", username];
+  const key = queryKeys.notifications.dingtalkBinding({ username, role });
   const binding = useQuery({ queryKey: key, queryFn: () => apiGet<Binding>(ENDPOINT),
     enabled: Boolean(username), retry: false, refetchInterval: open ? 3000 : false });
   return <>
@@ -24,13 +25,13 @@ export function DingTalkNotificationSetting({ username }: { username: string }) 
       <BellRing size={15} aria-hidden="true" />钉钉提醒
       <span className="muted small">{binding.data?.bound ? binding.data.enabled ? "已开启" : "已暂停" : "未绑定"}</span>
     </button>
-    {open && <BindingDialog username={username} binding={binding.data} error={binding.error}
+    {open && <BindingDialog username={username} role={role} binding={binding.data} error={binding.error}
       onRefresh={() => void binding.refetch()} onClose={() => setOpen(false)} />}
   </>;
 }
 
-function BindingDialog({ username, binding, error, onRefresh, onClose }: {
-  username: string; binding?: Binding; error: Error | null; onRefresh: () => void; onClose: () => void;
+function BindingDialog({ username, role, binding, error, onRefresh, onClose }: {
+  username: string; role?: string; binding?: Binding; error: Error | null; onRefresh: () => void; onClose: () => void;
 }) {
   const client = useQueryClient();
   const panel = useRef<HTMLDivElement>(null);
@@ -42,7 +43,7 @@ function BindingDialog({ username, binding, error, onRefresh, onClose }: {
   const issue = useMutation({ mutationFn: () => apiPost<Code>(`${ENDPOINT}/code`, {}),
     onSuccess: value => { setCode(value); setCopied(false); } });
   const update = useMutation({ mutationFn: (action: "enable" | "disable" | "unbind") => apiPost<Binding>(ENDPOINT, { action }),
-    onSuccess: value => { client.setQueryData(["dingtalk-binding", username], value); setCode(undefined); setConfirmUnbind(false); } });
+    onSuccess: value => { client.setQueryData(queryKeys.notifications.dingtalkBinding({ username, role }), value); setCode(undefined); setConfirmUnbind(false); } });
   const busy = issue.isPending || update.isPending;
   const remaining = code ? Math.max(0, Math.ceil((Date.parse(code.expires_at) - now) / 1000)) : 0;
   useEffect(() => {

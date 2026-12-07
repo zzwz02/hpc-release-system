@@ -6,10 +6,12 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { qaStatusLabels } from "../../lib/labels";
 import { QaTabs } from "../qa/QaTabs";
 import { RefreshBar } from "../../components/RefreshBar";
-import type { DeliveryImage, QaStatus } from "../../types";
+import type { QaStatus } from "../appWorkbench/types";
+import type { DeliveryImage } from "../../types/common";
 import { DeliveryImages } from "../../components/DeliveryImages";
 import { recordedImages } from "../../lib/deliveryImages";
 import { BatchImageLookupPane } from "./BatchImageLookupPane";
@@ -37,16 +39,16 @@ function PublishedAppsPane() {
   const [selectedId, setSelectedId] = React.useState("");
   const [filter, setFilter] = React.useState("");
   const releases = useQuery({
-    queryKey: ["lookup", user?.username, user?.role, "releases"],
-    queryFn: () => apiGet<{ releases: FrozenRelease[] }>("/api/lookup/releases"),
+    queryKey: queryKeys.lookup.releases(user),
+    queryFn: () => apiGet<{ releases: FrozenRelease[] }>("/api/qa/lookup/releases"),
     staleTime: Infinity,
     refetchOnMount: "always",
   });
   const options = releases.data?.releases ?? [];
   const releaseId = options.find((release) => release.id === selectedId)?.id ?? options[0]?.id ?? "";
   const result = useQuery({
-    queryKey: ["lookup", user?.username, user?.role, "release", releaseId],
-    queryFn: () => apiGet<{ release: FrozenRelease; apps: PublishedApp[] }>(`/api/lookup/release?release_id=${encodeURIComponent(releaseId)}`),
+    queryKey: queryKeys.lookup.release(user, releaseId),
+    queryFn: () => apiGet<{ release: FrozenRelease; apps: PublishedApp[] }>(`/api/qa/lookup/release?release_id=${encodeURIComponent(releaseId)}`),
     enabled: !!releaseId && !releases.error,
     staleTime: Infinity,
     refetchOnMount: "always",

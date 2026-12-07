@@ -10,7 +10,7 @@ for (const width of [390, 1366]) {
     await page.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
       let data: unknown = {};
-      if (path === "/api/me") data = { user: { username: "hajiang", display_name: "Haiyang Jiang", role: "Owner" } };
+      if (path === "/api/platform/auth/me") data = { user: { username: "hajiang", display_name: "Haiyang Jiang", role: "Owner" } };
       else if (path === "/api/state") data = { releases: [], apps: [], user_display_names: {} };
       else if (path.endsWith("/failures")) data = { records: [], total: 0, page: 1, page_size: 20, total_pages: 1 };
       else if (path.endsWith("/summary")) data = { total_records: 0, groups: [] };

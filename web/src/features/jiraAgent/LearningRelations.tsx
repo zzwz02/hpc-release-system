@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { closeLearningDuplicate, combineLearningProposals, compareLearningProposals, type LearningProposal } from "./jiraLearningApi";
 
 const labels: Record<string, string> = { pending: "待审核", approved: "已通过审核", rejected: "已关闭", needs_revision: "重新整理中", published: "已入库" };
@@ -21,13 +22,13 @@ export function LearningRelations({ proposal }: { proposal: LearningProposal }) 
   const [limit, setLimit] = useState(8);
   const warnings = proposal.warnings || [];
   const chosen = selected.filter((id) => warnings.some((item) => item.proposal_id === id));
-  const comparison = useQuery({ queryKey: ["jira-learning", user?.username, "compare", proposal.id, other],
+  const comparison = useQuery({ queryKey: queryKeys.jiraLearning.compare(user, proposal.id, other),
     queryFn: () => compareLearningProposals(proposal.id, other), enabled: open && Boolean(other), staleTime: 0 });
   async function combine() {
     setBusy(true); setError("");
     try {
       const result = await combineLearningProposals([proposal.id, ...chosen], note, request);
-      await client.invalidateQueries({ queryKey: ["jira-learning"] });
+      await client.invalidateQueries({ queryKey: queryKeys.jiraLearning.root(user) });
       setParams((previous) => { const next = new URLSearchParams(previous); next.set("view", "learning"); next.set("learning_list", "jobs"); next.set("learning_job", result.job.id); next.delete("issue"); next.delete("learning_tab"); return next; });
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }

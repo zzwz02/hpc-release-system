@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, RefreshCw } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 
 type Preference = { account: string; enabled: boolean; send_time: string; timezone: string };
 const ENDPOINT = "/api/cicd-agent/failure-notifications/preferences";
 
-export function FailureNotificationToggle({ username }: { username: string }) {
+export function FailureNotificationToggle({ username, role }: { username: string; role?: string }) {
   const client = useQueryClient();
-  const key = ["failure-notification-preference", username];
+  const key = queryKeys.notifications.failurePreference({ username, role });
   const preference = useQuery({
     queryKey: key,
     queryFn: () => apiGet<Preference>(ENDPOINT),

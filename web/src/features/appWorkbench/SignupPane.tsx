@@ -11,7 +11,8 @@ import { apiPost } from "../../api/http";
 import { confirmDialog } from "../../lib/confirm";
 import { toast } from "../../lib/toast";
 import { releasePhaseLabel } from "../../lib/phase";
-import type { App, AppInfoTest, Entry, ReleaseDetail } from "../../types";
+import type { App, AppInfoTest } from "./types";
+import type { Entry, ReleaseDetail } from "../init/types";
 import { orderChips, shortCommit } from "./helpers";
 import { QaPill, ReadField } from "./pills";
 

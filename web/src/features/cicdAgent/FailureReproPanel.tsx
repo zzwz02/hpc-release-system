@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, RefreshCw, ShieldCheck, CircleAlert } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { ReproTaskLogs } from "./ReproTaskLogs";
 
 interface BuildFact {
@@ -153,7 +154,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const [logName, setLogName] = useState("");
   const logsRef = useRef<HTMLDetailsElement>(null);
   const query = useQuery({
-    queryKey: ["cicd-agent", "repro-tasks", recordId, user?.username, user?.role],
+    queryKey: queryKeys.cicdAgent.reproTasks(user, recordId),
     queryFn: () => apiGet<{ tasks: ReproTask[]; enabled: boolean; worker_online?: boolean;
       default_agent?: { agent: AgentSnapshot | null; selection_revision: number; available: boolean };
       evidence_archive?: { status: string; captured_at?: string; expired_at?: string } }>(`/api/cicd-agent/failures/${recordId}/repro-tasks`),
@@ -167,9 +168,9 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
   const reviewVersion = latest ? `${latest.id}:${latest.status}:${latest.resolved_by}:${latest.stale}` : "";
   useEffect(() => {
     if (!reviewVersion) return;
-    void queryClient.invalidateQueries({ queryKey: ["cicd-agent", "failures"] });
-    void queryClient.invalidateQueries({ queryKey: ["cicd-agent", "summary"] });
-  }, [queryClient, reviewVersion]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cicdAgent.failuresRoot(user) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cicdAgent.summaryRoot(user) });
+  }, [queryClient, reviewVersion, user]);
   const active = tasks.find((task) => !FINISHED.has(task.status));
   const task = tasks.find((item) => item.id === selected) ?? tasks[0];
   useEffect(() => setContinueAgentMode("original"), [task?.id]);
@@ -427,7 +428,7 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
         {patch.extension && <p>Agent 根据验证进展追加尝试：{patch.next_change}</p>}<pre>{patch.patch}</pre></details>)}
       <details ref={logsRef} open={logsOpen} onToggle={(e) => setLogsOpen(e.currentTarget.open)}>
         <summary>过程日志</summary>
-        {logsOpen && <ReproTaskLogs key={`${task.id}:${logName}`} taskId={task.id} initialName={logName} running={!FINISHED.has(task.status)} />}
+        {logsOpen && <ReproTaskLogs key={`${task.id}:${logName}`} auth={user} taskId={task.id} initialName={logName} running={!FINISHED.has(task.status)} />}
       </details>
       <details><summary>执行记录</summary><ol>{task.history.map((item, i) => <li key={i}>
         {item.at.replace("T", " ")} · {statusLabel(task, item.status)}{item.detail && ` · ${item.detail}`}

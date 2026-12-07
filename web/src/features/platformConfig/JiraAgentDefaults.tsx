@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { ModelChoice, type ModelSelection } from "../jiraAgent/ModelChoice";
 import { listAgentConnections, listAgentModelDefaults, saveAgentModelDefaults, type AgentModelDefaults } from "../jiraAgent/jiraAgentApi";
 import { ReviewDefaults } from "./ReviewDefaults";
@@ -8,7 +9,7 @@ import { AgentConnections } from "./AgentConnections";
 
 export function JiraAgentDefaults() {
   const { user } = useAuth();
-  const query = useQuery({ queryKey: ["jira-agent-model-defaults", user?.username, user?.role],
+  const query = useQuery({ queryKey: queryKeys.jiraAgent.modelDefaultsRoot(user),
     queryFn: listAgentModelDefaults, staleTime: 0, refetchOnMount: "always" });
   const [dirty, setDirty] = useState(false);
   const [purpose, setPurpose] = useState<"analysis" | "learning" | "evaluation">("analysis");
@@ -39,7 +40,7 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit, onDir
 }) {
   const { user } = useAuth();
   const cache = useQueryClient();
-  const connections = useQuery({ queryKey: ["jira-agent-connections", saved.agent_group, user?.username, user?.role],
+  const connections = useQuery({ queryKey: queryKeys.jiraAgent.connections(user, saved.agent_group),
     queryFn: () => listAgentConnections(saved.agent_group), staleTime: 0, refetchOnMount: "always" });
   const [connectionId, setConnectionId] = useState(saved.connection_id || "");
   const [selection, setSelection] = useState<ModelSelection>({ executor_backend: saved.executor_backend,
@@ -68,8 +69,11 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit, onDir
       await saveAgentModelDefaults(saved.agent_group, { ...selection,
         executor_backend: selection.executor_backend || saved.executor_backend, connection_id: connectionId, revision: saved.revision });
       setDirty(false); onSaved();
-      await Promise.all(["jira-agent-models", "jira-agent-executors", "jira-agent-default-model"].map(key =>
-        cache.invalidateQueries({ queryKey: [key] })));
+      await Promise.all([
+        queryKeys.jiraAgent.modelsRoot(user),
+        queryKeys.jiraAgent.executorsRoot(user),
+        queryKeys.jiraAgent.defaultModelRoot(user),
+      ].map(queryKey => cache.invalidateQueries({ queryKey })));
       await onReload();
     } catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
@@ -117,6 +121,11 @@ function DefaultsForm({ saved, groups, onGroup, onReload, onSaved, onEdit, onDir
   </form><AgentConnections key={`${user?.username}:${user?.role}:${saved.agent_group}`} group={saved.agent_group}
     rows={connections.data?.connections || []} defaultBackend={saved.executor_backend} defaultConnection={saved.connection_id || ""}
     onSaved={async () => {
-      await Promise.all(["jira-agent-connections", "jira-agent-models", "jira-agent-executors", "jira-agent-default-model"].map(key => cache.invalidateQueries({ queryKey: [key] })));
+      await Promise.all([
+        queryKeys.jiraAgent.connectionsRoot(user),
+        queryKeys.jiraAgent.modelsRoot(user),
+        queryKeys.jiraAgent.executorsRoot(user),
+        queryKeys.jiraAgent.defaultModelRoot(user),
+      ].map(queryKey => cache.invalidateQueries({ queryKey })));
     }} /></>;
 }

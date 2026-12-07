@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { Markdown } from "../../components/Markdown";
 import {
   getLearningJob, listLearningMaterials, LEARNING_JOB_LABELS, LEARNING_JOB_TONES,
@@ -30,7 +31,7 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
   const [expanded, setExpanded] = useState<Record<string, string>>({});
   const client = useQueryClient();
   const jobs = useInfiniteQuery({
-    queryKey: ["jira-learning", user?.username, "jobs", focusedIssueKey],
+    queryKey: queryKeys.jiraLearning.jobs(user, focusedIssueKey),
     queryFn: ({ pageParam }) => listLearningJobs(focusedIssueKey, pageParam), initialPageParam: 0,
     getNextPageParam: (page, pages) => page.has_more ? pages.reduce((sum, p) => sum + p.jobs.length, 0) : undefined,
     enabled: Boolean(focusedIssueKey),
@@ -39,8 +40,8 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
   const history = jobs.data?.pages.flatMap((page) => page.jobs) ?? [];
   const id = params.get("learning_job") || "";
   const detail = useQuery({
-    queryKey: ["jira-learning", user?.username, "job", id], queryFn: async () => {
-      const previous = client.getQueryData<Awaited<ReturnType<typeof getLearningJob>>>(["jira-learning", user?.username, "job", id]);
+    queryKey: queryKeys.jiraLearning.job(user, id), queryFn: async () => {
+      const previous = client.getQueryData<Awaited<ReturnType<typeof getLearningJob>>>(queryKeys.jiraLearning.job(user, id));
       const result = await getLearningJob(id, previous?.events.at(-1)?.seq || 0);
       return { ...result, events: [...new Map([...(previous?.events || []), ...result.events].map((event) => [event.id, event])).values()].sort((a, b) => a.seq - b.seq) };
     }, enabled: Boolean(id),
@@ -58,7 +59,7 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
   function selectJob(job: LearningJob) {
     setParams((previous) => { const next = new URLSearchParams(previous); next.set("view", "learning"); next.delete("issue"); next.set("learning_list", "jobs"); next.set("learning_job", job.id); next.delete("learning_tab"); return next; });
   }
-  async function update() { await client.invalidateQueries({ queryKey: ["jira-learning"] }); }
+  async function update() { await client.invalidateQueries({ queryKey: queryKeys.jiraLearning.root(user) }); }
   async function operate(action: "cancel" | "retry") {
     setBusy(true); setError("");
     try { await operateLearningJob(id, action, repositoryOnly); await update(); }
@@ -280,7 +281,7 @@ function LearningConversation({
 
 function SourceEvidence({ jobId, refs, notes = [] }: { jobId: string; refs: string[]; notes?: LearningProposal["evidence_notes"] }) {
   const { user } = useAuth();
-  const source = useQuery({ queryKey: ["jira-learning", user?.username, "evidence", jobId, refs], queryFn: () => listLearningMaterials(jobId, refs) });
+  const source = useQuery({ queryKey: queryKeys.jiraLearning.evidence(user, jobId, refs), queryFn: () => listLearningMaterials(jobId, refs) });
   if (source.isError) return <p className="jira-agent-warning">读取来源失败：{errorText(source.error)}</p>;
   if (!source.data) return <p className="muted">读取来源…</p>;
   const items = source.data.items.filter(item => refs.includes(item.id));

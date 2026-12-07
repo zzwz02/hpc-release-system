@@ -8,8 +8,10 @@
  * their own usage (the backend enforces this).
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import "./mcp.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { can } from "../../lib/accessControl";
 import mcpHarnesses from "../../../../shared/mcp_harnesses.json" with { type: "json" };
 import { confirmDialog } from "../../lib/confirm";
@@ -70,7 +72,7 @@ export function McpPage() {
   const viewer = `${user?.username ?? ""}:${user?.role ?? ""}`;
   const [pane, setPane] = useState<Pane>("setup");
   const canManagePermissions = can(user?.role, "mcp.permissions.manage");
-  const infoQuery = useQuery({ queryKey: ["mcp", "info", viewer], queryFn: getInfo });
+  const infoQuery = useQuery({ queryKey: queryKeys.mcp.info(user), queryFn: getInfo });
 
   return (
     <section className="view active mcp-page">
@@ -89,15 +91,15 @@ export function McpPage() {
       </div>
       {infoQuery.error && pane !== "permissions" && <div className="pane-error">{errorMessage(infoQuery.error)}</div>}
       {(pane === "setup" || (pane === "permissions" && !canManagePermissions)) && (
-        <SetupPane viewer={viewer} tools={infoQuery.data?.tools ?? []}
+        <SetupPane auth={user} tools={infoQuery.data?.tools ?? []}
           jiraWriteAll={infoQuery.data?.guest_jira_write_all ?? false}
           accessWarnings={infoQuery.data?.access_warnings ?? []} />
       )}
       {pane === "stats" && (
-        <StatsPane key={`stats:${viewer}`} viewer={viewer} canViewAll={infoQuery.data?.can_view_all ?? false} />
+        <StatsPane key={`stats:${viewer}`} auth={user} canViewAll={infoQuery.data?.can_view_all ?? false} />
       )}
       {canManagePermissions && (
-        <McpPermissionsPane key={`permissions:${viewer}`} viewer={viewer} active={pane === "permissions"} />
+        <McpPermissionsPane key={`permissions:${viewer}`} auth={user} active={pane === "permissions"} />
       )}
     </section>
   );
@@ -107,14 +109,14 @@ export function McpPage() {
 // 接入配置
 // ─────────────────────────────────────────────────────────────
 
-function SetupPane({ viewer, tools, jiraWriteAll, accessWarnings }: {
-  viewer: string;
+function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
+  auth: AuthScope | null | undefined;
   tools: { name: string; title: string; category: string; read_only: boolean; description: string }[];
   jiraWriteAll: boolean;
   accessWarnings: string[];
 }) {
   const queryClient = useQueryClient();
-  const tokensKey = ["mcp", "tokens", viewer];
+  const tokensKey = queryKeys.mcp.tokens(auth);
   const tokensQuery = useQuery({ queryKey: tokensKey, queryFn: listTokens });
   const [name, setName] = useState("");
   const [created, setCreated] = useState<McpToken | null>(null);
@@ -430,7 +432,7 @@ function percent(part: number, total: number) {
   return total ? `${Math.round((part / total) * 100)}%` : "-";
 }
 
-function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean }) {
+function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; canViewAll: boolean }) {
   const [days, setDays] = useState(30);
   const [username, setUsername] = useState("");
   const [token, setToken] = useState<{ id: string; username: string } | null>(null);
@@ -438,7 +440,7 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
   const [offset, setOffset] = useState(0);
   const tokenId = token?.id ?? "";
   const statsQuery = useQuery({
-    queryKey: ["mcp", "stats", viewer, days, username, tokenId, includeZhawu],
+    queryKey: queryKeys.mcp.stats(auth, days, username, tokenId, includeZhawu),
     queryFn: () => getStats(days, username, tokenId, includeZhawu),
   });
   const stats = statsQuery.data;
@@ -590,15 +592,15 @@ function StatsPane({ viewer, canViewAll }: { viewer: string; canViewAll: boolean
         </>
       )}
       <LogsPanel
-        viewer={viewer} days={days} username={username} tokenId={tokenId} includeZhawu={includeZhawu}
+        auth={auth} days={days} username={username} tokenId={tokenId} includeZhawu={includeZhawu}
         offset={offset} setOffset={setOffset} tools={(stats?.by_tool ?? []).map((row) => row.tool)}
       />
     </div>
   );
 }
 
-function LogsPanel({ viewer, days, username, tokenId, includeZhawu, offset, setOffset, tools }: {
-  viewer: string;
+function LogsPanel({ auth, days, username, tokenId, includeZhawu, offset, setOffset, tools }: {
+  auth: AuthScope | null | undefined;
   days: number;
   username: string;
   tokenId: string;
@@ -614,7 +616,7 @@ function LogsPanel({ viewer, days, username, tokenId, includeZhawu, offset, setO
   const filters: LogFilters = {
     days, username, include_zhawu: includeZhawu, tool, status, target: target.trim().toUpperCase(), token_id: tokenId, offset,
   };
-  const logsQuery = useQuery({ queryKey: ["mcp", "logs", viewer, filters], queryFn: () => getLogs(filters) });
+  const logsQuery = useQuery({ queryKey: queryKeys.mcp.logs(auth, filters), queryFn: () => getLogs(filters) });
   const total = logsQuery.data?.total ?? 0;
   const resetting = <T,>(setter: (value: T) => void) => (value: T) => { setter(value); setOffset(0); };
 

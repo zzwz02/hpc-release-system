@@ -16,7 +16,6 @@ describe("shared access control", () => {
     expect(rolesForTab("cicd")).toEqual(["RM", "Owner", "SPD"]);
     expect(rolesForTab("jenkins-failures")).toEqual(["RM", "Owner", "SPD", "QA"]);
     expect(rolesForTab("cicd-assistant")).toEqual(["RM", "Owner", "SPD"]);
-    expect(rolesForTab("cicd-assistant-v2")).toEqual(["RM", "Owner", "SPD"]);
     expect(rolesForTab("jira-agent")).toEqual(["RM", "Owner"]);
     expect(rolesForTab("weekly-report")).toEqual(["RM", "Owner"]);
     expect(rolesForTab("mcp")).toEqual(["RM", "Owner", "QA", "SPD", "Guest"]);

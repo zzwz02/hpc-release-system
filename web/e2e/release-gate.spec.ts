@@ -44,14 +44,14 @@ test("RM manages exact release admission; SPD reads only; compact desktop/mobile
     expect(await form.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBeTruthy();
     await page.screenshot({ path: info.outputPath(`release-gate-${width}.png`), fullPage: true });
   }
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("gate_spd");
   await page.reload();
   await page.getByRole("button", { name: "Release 构建准入", exact: true }).click();
   await expect(row.getByRole("checkbox")).toBeDisabled();
   await expect(panel.getByRole("button", { name: "新增", exact: true })).toHaveCount(0);
   await expect(row.getByRole("button")).toHaveCount(0);
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("gate_rm");
   await page.reload();
   await page.getByRole("button", { name: "Release 构建准入", exact: true }).click();

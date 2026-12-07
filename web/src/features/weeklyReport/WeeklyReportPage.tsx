@@ -6,9 +6,11 @@
  * and sets manual sheet ↔ account overrides; Owner only reads.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "./weeklyReport.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { can } from "../../lib/accessControl";
 import { formatDuration, formatLlmProgress } from "../../lib/llmProgress";
 import { toast } from "../../lib/toast";
@@ -24,8 +26,6 @@ import {
   getWeek,
   listRunningJobs,
   listWeeks,
-  weeklyReportWeekKey,
-  weeklyReportWeeksKey,
   type Finding,
   type WeekDetail,
   type WeekListItem,
@@ -58,14 +58,13 @@ export function WeeklyReportPage() {
 function WeeklyCheckPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const viewer = `${user?.username ?? ""}:${user?.role ?? ""}`;
   const canRun = can(user?.role, "weekly-report.run");
   const [searchParams, setSearchParams] = useSearchParams();
   const [upload, setUpload] = useState({ mounted: false, open: false });
   const [showMembers, setShowMembers] = useState(false);
   const [jobId, setJobId] = useState("");
 
-  const weeksQuery = useQuery({ queryKey: weeklyReportWeeksKey(viewer), queryFn: listWeeks });
+  const weeksQuery = useQuery({ queryKey: queryKeys.weeklyReport.weeks(user), queryFn: listWeeks });
   const weeks = useMemo(() => weeksQuery.data ?? [], [weeksQuery.data]);
   const selectedKey = searchParams.get("week") || weeks[0]?.week_key || "";
   const selectWeek = useCallback(
@@ -76,7 +75,7 @@ function WeeklyCheckPage() {
   // An analysis keeps running on the server when the page is refreshed or
   // left; on the way back the page picks it up again (once per job).
   const runningQuery = useQuery({
-    queryKey: ["weekly-report", "jobs", viewer],
+    queryKey: queryKeys.weeklyReport.jobs(user),
     queryFn: listRunningJobs,
     enabled: canRun,
     refetchOnMount: "always",
@@ -91,7 +90,7 @@ function WeeklyCheckPage() {
 
   // The analysis runs in the background; its progress is polled while it runs.
   const jobQuery = useQuery({
-    queryKey: ["weekly-report", "job", viewer, jobId],
+    queryKey: queryKeys.weeklyReport.job(user, jobId),
     queryFn: () => getJob(jobId),
     enabled: canRun && Boolean(jobId),
     refetchInterval: (query) => (!query.state.data || query.state.data.status === "running" ? 1000 : false),
@@ -106,11 +105,10 @@ function WeeklyCheckPage() {
     if (!finishedWeek) return;
     setJobId("");
     setUpload({ mounted: false, open: false });
-    void queryClient.invalidateQueries({ queryKey: ["weekly-report", "weeks"] });
-    void queryClient.invalidateQueries({ queryKey: ["weekly-report", "week"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.weeklyReport.root(user) });
     selectWeek(finishedWeek);
     toast.success(`${finishedWeek} 分析完成`);
-  }, [finishedWeek, queryClient, selectWeek]);
+  }, [finishedWeek, queryClient, selectWeek, user]);
 
   return (
     <section className="view active weekly-report" data-testid="weekly-report-page">
@@ -167,7 +165,7 @@ function WeeklyCheckPage() {
         </aside>
         <div className="weekly-report-main">
           {selectedKey ? (
-            <WeekView key={selectedKey} weekKey={selectedKey} viewer={viewer} />
+            <WeekView key={selectedKey} weekKey={selectedKey} auth={user} />
           ) : (
             <div className="panel empty">{weeksQuery.isLoading ? "加载中..." : "从左侧选择一周。"}</div>
           )}
@@ -183,7 +181,7 @@ function WeeklyCheckPage() {
           onClose={() => setUpload({ mounted: Boolean(jobId), open: false })}
         />
       )}
-      {showMembers && <MembersDialog onClose={() => setShowMembers(false)} />}
+      {showMembers && <MembersDialog auth={user} onClose={() => setShowMembers(false)} />}
     </section>
   );
 }
@@ -215,9 +213,9 @@ function WeekList({
   );
 }
 
-function WeekView({ weekKey, viewer }: { weekKey: string; viewer: string }) {
+function WeekView({ weekKey, auth }: { weekKey: string; auth: AuthScope | null | undefined }) {
   const weekQuery = useQuery({
-    queryKey: weeklyReportWeekKey(weekKey, viewer),
+    queryKey: queryKeys.weeklyReport.week(auth, weekKey),
     queryFn: () => getWeek(weekKey),
   });
   const [person, setPerson] = useState("");

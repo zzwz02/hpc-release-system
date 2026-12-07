@@ -5,7 +5,7 @@ test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires isolated tests.ru
 
 test("driver / SDK creates one joint record for every eligible App and retries failed scope queries", async ({ page }) => {
   expect((await page.request.post(base + "/api/login", { data: { username: "app_qa", password: "test-password" } })).ok()).toBeTruthy();
-  const inventory = await (await page.request.get(base + "/api/lookup/latest-running")).json();
+  const inventory = await (await page.request.get(base + "/api/qa/lookup/latest-running")).json();
   const ids = [...new Set(inventory.rows.map((row: { app_id: string }) => row.app_id))].sort();
   await page.route("**/api/component-compatibility/components", route => route.fulfill({
     status: 502, contentType: "application/json",
@@ -22,7 +22,7 @@ test("driver / SDK creates one joint record for every eligible App and retries f
   await form.getByRole("combobox", { name: "组件", exact: true }).selectOption("driver-sdk");
   const version = `browser-${Date.now()}`;
   await form.getByLabel("组件版本（MACA 版本）", { exact: true }).fill(version);
-  const created = page.waitForResponse(response => response.url().endsWith("/api/component-compatibility") && response.request().method() === "POST");
+  const created = page.waitForResponse(response => response.url().endsWith("/api/qa/component-compatibility") && response.request().method() === "POST");
   await form.getByRole("button", { name: "创建并生成 App 清单" }).click();
   const response = await created;
   expect(response.ok(), await response.text()).toBeTruthy();
@@ -39,7 +39,7 @@ test("driver / SDK creates one joint record for every eligible App and retries f
   await row.getByRole("button", { name: /保存.*兼容性结论/ }).click();
   await expect(row).toContainText("app_qa");
   for (const alias of ["driver", "sdk"]) {
-    const duplicate = await page.request.post(base + "/api/component-compatibility", {
+    const duplicate = await page.request.post(base + "/api/qa/component-compatibility", {
       data: { component: alias, component_version: version },
     });
     expect(duplicate.status()).toBe(409);
@@ -48,7 +48,7 @@ test("driver / SDK creates one joint record for every eligible App and retries f
   await expect(pane.locator(".component-conclusion-summary")).toContainText(`driver / SDK · ${version}`);
   await expect(row.getByRole("combobox")).toHaveValue("pass");
   await expect(row.getByRole("textbox")).toHaveValue("driver 与 SDK 联合验证通过");
-  const saved = await (await page.request.get(`${base}/api/component-compatibility/${report.id}`)).json();
+  const saved = await (await page.request.get(`${base}/api/qa/component-compatibility/${report.id}`)).json();
   expect(saved.apps.find((app: { app_id: string }) => app.app_id === "runtime-published").qa_comment).toBe("driver 与 SDK 联合验证通过");
   await page.screenshot({ path: "/tmp/component-conclusions-driver-sdk.png", fullPage: true });
 });
@@ -64,7 +64,7 @@ test("QA creates component versions, saves App verdicts, and Owners read fixed s
   const version = `3.10.${Date.now()}`;
   await form.getByRole("combobox", { name: "组件", exact: true }).selectOption(component);
   await form.getByLabel("组件版本（MACA 版本）", { exact: true }).fill(version);
-  let created = page.waitForResponse(response => response.url().endsWith("/api/component-compatibility") && response.request().method() === "POST");
+  let created = page.waitForResponse(response => response.url().endsWith("/api/qa/component-compatibility") && response.request().method() === "POST");
   await form.getByRole("button", { name: "创建并生成 App 清单" }).click();
   const first = await (await created).json();
   expect(first.apps).toHaveLength(2);
@@ -79,7 +79,7 @@ test("QA creates component versions, saves App verdicts, and Owners read fixed s
   await row.getByRole("textbox", { name: `${name} 的 comment`, exact: true }).fill("C600 测试失败（浏览器验证）");
   await row.getByRole("button", { name: `保存 ${name} 的兼容性结论`, exact: true }).click();
   await expect(row).toContainText("app_qa");
-  let stored = await (await page.request.get(`${base}/api/component-compatibility/${first.id}`)).json();
+  let stored = await (await page.request.get(`${base}/api/qa/component-compatibility/${first.id}`)).json();
   let app = stored.apps.find((item: { app_id: string }) => item.app_id === "runtime-published");
   expect(app.qa_status).toBe("fail");
   expect(app.qa_comment).toBe("C600 测试失败（浏览器验证）");
@@ -89,11 +89,11 @@ test("QA creates component versions, saves App verdicts, and Owners read fixed s
   await row.getByRole("textbox", { name: `${name} 的 comment`, exact: true }).fill("");
   await row.getByRole("button", { name: `保存 ${name} 的兼容性结论`, exact: true }).click();
   await expect(pane).toContainText("pass 1");
-  stored = await (await page.request.get(`${base}/api/component-compatibility/${first.id}`)).json();
+  stored = await (await page.request.get(`${base}/api/qa/component-compatibility/${first.id}`)).json();
   app = stored.apps.find((item: { app_id: string }) => item.app_id === "runtime-published");
   expect(app.qa_comment).toBe("");
   await row.getByRole("textbox", { name: `${name} 的 comment`, exact: true }).fill("当前页面草稿");
-  expect((await page.request.post(`${base}/api/component-compatibility/${first.id}/apps/runtime-published`, {
+  expect((await page.request.post(`${base}/api/qa/component-compatibility/${first.id}/apps/runtime-published`, {
     data: { qa_status: "fail", qa_comment: "另一位 QA 已更新", revision: app.revision },
   })).ok()).toBeTruthy();
   await row.getByRole("button", { name: `保存 ${name} 的兼容性结论`, exact: true }).click();
@@ -106,7 +106,7 @@ test("QA creates component versions, saves App verdicts, and Owners read fixed s
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   await form.getByRole("combobox", { name: "组件", exact: true }).selectOption(component);
   await form.getByLabel("组件版本（MACA 版本）", { exact: true }).fill(version + ".1");
-  created = page.waitForResponse(response => response.url().endsWith("/api/component-compatibility") && response.request().method() === "POST");
+  created = page.waitForResponse(response => response.url().endsWith("/api/qa/component-compatibility") && response.request().method() === "POST");
   await form.getByRole("button", { name: "创建并生成 App 清单" }).click();
   const second = await (await created).json();
   expect(second.id).not.toBe(first.id);
@@ -126,6 +126,6 @@ test("QA creates component versions, saves App verdicts, and Owners read fixed s
   await expect(row).toContainText("另一位 QA 已更新");
   await expect(pane.getByRole("button", { name: /新建/ })).toHaveCount(0);
   await expect(row.getByRole("textbox")).toHaveCount(0);
-  const denied = await page.request.post(`${base}/api/component-compatibility/${first.id}/apps/runtime-published`, { data: { qa_status: "pass", qa_comment: "", revision: 0 } });
+  const denied = await page.request.post(`${base}/api/qa/component-compatibility/${first.id}/apps/runtime-published`, { data: { qa_status: "pass", qa_comment: "", revision: 0 } });
   expect(denied.status()).toBe(403);
 });

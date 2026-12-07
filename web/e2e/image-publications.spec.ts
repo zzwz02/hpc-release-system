@@ -6,15 +6,15 @@ test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires tests.run_app_inf
 for (const username of ["app_owner", "app_qa", "app_rm"]) {
   test(`${username} resolves a published digest live and expands its actual test configuration`, async ({ page }) => {
     expect((await page.request.post(base + "/api/login", { data: { username, password: "test-password" } })).ok()).toBeTruthy();
-    const releases = await (await page.request.get(base + "/api/lookup/releases")).json();
+    const releases = await (await page.request.get(base + "/api/qa/lookup/releases")).json();
     const release = releases.releases.find((item: { name: string }) => item.name === "image-publication-2");
-    const published = await (await page.request.get(base + `/api/lookup/release?release_id=${release.id}`)).json();
+    const published = await (await page.request.get(base + `/api/qa/lookup/release?release_id=${release.id}`)).json();
     const image = published.apps[0].images.find((item: { os: string; arch: string; image_target: string }) => item.os === "ubuntu20.04" && item.arch === "amd64" && item.image_target === "release").reference;
     await page.goto(base + "/lookup");
     await page.getByRole("button", { name: "按镜像 digest", exact: true }).click();
     const input = page.getByRole("textbox", { name: "完整镜像名", exact: true });
     await input.fill(image);
-    const response = page.waitForResponse(r => r.url().endsWith("/api/lookup/images"));
+    const response = page.waitForResponse(r => r.url().endsWith("/api/qa/lookup/images"));
     await page.getByTestId("lookup-search").click();
     const returned = await response;
     expect(returned.ok()).toBeTruthy();

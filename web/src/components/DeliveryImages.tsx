@@ -1,4 +1,4 @@
-import type { DeliveryBuild, DeliveryImage } from "../types";
+import type { DeliveryBuild, DeliveryImage } from "../types/common";
 import { stripDockerPullPrefix } from "../lib/containerImage";
 
 interface Props {

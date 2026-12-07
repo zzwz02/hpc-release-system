@@ -66,12 +66,12 @@ test("RM edits metadata, preserves drafts, syncs and sees scope warnings across 
   await expect(page.getByLabel("官方 URL", { exact: true })).toHaveValue("https://example.test");
   await expect(page.getByTestId("app-info-sync")).toHaveCount(0);
   await page.getByTestId("detail-tab-app_info").click();
-  const syncResponse = page.waitForResponse(r => r.url().endsWith("/api/app-info/sync"));
+  const syncResponse = page.waitForResponse(r => r.url().endsWith("/api/apps/app-info/sync"));
   await page.getByTestId("app-info-sync").click();
   const firstSync = await (await syncResponse).json();
   expect(firstSync.status).toBe("updated");
   // An unchanged commit must not add another app_info version.
-  const repeatedResponse = page.waitForResponse(r => r.url().endsWith("/api/app-info/sync"));
+  const repeatedResponse = page.waitForResponse(r => r.url().endsWith("/api/apps/app-info/sync"));
   await page.getByTestId("app-info-sync").click();
   const repeatedSync = await (await repeatedResponse).json();
   expect(repeatedSync.status).toBe("unchanged");
@@ -124,14 +124,14 @@ test("Owner saves types and manual content separately; another Owner has read-on
     data: { app_id: "info-check", fields: { official_name: "Forbidden name" } },
   });
   expect(denied.status()).toBe(403);
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login(page, "app_other");
   // info-error belongs only to app_owner, even after RM adds app_other to info-check.
   await page.getByTestId("own-only-checkbox").uncheck();
   await page.getByTestId("app-row-info-error").click();
   await expect(page.getByTestId("basic-info-section").getByRole("button", { name: "✎ 修改" })).toHaveCount(0);
   await expect(page.getByTestId("app-info-sync")).toHaveCount(0);
-  const syncDenied = await page.request.post(base + "/api/app-info/sync", { data: { app_id: "info-error", force: true } });
+  const syncDenied = await page.request.post(base + "/api/apps/app-info/sync", { data: { app_id: "info-error", force: true } });
   expect(syncDenied.status()).toBe(403);
 });
 
@@ -139,7 +139,7 @@ test("RM bulk sync is limited to signup while individual sync remains available"
   await login(page, "app_rm");
   const closedCycle = await page.getByRole("combobox", { name: "选择版本" }).inputValue();
   await expect(page.getByTestId("sync-all-app-info-btn")).toBeDisabled();
-  const denied = await page.request.post(base + "/api/app-info/sync-all", { data: { release_id: closedCycle } });
+  const denied = await page.request.post(base + "/api/apps/app-info/sync-all", { data: { release_id: closedCycle } });
   expect(denied.status()).toBe(409);
   const created = await page.request.post(base + "/api/releases/create", { data: {
     name: "browser-sync-open", signup_deadline: "2099-01-01", qa_deadline: "2099-01-26", release_date: "2099-01-31",
@@ -151,17 +151,17 @@ test("RM bulk sync is limited to signup while individual sync remains available"
   await expect(page.getByTestId("sync-all-app-info-btn")).toBeEnabled();
   await page.getByTestId("sync-all-app-info-btn").click();
   await expect(page.getByTestId("confirm-dialog")).toContainText("同步全部 app_info");
-  const started = page.waitForResponse(r => r.url().endsWith("/api/app-info/sync-all"));
+  const started = page.waitForResponse(r => r.url().endsWith("/api/apps/app-info/sync-all"));
   await page.getByTestId("confirm-ok").click();
   const startedResponse = await started;
   expect(startedResponse.ok(), await startedResponse.text()).toBeTruthy();
   expect(startedResponse.request().postDataJSON()).toEqual({ release_id: openCycle });
   await expect.poll(async () => {
-    const response = await page.request.get(base + "/api/app-info/sync-status");
+    const response = await page.request.get(base + "/api/apps/app-info/sync-status");
     expect(response.ok()).toBeTruthy();
     return (await response.json()).job.running;
   }).toBe(false);
-  const status = await (await page.request.get(base + "/api/app-info/sync-status")).json();
+  const status = await (await page.request.get(base + "/api/apps/app-info/sync-status")).json();
   expect(status.daily).toBeUndefined();
   expect(status.job.summary.checked).toBeGreaterThanOrEqual(2);
   expect(status.job.summary.failed).toBe(1);

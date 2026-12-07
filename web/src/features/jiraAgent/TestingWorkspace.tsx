@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, History, Play, Plus, SlidersHorizontal, Upload } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { Markdown } from "../../components/Markdown";
 import { toast } from "../../lib/toast";
 import { ScoreSummary } from "./TestingScoring";
@@ -15,7 +16,7 @@ import { ConversationBody } from "./JiraAgentPage";
 import { MachineChoice } from "./MachineChoice";
 import { ModelChoice, type ModelSelection } from "./ModelChoice";
 import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
-import { cancelConversationTurn, fileToUpload, jiraAgentConversationKey, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
+import { cancelConversationTurn, fileToUpload, defaultExecution, executionRequestId, type ExecutionConfig, type ExecutionSubmission } from "./jiraAgentApi";
 import {
   getTestCase, listTestCases, REVIEW_LABELS, reviewTestRun, saveTestCase, startTestSuite, listTestSuites, stopTestSuite, retryTestSuite, resultLabel, currentResult, draftTestCriteria, resumeTestRun, retryTestEvaluation,
   exportTestPackage, previewTestPackage, refreshTestUsage,
@@ -35,17 +36,16 @@ export function TestingWorkspace() {
   const id = params.get("case") ?? "";
   const imported = params.get("import") ?? "";
   const selected = params.get("run") ?? "";
-  const identity = `${user?.username}:${user?.role}`;
   const candidateId = params.get("candidate") || "";
-  const candidate = useQuery({ queryKey: ["skill-candidate", identity, candidateId], queryFn: () => getSkillCandidate(candidateId), enabled: !!candidateId });
-  const options = useQuery({ queryKey: ["jira-testing", identity, "cases"], queryFn: listTestCases });
-  const detail = useQuery({ queryKey: ["jira-testing", identity, id], queryFn: () => getTestCase(id), enabled: !!id });
-  const suites = useQuery({ queryKey: ["jira-testing", identity, "suites"], queryFn: listTestSuites,
+  const candidate = useQuery({ queryKey: queryKeys.jiraTesting.skillCandidate(user, candidateId), queryFn: () => getSkillCandidate(candidateId), enabled: !!candidateId });
+  const options = useQuery({ queryKey: queryKeys.jiraTesting.cases(user), queryFn: listTestCases });
+  const detail = useQuery({ queryKey: queryKeys.jiraTesting.caseDetail(user, id), queryFn: () => getTestCase(id), enabled: !!id });
+  const suites = useQuery({ queryKey: queryKeys.jiraTesting.suites(user), queryFn: listTestSuites,
     refetchInterval: (query) => query.state.data?.suites.some((item) => item.active) ? 3000 : false });
   const records = suites.data?.suites.filter((item) => !id || item.entries.some((entry) => entry.case_id === id)) ?? [];
   const suite = records.find((item) => item.id === params.get("suite")) ?? records.find((item) => item.entries.some((entry) => entry.batch?.runs.some((run) => run.conversation_id === selected)));
   const entry = suite?.entries.filter((item) => !id || item.case_id === id).flatMap((item) => item.batch ? item.batch.runs.map((run) => ({ batch: item.batch!, run, caseId: item.case_id, title: item.title })) : []).find((item) => item.run.conversation_id === selected);
-  const selectedCase = useQuery({ queryKey: ["jira-testing", identity, entry?.caseId], queryFn: () => getTestCase(entry!.caseId), enabled: !!entry });
+  const selectedCase = useQuery({ queryKey: queryKeys.jiraTesting.caseDetail(user, entry?.caseId ?? ""), queryFn: () => getTestCase(entry!.caseId), enabled: !!entry });
   const [chosen, setChosen] = useState<string[]>([]);
   const submitting = useRef(false);
   const pending = useRef<string[]>([]);
@@ -77,12 +77,12 @@ export function TestingWorkspace() {
   const selectedStatus = entry?.run.status;
   const selectedDelivery = entry?.run.delivery_status;
   useEffect(() => {
-    if (selected && selectedConversation) void client.invalidateQueries({ queryKey: jiraAgentConversationKey(selectedConversation) });
-  }, [client, selected, selectedConversation, selectedStatus, selectedDelivery]);
+    if (selected && selectedConversation) void client.invalidateQueries({ queryKey: queryKeys.jiraAgent.conversation(user, selectedConversation) });
+  }, [client, selected, selectedConversation, selectedStatus, selectedDelivery, user]);
   const refresh = useCallback(() => {
-    void client.invalidateQueries({ queryKey: ["jira-testing", identity] });
-    if (selected && selected !== "none") void client.invalidateQueries({ queryKey: jiraAgentConversationKey(selected) });
-  }, [client, identity, selected]);
+    void client.invalidateQueries({ queryKey: queryKeys.jiraTesting.root(user) });
+    if (selected && selected !== "none") void client.invalidateQueries({ queryKey: queryKeys.jiraAgent.conversation(user, selected) });
+  }, [client, user, selected]);
 
   function navigate(caseId: string, runId?: string) {
     setParams({ view: "testing", ...(candidateId ? { candidate: candidateId } : {}), ...(caseId ? { case: caseId } : {}), ...(runId ? { tab: "records", run: runId } : {}) });
@@ -107,7 +107,7 @@ export function TestingWorkspace() {
   }
   async function save(value: CaseDraft) {
     const result = await saveTestCase(value, editing);
-    client.setQueryData(["jira-testing", identity, result.id], result);
+    client.setQueryData(queryKeys.jiraTesting.caseDetail(user, result.id), result);
     await options.refetch();
     navigate(result.id);
     if (result.existing) toast.success("相同测试输入已存在，已打开已有用例。");
@@ -218,14 +218,14 @@ export function TestingWorkspace() {
     <TestDialog title="测试设置" open={configuring} close={() => setConfiguring(false)}>
       {configuring && <>
         {(options.data?.groups.length ?? 0) > 1 && <label>分析组<select aria-label="分析组" disabled={!!candidateId} value={group?.name ?? ""} onChange={(event) => { setGroupName(event.target.value); setMachine(defaultExecution()); setSelection({}); }}>{options.data?.groups.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}
-        {group && <MachineChoice key={group.name} agentGroup={group.name} initialValue={machine ?? undefined} disabled={busy} onChange={setMachine} />}
+        {group && <MachineChoice key={group.name} auth={user} agentGroup={group.name} initialValue={machine ?? undefined} disabled={busy} onChange={setMachine} />}
         {group && <ModelChoice group={group.name} value={selection} onChange={setSelection} disabled={busy || uploading}
           hint="设置应用于下一次提交的整批测试。" />}
         <p className="hint">使用分析服务当前的 skill。</p>
         <div className="dialog-actions"><button className="btn primary" disabled={machine === null || !group} onClick={() => setConfiguring(false)}>完成</button></div>
       </>}
     </TestDialog>
-    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog key={selection.executor_backend} executorBackend={selection.executor_backend} agentGroup={group.name} execution={machine}
+    {uploading && machine?.mode === "custom" && group && <ExecutionPreflightDialog key={selection.executor_backend} auth={user} executorBackend={selection.executor_backend} agentGroup={group.name} execution={machine}
       context={{ kind: "suite", case_ids: pending.current }} onReady={submission => start(pending.current, submission)} onClose={() => setUploading(false)} />}
 
   </section>;
@@ -248,6 +248,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
   review?: ReviewDraft; setReview: (value: ReviewDraft) => void; processOpen: boolean; toggleProcess: (open: boolean) => void;
   retry: () => void; retryDisabled: boolean;
 }) {
+  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   async function cancel() {
     setBusy(true);
@@ -278,7 +279,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
         {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
     {run.error && (run.can_resume || run.can_retry_start ? <details className="jira-agent-warning"><summary>{run.can_retry_start ? "尚未取得执行会话，可重试启动" : run.status === "cancelled" ? "测试已取消，可继续执行" : "模型调用或响应处理失败，可继续执行"}</summary><p>{run.error}</p></details>
       : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
-    <TestingEvaluation run={run} refresh={refresh} />
+    <TestingEvaluation run={run} refresh={refresh} auth={user} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
     <details className="test-run-config"><summary>本次配置</summary>
       <p>执行后端：{batch.config.executor_backend === "opencode" ? "OpenCode" : "Codex"} · {batch.config.model_provider && <>服务商：{batch.config.model_provider} · </>}模型：{batch.config.model} · 推理强度：{batch.config.effort}</p>

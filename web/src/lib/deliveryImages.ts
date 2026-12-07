@@ -1,4 +1,4 @@
-import type { DeliveryImage } from "../types";
+import type { DeliveryImage } from "../types/common";
 
 export function recordedImages(images: DeliveryImage[] | undefined, image = "", digest = ""): DeliveryImage[] {
   if (images?.length) return images;

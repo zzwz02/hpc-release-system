@@ -14,12 +14,14 @@
  */
 
 import React, { useState } from "react";
+import "./dashboard.css";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshBar } from "../../components/RefreshBar";
 import { ReleaseDeadlines } from "../../components/ReleaseDeadlines";
 import { apiGet } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
 import { isOwner } from "../../lib/roles";
 import { displayName } from "../../lib/identity";
@@ -34,20 +36,13 @@ import {
   type AppStatusFilter,
 } from "../appWorkbench/helpers";
 import { CicdStatusPill, EntryPill, QaPill } from "../appWorkbench/pills";
-import type {
-  StatePayload,
-  ReleaseDetail,
-  ReleaseSummary,
-  App,
-  Entry,
-} from "../../types";
+import type { App } from "../appWorkbench/types";
+import type { Entry, ReleaseDetail, ReleaseSummary } from "../init/types";
+import type { StatePayload } from "../../types/state";
 
 // ---------------------------------------------------------------------------
 // Query key + fetcher
 // ---------------------------------------------------------------------------
-
-const STATE_QUERY_KEY = (releaseId?: string) =>
-  releaseId ? ["state", releaseId] : ["state"];
 
 async function fetchState(releaseId?: string): Promise<StatePayload> {
   const qs = releaseId ? `?release_id=${encodeURIComponent(releaseId)}` : "";
@@ -289,7 +284,7 @@ export function DashboardPage() {
     navigate("/apps");
   }
 
-  const queryKey = STATE_QUERY_KEY(selectedReleaseId);
+  const queryKey = queryKeys.state.summary(user, selectedReleaseId);
 
   const { data, isFetching, dataUpdatedAt, refetch, error } = useQuery({
     queryKey,
@@ -311,15 +306,15 @@ export function DashboardPage() {
   React.useEffect(() => {
     if (data?.release?.id && !selectedReleaseId) {
       // Pre-populate the more specific key so switching doesn't re-fetch
-      queryClient.setQueryData(STATE_QUERY_KEY(data.release.id), data);
+      queryClient.setQueryData(queryKeys.state.summary(user, data.release.id), data);
       setSelectedReleaseId(data.release.id);
     }
-  }, [data, data?.release?.id, selectedReleaseId, setSelectedReleaseId, queryClient]);
+  }, [data, data?.release?.id, selectedReleaseId, setSelectedReleaseId, queryClient, user]);
 
   function handleReleaseChange(id: string) {
     setSelectedReleaseId(id);
     // Invalidate so next render refetches for the new release
-    void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY(id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.state.summary(user, id) });
   }
 
   function handleRefresh() {

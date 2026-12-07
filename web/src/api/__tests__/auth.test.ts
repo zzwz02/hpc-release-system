@@ -1,7 +1,7 @@
 /**
  * Tests for api/auth.ts.
  *
- * Key case: /api/me returns 200 {user:null} when logged out (NOT a 401).
+ * Key case: /api/platform/auth/me returns 200 {user:null} when logged out (NOT a 401).
  * fetchMe() must throw so the bootstrap catch-block transitions to logged-out
  * instead of leaving user=null (stuck loading).
  */
@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 describe("fetchMe", () => {
-  it("returns the user when /api/me returns a populated user object", async () => {
+  it("returns the user when /api/platform/auth/me returns a populated user object", async () => {
     mockApiGet.mockResolvedValue({
       user: { username: "rm", role: "RM", display_name: "" },
     });
@@ -31,7 +31,7 @@ describe("fetchMe", () => {
     expect(user.role).toBe("RM");
   });
 
-  it("throws when /api/me returns {user: null} — logged-out path (H1 fix)", async () => {
+  it("throws when /api/platform/auth/me returns {user: null} — logged-out path (H1 fix)", async () => {
     // This is what the backend sends for unauthenticated requests: HTTP 200
     // with {user: null}.  fetchMe must throw so the caller treats it as
     // logged-out rather than leaving user=null (permanent loading state).
@@ -39,7 +39,7 @@ describe("fetchMe", () => {
     await expect(fetchMe()).rejects.toThrow("not authenticated");
   });
 
-  it("throws when /api/me returns {user: undefined}", async () => {
+  it("throws when /api/platform/auth/me returns {user: undefined}", async () => {
     mockApiGet.mockResolvedValue({});
     await expect(fetchMe()).rejects.toThrow("not authenticated");
   });

@@ -1,4 +1,4 @@
-import type { ReleaseSummary } from "../types";
+import type { ReleaseSummary } from "../features/init/types";
 import { releasePhaseLabel } from "../lib/phase";
 import { formatServerTime } from "../lib/time";
 

@@ -45,7 +45,7 @@ for (const width of [1366, 1920]) {
           records[2].repro_review_state = "running";
           data = task;
         }
-      } else if (path === "/api/me") data = { user: { username: "rm", display_name: "RM", role: "RM" } };
+      } else if (path === "/api/platform/auth/me") data = { user: { username: "rm", display_name: "RM", role: "RM" } };
       else if (path === "/api/state") data = { apps: [], releases: [], user_display_names: { m00930: "DevOps", owner1: "Owner" } };
       else if (path.endsWith("/filter-options")) data = { responsibility_statuses: ["ai_suggested", "disputed", "corrected"] };
       else if (path.endsWith("/summary")) data = { total_records: 7, groups: [] };

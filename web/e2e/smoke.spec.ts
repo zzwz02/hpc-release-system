@@ -47,10 +47,10 @@ const ADMIN_PASSWORD = localAdminPassword();
 
 async function isLoggedInAs(page: Page, username: string): Promise<boolean> {
   return page.evaluate(async (expected) => {
-    const res = await fetch("/api/me", { credentials: "include" }).catch(() => null);
+    const res = await fetch("/api/platform/auth/me", { credentials: "include" }).catch(() => null);
     if (!res?.ok) return false;
     const me = await res.json().catch(() => null);
-    return me?.username === expected;
+    return me?.user?.username === expected;
   }, username);
 }
 
@@ -85,7 +85,7 @@ async function login(page: Page, username: string, password = username) {
     if (await isLoggedInAs(page, username)) return;
 
     if (await page.locator("#sessionBox").isVisible({ timeout: 500 }).catch(() => false)) {
-      await page.evaluate(() => fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {}));
+      await page.evaluate(() => fetch("/api/platform/auth/logout", { method: "POST", credentials: "include" }).catch(() => {}));
       continue;
     }
 
@@ -94,10 +94,10 @@ async function login(page: Page, username: string, password = username) {
       await expect(page.locator("#sessionBox")).toBeVisible({ timeout: 10_000 });
       await page.waitForFunction(
         async (expected) => {
-          const res = await fetch("/api/me", { credentials: "include" }).catch(() => null);
+          const res = await fetch("/api/platform/auth/me", { credentials: "include" }).catch(() => null);
           if (!res?.ok) return false;
           const me = await res.json().catch(() => null);
-          return me?.username === expected;
+          return me?.user?.username === expected;
         },
         username,
         { timeout: 10_000 },
@@ -105,7 +105,7 @@ async function login(page: Page, username: string, password = username) {
       return;
     } catch (err) {
       if (attempt === 1) throw err;
-      await page.evaluate(() => fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {}));
+      await page.evaluate(() => fetch("/api/platform/auth/logout", { method: "POST", credentials: "include" }).catch(() => {}));
     }
   }
 }
@@ -451,20 +451,25 @@ test.describe("Admin role-gating (ruling C)", () => {
 // Suite 9: Wave 3 — CICD tab RM/SPD-only + sub-tabs + CICD-first
 // ---------------------------------------------------------------------------
 
-test.describe("W3 CICD tab RM/SPD-only gating", () => {
-  test("Owner does NOT see CICD 工作台 tab", async ({ page }) => {
+test.describe("W3 CICD tab RM/Owner/SPD gating", () => {
+  test("Owner sees CICD 工作台 tab and can access /cicd", async ({ page }) => {
     await login(page, "owner_test");
     await page.waitForLoadState("networkidle", { timeout: 15_000 });
     const tabsText = await page.locator("nav.tabs").textContent();
-    // Owner sees App 工作台 but NOT CICD 工作台
     expect(tabsText).toContain("App 工作台");
-    expect(tabsText).not.toContain("CICD 工作台");
+    expect(tabsText).toContain("CICD 工作台");
+    await page.goto(`${BASE}/cicd`);
+    await page.waitForLoadState("networkidle", { timeout: 15_000 });
+    expect(page.url()).toContain("/cicd");
   });
 
-  test("Owner navigating to /cicd is redirected to /apps", async ({ page }) => {
-    await login(page, "owner_test");
+  test("QA does NOT see CICD 工作台 tab and is redirected from /cicd to /apps", async ({ page }) => {
+    await login(page, "qa");
+    await page.waitForLoadState("networkidle", { timeout: 15_000 });
+    const tabsText = await page.locator("nav.tabs").textContent();
+    expect(tabsText).toContain("App 工作台");
+    expect(tabsText).not.toContain("CICD 工作台");
     await page.goto(`${BASE}/cicd`);
-    // Should redirect to /apps
     await page.waitForURL(`${BASE}/apps`, { timeout: 8_000 });
     expect(page.url()).toContain("/apps");
   });
@@ -564,7 +569,7 @@ async function freshLogin(page: Page, username: string): Promise<void> {
   await logout(page);
   // Also clear session via the API logout endpoint for certainty.
   await page.evaluate(() => {
-    return fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
+    return fetch("/api/platform/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
   });
   await page.goto(BASE);
   await login(page, username);

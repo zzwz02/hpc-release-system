@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "../../../api/AuthContext";
 import { apiGet, apiPost } from "../../../api/http";
+import { queryKeys } from "../../../api/queryKeys";
 import { JenkinsFailuresPage } from "../JenkinsFailuresPage";
 import type { FailureLifecycleAction, FailureRecordDetail } from "../cicdAgentApi";
 
@@ -162,14 +163,18 @@ describe("failure recycle bin", () => {
 
   it("allows an empty note and confirms job/build/stage before deleting; refreshes all failure caches", async () => {
     const { client } = renderPage();
+    const rmAuth = { username: "alice", role: "RM" };
     const cachedKeys = [
-      ["cicd-agent", "failures", "inactive"], ["cicd-agent", "summary", "inactive"],
-      ["cicd-agent", "filter-options", "inactive"], ["cicd-agent", "repro-tasks", 101],
-      ["repro-logs", "task"], ["repro-log", "task", "build.log"],
+      queryKeys.cicdAgent.failures(rmAuth, { inactive: true }, 99),
+      queryKeys.cicdAgent.summary(rmAuth, { inactive: true }, "owner_role"),
+      queryKeys.cicdAgent.filterOptions(rmAuth, "inactive", "", ""),
+      queryKeys.cicdAgent.reproTasks(rmAuth, 101),
+      queryKeys.cicdAgent.reproLogs(rmAuth, "task"),
+      queryKeys.cicdAgent.reproLog(rmAuth, "task", "build.log", -1),
     ];
     cachedKeys.forEach(key => client.setQueryData(key, {}));
-    client.setQueryData(["cicd-agent", "failure-detail", 101, "active"], active);
-    client.setQueryData(["cicd-agent", "failure-detail", 101, "trashed"], active);
+    client.setQueryData(queryKeys.cicdAgent.failureDetail(rmAuth, 101, "active"), active);
+    client.setQueryData(queryKeys.cicdAgent.failureDetail(rmAuth, 101, "trashed"), active);
     await screen.findByText("#101");
     expect(within(screen.getByRole("table")).queryByRole("button", { name: "删除" })).not.toBeInTheDocument();
     expect(within(screen.getByRole("table").querySelector(".cicd-agent-row-actions") as HTMLElement).getAllByRole("button")).toHaveLength(2);
@@ -188,7 +193,7 @@ describe("failure recycle bin", () => {
     expect(apiPost).toHaveBeenCalledWith("/api/cicd-agent/failures/101/trash", { reason: "" });
     expect(screen.queryByText("#101")).not.toBeInTheDocument();
     cachedKeys.forEach(key => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
-    expect(client.getQueriesData({ queryKey: ["cicd-agent", "failure-detail", 101] })).toEqual([]);
+    expect(client.getQueriesData({ queryKey: queryKeys.cicdAgent.failureDetailRoot(rmAuth, 101) })).toEqual([]);
   });
 
   it("restores trash, invalidates normal results, and keeps restored detail editable", async () => {
@@ -410,7 +415,7 @@ describe("failure recycle bin", () => {
     await userEvent.click(screen.getByRole("button", { name: "刷新记录" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(screen.queryByText("#202")).not.toBeInTheDocument();
-    expect(client.getQueriesData({ queryKey: ["cicd-agent", "failure-detail", 202] })).toEqual([]);
+    expect(client.getQueriesData({ queryKey: queryKeys.cicdAgent.failureDetailRoot({ username: "alice", role: "RM" }, 202) })).toEqual([]);
     await userEvent.click(screen.getByRole("tab", { name: "正常失败" }));
     await screen.findByText("#202");
     expect(apiPost).toHaveBeenCalledTimes(1);

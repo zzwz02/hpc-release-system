@@ -2,7 +2,7 @@
  * Auth context — provides the current user and auth actions app-wide.
  *
  * Mirrors legacy showLoggedIn/showLoggedOut/login/logout pattern
- * (index.html:5201-5237).  On mount bootstraps from /api/me; on 401 anywhere
+ * (index.html:5201-5237).  On mount bootstraps from /api/platform/auth/me; on 401 anywhere
  * in the app it clears the user and forces the login screen.
  */
 /* eslint-disable react-refresh/only-export-components */
@@ -24,6 +24,7 @@ import {
 } from "./auth";
 import { useQueryClient } from "@tanstack/react-query";
 import { register401Handler } from "./http";
+import { useUiStore } from "../store/uiStore";
 
 interface AuthState {
   /** null = loading; undefined = logged out; User = logged in */
@@ -48,10 +49,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const queries = useQueryClient();
   const clearUser = useCallback(() => {
-    void queries.cancelQueries({ queryKey: ["jira-testing"] });
-    queries.removeQueries({ queryKey: ["jira-testing"] });
-    void queries.cancelQueries({ queryKey: ["jira-learning"] });
-    queries.removeQueries({ queryKey: ["jira-learning"] });
+    void queries.cancelQueries();
+    queries.clear();
+    useUiStore.getState().resetForAccountChange();
     setUser(undefined);
   }, [queries]);
 
@@ -60,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     register401Handler(clearUser);
   }, [clearUser]);
 
-  // Bootstrap: fetch ldap status and /api/me on mount (mirrors initPage)
+  // Bootstrap: fetch ldap status and /api/platform/auth/me on mount (mirrors initPage)
   useEffect(() => {
     let cancelled = false;
 
@@ -89,8 +89,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         await loginLocal(username, password);
       }
-      queries.removeQueries({ queryKey: ["jira-testing"] });
-      queries.removeQueries({ queryKey: ["jira-learning"] });
+      void queries.cancelQueries();
+      queries.clear();
+      useUiStore.getState().resetForAccountChange();
       // After successful login, reload the user
       const me = await fetchMe();
       setUser(me);

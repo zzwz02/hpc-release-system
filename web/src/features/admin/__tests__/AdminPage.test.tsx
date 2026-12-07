@@ -4,11 +4,11 @@
  * Covers:
  *  - Renders two subtabs: 数据库管理 and 成员管理
  *  - DB pane: renders app table from state payload
- *  - DB pane: clear-db button calls POST /api/admin/clear-db
- *  - DB pane: delete-app button calls POST /api/admin/apps/delete after prompt
+ *  - DB pane: clear-db button calls POST /api/platform/admin/clear-db
+ *  - DB pane: delete-app button calls POST /api/apps/delete after prompt
  *  - Members pane: loaded on tab switch (not on mount)
  *  - Members pane: renders users table
- *  - Members pane: set-role calls POST /api/admin/users/set-role
+ *  - Members pane: set-role calls POST /api/platform/admin/users/set-role
  *  - Error states for state + users fetch failures
  */
 
@@ -36,6 +36,16 @@ vi.mock("../../../lib/toast", () => ({
 vi.mock("../../../lib/confirm", () => ({
   confirmDialog: vi.fn(),
   promptDialog: vi.fn(),
+}));
+
+vi.mock("../../../api/AuthContext", () => ({
+  useAuth: () => ({
+    user: { username: "admin", role: "Admin", display_name: "Admin" },
+    ldapStatus: { enabled: false, uri: "" },
+    login: vi.fn(),
+    logout: vi.fn(),
+    clearUser: vi.fn(),
+  }),
 }));
 
 vi.mock("../../../store/uiStore", () => {
@@ -153,7 +163,7 @@ describe("AdminPage structure", () => {
 });
 
 describe("AdminPage DB pane", () => {
-  it("clear-db button calls POST /api/admin/clear-db", async () => {
+  it("clear-db button calls POST /api/platform/admin/clear-db", async () => {
     vi.mocked(confirmDialog).mockResolvedValue(true);
     (apiPost as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
@@ -178,7 +188,7 @@ describe("AdminPage DB pane", () => {
     });
 
     expect(apiPost).toHaveBeenCalledWith(
-      "/api/admin/clear-db",
+      "/api/platform/admin/clear-db",
       expect.objectContaining({
         confirm: "CLEAR_DATABASE",
         password: "adminpass",
@@ -201,7 +211,7 @@ describe("AdminPage DB pane", () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it("delete-app button calls POST /api/admin/apps/delete after prompt", async () => {
+  it("delete-app button calls POST /api/apps/delete after prompt", async () => {
     vi.mocked(promptDialog).mockResolvedValue("app1");
     (apiPost as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true });
 
@@ -216,7 +226,7 @@ describe("AdminPage DB pane", () => {
     });
 
     expect(apiPost).toHaveBeenCalledWith(
-      "/api/admin/apps/delete",
+      "/api/apps/delete",
       expect.objectContaining({ app_id: "app1", confirm: "app1" }),
     );
   });
@@ -245,12 +255,12 @@ describe("AdminPage members pane", () => {
     );
     // Only state was fetched, not users
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining("/api/state"));
-    expect(apiGet).not.toHaveBeenCalledWith("/api/admin/users");
+    expect(apiGet).not.toHaveBeenCalledWith("/api/platform/admin/users");
   });
 
   it("fetches users when switching to 成员管理 subtab", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path === "/api/admin/users")
+      if (path === "/api/platform/admin/users")
         return Promise.resolve({ users: makeUsers() });
       return Promise.resolve(makeStatePayload());
     });
@@ -270,9 +280,9 @@ describe("AdminPage members pane", () => {
     });
   });
 
-  it("save-role calls POST /api/admin/users/set-role", async () => {
+  it("save-role calls POST /api/platform/admin/users/set-role", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path === "/api/admin/users")
+      if (path === "/api/platform/admin/users")
         return Promise.resolve({ users: makeUsers() });
       return Promise.resolve(makeStatePayload());
     });
@@ -299,14 +309,14 @@ describe("AdminPage members pane", () => {
     });
 
     expect(apiPost).toHaveBeenCalledWith(
-      "/api/admin/users/set-role",
+      "/api/platform/admin/users/set-role",
       expect.objectContaining({ username: "alice", role: "QA" }),
     );
   });
 
   it("shows error on users fetch failure", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path === "/api/admin/users")
+      if (path === "/api/platform/admin/users")
         return Promise.reject(new Error("users error"));
       return Promise.resolve(makeStatePayload());
     });

@@ -7,7 +7,7 @@
 import React from "react";
 import { apiPost } from "../../api/http";
 import { toast } from "../../lib/toast";
-import type { App, AppTestDoc } from "../../types";
+import type { App, AppTestDoc } from "./types";
 import { APP_DESCRIPTION_LIMIT, appDescriptionCount } from "./helpers";
 import { ReadField } from "./pills";
 

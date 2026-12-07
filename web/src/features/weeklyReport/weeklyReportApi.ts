@@ -128,11 +128,11 @@ export interface MembersResponse {
 }
 
 export async function listWeeks(): Promise<WeekListItem[]> {
-  return (await apiGet<{ weeks: WeekListItem[] }>("/api/weekly-report/weeks")).weeks;
+  return (await apiGet<{ weeks: WeekListItem[] }>("/api/weekly-report/check/weeks")).weeks;
 }
 
 export async function getWeek(weekKey: string): Promise<{ week: WeekDetail; findings: Finding[] }> {
-  const base = `/api/weekly-report/weeks/${encodeURIComponent(weekKey)}`;
+  const base = `/api/weekly-report/check/weeks/${encodeURIComponent(weekKey)}`;
   const [detail, list] = await Promise.all([
     apiGet<{ week: WeekDetail }>(base),
     apiGet<{ findings: Finding[] }>(`${base}/findings`),
@@ -142,7 +142,7 @@ export async function getWeek(weekKey: string): Promise<{ week: WeekDetail; find
 
 /** The workbook goes up as the raw request body; the server never stores it. */
 export function uploadReport(file: File): Promise<UploadPreview> {
-  return apiFetch<UploadPreview>(`/api/weekly-report/uploads?filename=${encodeURIComponent(file.name)}`, {
+  return apiFetch<UploadPreview>(`/api/weekly-report/check/uploads?filename=${encodeURIComponent(file.name)}`, {
     method: "POST",
     body: file,
     headers: { "Content-Type": "application/octet-stream" },
@@ -153,28 +153,28 @@ export function startAnalysis(
   uploadId: string,
   options: { report_date: string; active_hours: number; consistency: boolean },
 ): Promise<AnalysisJob> {
-  return apiPost<AnalysisJob>(`/api/weekly-report/uploads/${encodeURIComponent(uploadId)}/analyze`, options);
+  return apiPost<AnalysisJob>(`/api/weekly-report/check/uploads/${encodeURIComponent(uploadId)}/analyze`, options);
 }
 
 export function getJob(jobId: string): Promise<AnalysisJob> {
-  return apiGet<AnalysisJob>(`/api/weekly-report/jobs/${encodeURIComponent(jobId)}`);
+  return apiGet<AnalysisJob>(`/api/weekly-report/check/jobs/${encodeURIComponent(jobId)}`);
 }
 
 /** Analyses still running, oldest first (RM only): a reopened page picks them up. */
 export async function listRunningJobs(): Promise<AnalysisJob[]> {
-  return (await apiGet<{ jobs: AnalysisJob[] }>("/api/weekly-report/jobs")).jobs;
+  return (await apiGet<{ jobs: AnalysisJob[] }>("/api/weekly-report/check/jobs")).jobs;
 }
 
 export function cancelJob(jobId: string): Promise<AnalysisJob> {
-  return apiPost<AnalysisJob>(`/api/weekly-report/jobs/${encodeURIComponent(jobId)}/cancel`, {});
+  return apiPost<AnalysisJob>(`/api/weekly-report/check/jobs/${encodeURIComponent(jobId)}/cancel`, {});
 }
 
 export function getMembers(): Promise<MembersResponse> {
-  return apiGet<MembersResponse>("/api/weekly-report/members");
+  return apiGet<MembersResponse>("/api/weekly-report/check/members");
 }
 
 export function saveMembers(members: Member[], version: string): Promise<MembersResponse> {
-  return apiFetch<MembersResponse>("/api/weekly-report/members", {
+  return apiFetch<MembersResponse>("/api/weekly-report/check/members", {
     method: "PUT",
     body: JSON.stringify({ members, version }),
   });
@@ -183,7 +183,7 @@ export function saveMembers(members: Member[], version: string): Promise<Members
 /** Download an export as the server wrote it (the CSV keeps its BOM). */
 export async function downloadExport(week: WeekDetail, format: "md" | "csv"): Promise<void> {
   const res = await fetch(
-    `/api/weekly-report/weeks/${encodeURIComponent(week.week_key)}/export?format=${format}`,
+    `/api/weekly-report/check/weeks/${encodeURIComponent(week.week_key)}/export?format=${format}`,
     { credentials: "include" },
   );
   if (!res.ok) {

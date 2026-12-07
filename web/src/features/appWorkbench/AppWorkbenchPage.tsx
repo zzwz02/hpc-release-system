@@ -9,6 +9,7 @@
  * after a mutation or manual refresh.
  */
 import React, { useState } from "react";
+import "./appWorkbench.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchCicdDeliveries, fetchCicdRequests } from "../cicd/cicdApi";
 import { requestMatchesApp, uniqueCicdRequestCount } from "../cicd/requestUtils";
@@ -16,13 +17,16 @@ import { RefreshBar } from "../../components/RefreshBar";
 import { ReleaseDeadlines } from "../../components/ReleaseDeadlines";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { confirmDialog } from "../../lib/confirm";
 import { canCreateApp, canEdit, canEditRmFields, canSyncAppInfo, isOwner, isRM } from "../../lib/roles";
 import { can } from "../../lib/accessControl";
 import { signupOpen } from "../../lib/phase";
 import { toast } from "../../lib/toast";
 import { useUiStore } from "../../store/uiStore";
-import type { App, AppAuditEntry, Entry, ReleaseDetail, StatePayload } from "../../types";
+import type { App, AppAuditEntry } from "./types";
+import type { Entry, ReleaseDetail } from "../init/types";
+import type { StatePayload } from "../../types/state";
 import { AppCicdPane } from "./AppCicdPane";
 import { AppInfoPane } from "./AppInfoPane";
 import {
@@ -40,7 +44,6 @@ import { BuildLockPill, ChangeLogTable, CicdPendingPill, CicdStatusPill, EntryPi
 import { ProfilePane } from "./ProfilePane";
 import { SignupDialog } from "./SignupDialog";
 
-const STATE_KEY = (releaseId?: string) => (releaseId ? ["state", releaseId] : ["state"]);
 const EMPTY_APPS: App[] = [];
 
 async function fetchState(releaseId?: string): Promise<StatePayload> {
@@ -171,7 +174,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
   const [auditLoading, setAuditLoading] = useState(false);
 
   const { data: history } = useQuery({
-    queryKey: ["cicd", "requests", "app-workbench", "history", app?.id ?? ""],
+    queryKey: queryKeys.appWorkbench.history(user, app?.id ?? ""),
     queryFn: () => fetchCicdRequests({ taskId: app!.id }),
     enabled: !!app && tab === "cicd",
     staleTime: 0,
@@ -186,7 +189,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
     setAuditLoading(true);
     const qs = new URLSearchParams({ app_id: app.id });
     if (release) qs.set("release_id", release.id);
-    apiGet<{ entries: AppAuditEntry[] }>(`/api/app-audit?${qs.toString()}`)
+    apiGet<{ entries: AppAuditEntry[] }>(`/api/apps/audit?${qs.toString()}`)
       .then((r) => setAudit(r.entries))
       .catch((e) => toast.error(e instanceof Error ? e.message : String(e)))
       .finally(() => setAuditLoading(false));
@@ -206,7 +209,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
     setSyncing(true);
     try {
       const result = await apiPost<{ status: "updated" | "unchanged" | "error"; error?: string }>(
-        "/api/app-info/sync", { app_id: app.id, force: true },
+        "/api/apps/app-info/sync", { app_id: app.id, force: true },
       );
       if (result.status === "error") toast.error(`同步失败：${result.error ?? ""}`);
       else if (result.status === "updated") toast.success("已更新 commit 和 app_info");
@@ -214,7 +217,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
     } catch (e) {
       toast.error(`同步失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      void queryClient.invalidateQueries({ queryKey: ["app-detail", app.id] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.appWorkbench.detailRoot(user, app.id) });
       onSaved();
       setSyncing(false);
     }
@@ -330,7 +333,7 @@ export function AppWorkbenchPage() {
   const { selectedApp, setSelectedApp, appDetailDirty, setAppDetailDirty } = useUiStore();
   const selectedReleaseId = useUiStore((s) => s.selectedReleaseId) || undefined;
   const setSelectedReleaseId = useUiStore((s) => s.setSelectedReleaseId);
-  const queryKey = STATE_KEY(selectedReleaseId);
+  const queryKey = queryKeys.state.withActions(user, selectedReleaseId);
 
   const { data, isFetching, dataUpdatedAt, refetch, error } = useQuery({
     queryKey,
@@ -344,10 +347,10 @@ export function AppWorkbenchPage() {
 
   React.useEffect(() => {
     if (data?.release?.id && !selectedReleaseId) {
-      queryClient.setQueryData(STATE_KEY(data.release.id), data);
+      queryClient.setQueryData(queryKeys.state.withActions(user, data.release.id), data);
       setSelectedReleaseId(data.release.id);
     }
-  }, [data, selectedReleaseId, setSelectedReleaseId, queryClient]);
+  }, [data, selectedReleaseId, setSelectedReleaseId, queryClient, user]);
 
   const [search, setSearch] = useState("");
   const [ownOnly, setOwnOnly] = useState(user?.role === "Owner");
@@ -370,7 +373,7 @@ export function AppWorkbenchPage() {
   const selectedRow = allRows.find((row) => row.app.id === selectedApp) ?? null;
 
   const { data: openRequests } = useQuery({
-    queryKey: ["cicd", "requests", "app-workbench", "open-summary"],
+    queryKey: queryKeys.appWorkbench.openSummary(user),
     queryFn: async () => {
       const [pending, deliveries] = await Promise.all([
         fetchCicdRequests({ status: "pending" }),
@@ -409,13 +412,13 @@ export function AppWorkbenchPage() {
   async function handleSelectRelease(id: string) {
     if (selectedReleaseId === id || (appDetailDirty && !(await discardChanges()))) return;
     setSelectedReleaseId(id);
-    void queryClient.invalidateQueries({ queryKey: STATE_KEY(id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.state.withActions(user, id) });
   }
 
   async function handleRefresh() {
     if (appDetailDirty && !(await discardChanges())) return;
-    void queryClient.invalidateQueries({ queryKey: ["cicd"] });
-    if (selectedApp) void queryClient.invalidateQueries({ queryKey: ["app-detail", selectedApp] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
+    if (selectedApp) void queryClient.invalidateQueries({ queryKey: queryKeys.appWorkbench.detailRoot(user, selectedApp) });
     void refetch();
   }
 
@@ -428,7 +431,7 @@ export function AppWorkbenchPage() {
     }))) return;
     setSyncingAll(true);
     try {
-      await apiPost("/api/app-info/sync-all", { release_id: release.id });
+      await apiPost("/api/apps/app-info/sync-all", { release_id: release.id });
       toast.success("已开始同步全部 app_info，稍后刷新查看结果。");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -497,7 +500,7 @@ export function AppWorkbenchPage() {
             entry={selectedRow?.entry ?? null}
             release={release}
             openRequests={openRequests ?? []}
-            onSaved={() => { void queryClient.invalidateQueries({ queryKey: ["cicd"] }); void refetch(); }}
+            onSaved={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) }); void refetch(); }}
             onSignup={(appId) => setSignupDialog({ appId })}
           />
         </div>
@@ -508,7 +511,7 @@ export function AppWorkbenchPage() {
           onClose={() => setShowNewApp(false)}
           onSubmitted={() => {
             setShowNewApp(false);
-            void queryClient.invalidateQueries({ queryKey: ["cicd"] });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
           }}
         />
       )}
@@ -516,9 +519,9 @@ export function AppWorkbenchPage() {
         <SignupDialog key={`${user?.username}:${user?.role}`} appId={signupDialog.appId} releases={releases}
           initialReleaseId={selectedReleaseId} onClose={() => setSignupDialog(null)}
           onSignedUp={(releaseId) => {
-            void queryClient.invalidateQueries({ queryKey: ["state"] });
-            void queryClient.invalidateQueries({ queryKey: ["cicd"] });
-            void queryClient.invalidateQueries({ queryKey: ["app-signup"] });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.state.root(user) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.appWorkbench.signupRoot(user) });
             setSelectedReleaseId(releaseId);
             setSignupDialog(null);
           }} />

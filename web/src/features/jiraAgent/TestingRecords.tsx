@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { scoreLabel, retryAction } from "./TestingScoring";
+import { scoreLabel, retryAction } from "./testingScoringUtils";
 import { durationLabel, tokensLabel } from "./testingMetrics";
 import { currentResult, resultLabel, suiteSummary, SUITE_LABELS, type TestBatch, type TestRun, type TestSuite } from "./jiraTestingApi";
 

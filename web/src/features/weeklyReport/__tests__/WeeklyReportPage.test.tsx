@@ -124,15 +124,15 @@ function mockBackend(overrides: Record<string, unknown> = {}) {
       const value = overrides[path];
       return typeof value === "function" ? (value as () => unknown)() : value;
     }
-    if (path === "/api/weekly-report/weeks") return { weeks };
-    if (path === "/api/weekly-report/jobs") return { jobs: [] };
-    if (path === "/api/weekly-report/weeks/2026-W41") return { week: week41 };
-    if (path === "/api/weekly-report/weeks/2026-W41/findings") return { findings };
-    if (path === "/api/weekly-report/weeks/2026-W40") {
+    if (path === "/api/weekly-report/check/weeks") return { weeks };
+    if (path === "/api/weekly-report/check/jobs") return { jobs: [] };
+    if (path === "/api/weekly-report/check/weeks/2026-W41") return { week: week41 };
+    if (path === "/api/weekly-report/check/weeks/2026-W41/findings") return { findings };
+    if (path === "/api/weekly-report/check/weeks/2026-W40") {
       return { week: { ...week41, ...weeks[1], summary: { ...week41.summary, total: 0, by_problem: [], by_person: [] } } };
     }
-    if (path === "/api/weekly-report/weeks/2026-W40/findings") return { findings: [] };
-    if (path === "/api/weekly-report/members") {
+    if (path === "/api/weekly-report/check/weeks/2026-W40/findings") return { findings: [] };
+    if (path === "/api/weekly-report/check/members") {
       return { members: [{ sheet: "Alice", jira_username: "alice", skip: false, note: "" }], version: "v1" };
     }
     throw new Error(`unexpected GET ${path}`);
@@ -231,7 +231,7 @@ describe("WeeklyReportPage", () => {
     await user.click(await screen.findByRole("button", { name: "导出 CSV" }));
     await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/weekly-report/weeks/2026-W41/export?format=csv", { credentials: "include" },
+      "/api/weekly-report/check/weeks/2026-W41/export?format=csv", { credentials: "include" },
     );
     expect(vi.mocked(triggerBlobDownload).mock.calls[0][0]).toBe("weekly_jira_check_2026-10-10.csv");
 
@@ -254,7 +254,7 @@ describe("WeeklyReportPage", () => {
     const user = userEvent.setup();
     let polls = 0;
     mockBackend({
-      "/api/weekly-report/jobs/job_1": () => {
+      "/api/weekly-report/check/jobs/job_1": () => {
         polls += 1;
         return polls === 1
           ? {
@@ -278,7 +278,7 @@ describe("WeeklyReportPage", () => {
 
     const shown = await screen.findByTestId("weekly-report-preview");
     expect(apiFetch).toHaveBeenCalledWith(
-      "/api/weekly-report/uploads?filename=PDE%20HPC%20Project%20Plan%2020261017.xlsx",
+      "/api/weekly-report/check/uploads?filename=PDE%20HPC%20Project%20Plan%2020261017.xlsx",
       { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } },
     );
     expect(shown).toHaveTextContent("PDE HPC Project Plan 20261017.xlsx（3.0 MB）");
@@ -308,7 +308,7 @@ describe("WeeklyReportPage", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "分析" }));
-    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/uploads/up_1/analyze", {
+    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/check/uploads/up_1/analyze", {
       report_date: "2026-10-10", active_hours: 192, consistency: true,
     });
     expect(await screen.findByTestId("weekly-report-progress")).toHaveTextContent("第 1 人 / 共 26 人 · 已完成 Alice");
@@ -325,7 +325,7 @@ describe("WeeklyReportPage", () => {
     mockUser("RM");
     const user = userEvent.setup();
     mockBackend({
-      "/api/weekly-report/jobs/job_1": {
+      "/api/weekly-report/check/jobs/job_1": {
         job_id: "job_1", status: "failed", message: "分析失败", done: 3, total: 26, week_key: "", error: "未配置 LLM",
       },
     });
@@ -358,8 +358,8 @@ describe("WeeklyReportPage", () => {
       },
     };
     mockBackend({
-      "/api/weekly-report/jobs": { jobs: [running] },
-      "/api/weekly-report/jobs/job_9": running,
+      "/api/weekly-report/check/jobs": { jobs: [running] },
+      "/api/weekly-report/check/jobs/job_9": running,
     });
     vi.mocked(apiPost).mockResolvedValue({ ...running, stopping: true });
     renderPage();
@@ -374,13 +374,13 @@ describe("WeeklyReportPage", () => {
       "PDE HPC Project Plan 20261017.xlsx · 2026 W42（10月12日-10月18日） · rm2 发起",
     );
     await user.click(screen.getByRole("button", { name: "中止分析" }));
-    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/jobs/job_9/cancel", {});
+    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/check/jobs/job_9/cancel", {});
   });
 
   it("does not look for running analyses for read-only roles", async () => {
     renderPage();
     await screen.findByTestId("weekly-report-record");
-    expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/jobs");
+    expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/check/jobs");
   });
 
   it("lets RM stop a running analysis after confirming", async () => {
@@ -389,7 +389,7 @@ describe("WeeklyReportPage", () => {
     const user = userEvent.setup();
     let cancelled = false;
     mockBackend({
-      "/api/weekly-report/jobs/job_1": () =>
+      "/api/weekly-report/check/jobs/job_1": () =>
         cancelled
           ? {
               job_id: "job_1", status: "cancelled", message: "分析已中止，已有结果没有改动", done: 3, total: 26,
@@ -418,7 +418,7 @@ describe("WeeklyReportPage", () => {
     await user.click(screen.getByRole("button", { name: "中止分析" }));
 
     expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ confirmText: "中止分析", danger: true }));
-    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/jobs/job_1/cancel", {});
+    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/check/jobs/job_1/cancel", {});
     expect(await screen.findByText("分析已中止，已有结果没有改动；可以重新点“分析”。", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /中止/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "分析" })).toBeEnabled();
@@ -431,7 +431,7 @@ describe("WeeklyReportPage", () => {
     vi.mocked(confirmDialog).mockResolvedValue(false);
     const user = userEvent.setup();
     mockBackend({
-      "/api/weekly-report/jobs/job_1": {
+      "/api/weekly-report/check/jobs/job_1": {
         job_id: "job_1", status: "running", message: "已完成 Alice", done: 3, total: 26, week_key: "", error: "", stopping: false,
       },
     });
@@ -446,7 +446,7 @@ describe("WeeklyReportPage", () => {
     await user.click(await screen.findByRole("button", { name: "分析" }));
     await user.click(await screen.findByRole("button", { name: "中止分析" }));
 
-    expect(apiPost).not.toHaveBeenCalledWith("/api/weekly-report/jobs/job_1/cancel", {});
+    expect(apiPost).not.toHaveBeenCalledWith("/api/weekly-report/check/jobs/job_1/cancel", {});
     expect(screen.getByRole("button", { name: "中止分析" })).toBeEnabled();
   });
 
@@ -473,7 +473,7 @@ describe("WeeklyReportPage", () => {
 
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
     const [path, options] = vi.mocked(apiFetch).mock.calls[0];
-    expect(path).toBe("/api/weekly-report/members");
+    expect(path).toBe("/api/weekly-report/check/members");
     expect(options?.method).toBe("PUT");
     expect(JSON.parse(String(options?.body))).toEqual({
       version: "v1",
