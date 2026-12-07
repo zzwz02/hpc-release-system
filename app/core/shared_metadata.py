@@ -1,11 +1,13 @@
 """Validated access to static domain metadata shared with the React client."""
+
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
-_METADATA_PATH = Path(__file__).resolve().parents[2] / "shared" / "domain_metadata.json"
+from app.core.config import PROJECT_ROOT
+
+_METADATA_PATH = PROJECT_ROOT / "shared" / "domain_metadata.json"
 
 
 def _load_metadata() -> dict[str, Any]:

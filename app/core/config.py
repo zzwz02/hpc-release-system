@@ -1,8 +1,5 @@
-"""Application settings — mirrors server.py module-level constants.
+"""Application settings — canonical location for configuration constants and Settings."""
 
-Loaded once at startup via FastAPI lifespan.  All paths default to values
-relative to the project root (same as server.py).
-"""
 from __future__ import annotations
 
 import json
@@ -10,9 +7,10 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Project root: two levels up from this file (app/config.py → app/ → project/)
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_INTEGRATIONS_PATH = _PROJECT_ROOT / "shared" / "integrations.json"
+# Project root: three levels up from this file (app/core/config.py -> core -> app -> project/)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = PROJECT_ROOT
+_INTEGRATIONS_PATH = PROJECT_ROOT / "shared" / "integrations.json"
 
 
 def _load_gerrit_defaults() -> tuple[str, str, str, str]:
@@ -51,32 +49,30 @@ class Settings(BaseSettings):
     )
 
     # --- Database ---------------------------------------------------------------
-    db_path: Path = _PROJECT_ROOT / "release_system.db"
+    db_path: Path = PROJECT_ROOT / "release_system.db"
 
     # --- Auth -------------------------------------------------------------------
-    admin_password_file: Path = _PROJECT_ROOT / "admin_password.local"
+    admin_password_file: Path = PROJECT_ROOT / "admin_password.local"
 
     # --- Runtime service configuration -----------------------------------------
-    # LDAP, Jira, QA LLM, CICD Agent and JIRA agent groups all live in this one
-    # sectioned file (see app/runtime_config.py and release_system.conf.example).
-    runtime_conf_path: Path = _PROJECT_ROOT / "release_system.conf"
+    # LDAP, Jira, LLM, CICD Agent, Jenkins and JIRA agent groups all live in
+    # this one sectioned file (see app/core/runtime_config.py).
+    runtime_conf_path: Path = PROJECT_ROOT / "release_system.conf"
 
     # --- CICD Assistant ---------------------------------------------------------
-    assistant_database_url: str = f"sqlite:///{(_PROJECT_ROOT / 'assistant_conversations.db').as_posix()}"
+    assistant_database_url: str = (
+        f"sqlite:///{(PROJECT_ROOT / 'assistant_conversations.db').as_posix()}"
+    )
     assistant_history_limit: int = 12
     assistant_summary_trigger_messages: int = 20
     assistant_summary_keep_messages: int = 12
     assistant_summary_max_chars: int = 4000
 
     # --- JIRA Agent -------------------------------------------------------------
-    # Per-group digital employees.  The [jira_agent:<group>] sections of
-    # runtime_conf_path hold each group's Codex app-server URL and token;
-    # knowledge, skills and execution credentials live on that group's
-    # app-server host, not on this website.
-    jira_agent_database_url: str = f"sqlite:///{(_PROJECT_ROOT / 'jira_agent_tasks.db').as_posix()}"
-    jira_agent_data_dir: Path = _PROJECT_ROOT / "jira_agent_data"
+    jira_agent_database_url: str = f"sqlite:///{(PROJECT_ROOT / 'jira_agent_tasks.db').as_posix()}"
+    jira_agent_data_dir: Path = PROJECT_ROOT / "jira_agent_data"
     jira_agent_runner_enabled: bool = True
-    jira_testing_cases_dir: Path = _PROJECT_ROOT / "app/resources/jira_test_cases"
+    jira_testing_cases_dir: Path = PROJECT_ROOT / "app/resources/jira_test_cases"
     jira_testing_runner_enabled: bool = True
     jira_testing_max_concurrent: int = 1
 
@@ -84,7 +80,7 @@ class Settings(BaseSettings):
     jira_learning_runner_enabled: bool = True
     # Read-only Git checkout used to verify manually published commits. The
     # website code snapshot and the review repository may be separate mounts.
-    jira_learning_repo_root: Path = _PROJECT_ROOT.parent / "jira_agent_skill"
+    jira_learning_repo_root: Path = PROJECT_ROOT.parent / "jira_agent_skill"
 
     # --- Gerrit -----------------------------------------------------------------
     # One deploy-time override for the Gerrit SSH origin. Project paths come
@@ -114,10 +110,7 @@ class Settings(BaseSettings):
 
     @property
     def gerrit_hpc_base_url(self) -> str:
-        return (
-            f"{self.gerrit_ssh_base_url.rstrip('/')}"
-            f"/{self.gerrit_hpc_project.strip('/')}"
-        )
+        return f"{self.gerrit_ssh_base_url.rstrip('/')}/{self.gerrit_hpc_project.strip('/')}"
 
     @property
     def hpc_gerrit_prefix(self) -> str:
@@ -136,5 +129,5 @@ class Settings(BaseSettings):
         return self.hpc_gerrit_prefix
 
 
-# Singleton — import and use directly: `from app.config import settings`
+# Singleton — import and use directly: `from app.core.config import settings`
 settings = Settings()

@@ -1,8 +1,9 @@
 """Time utilities for the HPC release system.
 
 Storage convention: naive Beijing time (no tzinfo, no UTC offset).
-Do NOT emit UTC.  Ported from release_system/core.py:90-131 (§5.4).
+Do NOT emit UTC.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -43,12 +44,7 @@ def normalize_deadline(value: str | None) -> str:
 
 
 def validate_deadline_order(app_freeze_deadline: str | None, doc_deadline: str | None) -> None:
-    """Reject deadlines where app freeze lands after the doc deadline.
-
-    Empty deadlines mean "not set" and are always accepted. current_phase
-    assumes app freeze precedes the doc deadline; a reversed pair produces
-    incoherent phases, so it is blocked at every entry point that sets them.
-    """
+    """Reject deadlines where app freeze lands after the doc deadline."""
     freeze = parse_deadline(app_freeze_deadline)
     doc = parse_deadline(doc_deadline)
     if freeze is not None and doc is not None and freeze > doc:
@@ -68,7 +64,7 @@ def parse_deadline(value: str | None) -> dt.datetime | None:
 def is_before(deadline: str | None, *, ref: dt.datetime | None = None) -> bool:
     """True if the reference moment is strictly before the deadline.
 
-    Empty/None deadline means "no deadline set" → treated as infinite future,
+    Empty/None deadline means "no deadline set" -> treated as infinite future,
     so this returns True (i.e. the action is still allowed).
     """
     dl = parse_deadline(deadline)

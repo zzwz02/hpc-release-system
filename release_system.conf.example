@@ -39,17 +39,17 @@ TIMEOUT = 10
 # ── JIRA ───────────────────────────────────────────────────────
 # CICD 派单建单，以及 JIRA agent 读取工单、下载附件、发布评论。
 # 派单建单的项目 SPD、Component SPD_CICD、issue 类型 Task / Sub-task 和两个 ETA 字段
-# 固定在代码里（app/integrations/jira.py，对应 jira.metax-tech.com）。
+# 固定在代码里（app/integrations/jira/dispatch.py，对应 jira.metax-tech.com）。
 [jira]
 # 必填：地址与 token
-JIRA_BASE_URL = https://jira.metax-tech.com
-JIRA_TOKEN = <personal-access-token>
+BASE_URL = https://jira.metax-tech.com
+TOKEN = <personal-access-token>
 # JIRA agent RM 默认列表中的 QA 报单人用户组；未配置时默认 dl.sw_qa
-# JIRA_AGENT_OWNER_QA_REPORTER_GROUP = dl.sw_qa
+# AGENT_OWNER_QA_REPORTER_GROUP = dl.sw_qa
 # 可选：指派人（Jira 用户名 / domain_id）
-JIRA_ASSIGNEE = m00930
+ASSIGNEE = m00930
 # 可选：父 issue key；有值则创建子任务，留空则创建顶级 Task
-JIRA_PARENT_ISSUE = SPD-1535
+PARENT_ISSUE = SPD-1535
 
 # 可选：Owner 登录名与 Jira 用户名不同时配置；未配置的账号使用登录名。
 # 只影响 Jira agent 的工单身份，操作记录仍保留实际登录名。
@@ -59,11 +59,11 @@ JIRA_PARENT_ISSUE = SPD-1535
 
 # ── 大模型（QA AI 分析、周报等所有调用大模型的功能共用） ─────────
 # OpenAI 兼容接口（通常以 /v1 结尾），需要 python -m pip install openai。
-# 只读这里，不读环境变量。LLM_API_KEY 可选。原来的 [qa_llm] 节改名为本节，键名去掉 QA_ 前缀。
+# 只读这里，不读环境变量。API_KEY 可选。原来的 [qa_llm] 节改名为本节，键名去掉前缀。
 [llm]
-LLM_BASE_URL = http://10.x.x.x:8000/v1
-LLM_MODEL = your-model-name
-LLM_API_KEY = <api-key>
+BASE_URL = http://10.x.x.x:8000/v1
+MODEL = your-model-name
+API_KEY = <api-key>
 
 
 # Release 构建准入使用账号页面创建的 API Token，无需单独配置密钥。
@@ -76,7 +76,7 @@ TIMEOUT_SECONDS = 90
 REPRO_GATEWAY_TOKEN =
 
 # ── Jenkins（每个站点独立配置，RM 可访问全部站点） ────────────────
-[jenkins_pde]
+[jenkins:pde]
 # MCP 直接读取 Jenkins 构建、测试报告及控制台日志（用户名 + API Token）。
 # 非 Guest MCP 角色或 dl.pde_ 开头域组可访问。
 # 以下四项一起填写；API Token 只放真实 release_system.conf，不提交。
@@ -85,7 +85,7 @@ USERNAME = fu_pde-hpc_bot
 API_TOKEN =
 TIMEOUT_SECONDS = 30
 
-[jenkins_cicd]
+[jenkins:cicd]
 # RM 或 dl.sw_ 开头域组可访问。账号名可相同，Token 必须单独填写。
 BASE_URL = https://cicd.sh.metax-internal.com/
 USERNAME = fu_pde-hpc_bot
@@ -222,7 +222,7 @@ REPOSITORY_REF = refs/remotes/origin/main
 # TURN_TIMEOUT_SECONDS = 1800
 # 网站测试并发默认 1，可用 JIRA_TESTING_MAX_CONCURRENT 调整；仍受分析组并发限制。
 
-# 公共 HTTP/HTTPS 代理，服务按需接入；目前钉钉通知和 [llm] 使用（LLM_BASE_URL 在 metax-tech.com、metax-internal.com 及其子域名时直连），其他服务不自动切换。
+# 公共 HTTP/HTTPS 代理，服务按需接入；目前钉钉通知和 [llm] 使用（BASE_URL 在 metax-tech.com、metax-internal.com 及其子域名时直连），其他服务不自动切换。
 # URL 留空或省略时，使用此配置的服务直连，不读取环境代理变量。
 [proxy]
 URL = http://proxy.sha-dc01.metax-tech.com:1080
