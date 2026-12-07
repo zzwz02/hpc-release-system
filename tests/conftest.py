@@ -12,20 +12,24 @@ They are plain functions (not fixtures) so tests and scripts can import them:
 from __future__ import annotations
 
 import tempfile
-from uuid import uuid4
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
-from app.config import settings
-from app.db.connection import connect as _app_connect
-from app.db.connection import transaction
-from app.domain.cycles import CICD_RUNNING
-from app.repositories import apps_repo
-from app.services import catalog_service, cycle_service
-from app.timeutil import beijing_timestamp
+from app.core.config import settings
+from app.core.db.sqlite import transaction
+from app.core.timeutil import beijing_timestamp
+from app.db_registries import connect as _app_connect
+from app.modules.release_lifecycle.apps import catalog_service
+from app.modules.release_lifecycle.apps.repo import apps_repo
+from app.modules.release_lifecycle.cycles import crud_service as cycle_service
+from app.modules.release_lifecycle.cycles.domain.cycles import CICD_RUNNING
+from app.modules.release_lifecycle.entries import repo as entries_repo
+from app.modules.release_lifecycle.entries import service as entries_service
+from app.modules.release_lifecycle.qa import verdict_service as qa_service
 
 # ---------------------------------------------------------------------------
 # Core infrastructure fixtures
@@ -50,7 +54,9 @@ def _isolated_runtime_config(tmp_path_factory):
     original_db_path = settings.db_path
     settings.runtime_conf_path = tmp_path_factory.mktemp("runtime_config") / "missing.conf"
     settings.jira_testing_cases_dir = tmp_path_factory.mktemp("builtin_cases")
-    settings.jira_agent_database_url = f"sqlite:///{tmp_path_factory.mktemp('agent_database') / 'agent.db'}"
+    settings.jira_agent_database_url = (
+        f"sqlite:///{tmp_path_factory.mktemp('agent_database') / 'agent.db'}"
+    )
     settings.app_info_sync_enabled = False
     settings.db_path = tmp_path_factory.mktemp("session_db") / "release_system.db"
     yield
@@ -93,7 +99,7 @@ def temp_db_with_path(db_path):
 
 def make_harbor_registry():
     """Local Harbor responses shared by isolated service and browser fixtures."""
-    from app.domain.container_image import parse_base_image_reference
+    from app.modules.release_lifecycle.apps.domain.container_image import parse_base_image_reference
 
     artifacts = {}
 
@@ -103,8 +109,15 @@ def make_harbor_registry():
             _, project, repository = parsed["image"].split("/", 2)
             repository = repository.rsplit(":", 1)[0]
             artifacts[project, repository, parsed["digest"]] = {
-                "digest": parsed["digest"], "extra_attrs": {"architecture": image["arch"]},
-                "tags": [{"name": image["image_pattern"].partition(":")[2].replace("<hpc_version>", "abcdef1")}],
+                "digest": parsed["digest"],
+                "extra_attrs": {"architecture": image["arch"]},
+                "tags": [
+                    {
+                        "name": image["image_pattern"]
+                        .partition(":")[2]
+                        .replace("<hpc_version>", "abcdef1")
+                    }
+                ],
             }
 
     def get_artifact(*key):
@@ -185,23 +198,52 @@ def make_app_info(
 def make_dependency_app_info(app_name: str = "runtime-app") -> dict[str, Any]:
     data = make_app_info(app_name=app_name, dependencies=["sdk"])
     data["app_build"]["ubuntu20.04_amd64"].update(
-        python_label="py312", pytorch_label="torch2.8", build_target="release,dbg",
+        python_label="py312",
+        pytorch_label="torch2.8",
+        build_target="release,dbg",
     )
-    data["app_build"].update({
-        "ubuntu20.04_arm64": {"arch": "arm64", "os": "ubuntu20.04", "supported_chip": ["c500"],
-                              "python_label": "py312", "pytorch_label": "torch2.8"},
-        "ubuntu22.04_amd64": {"arch": "amd64", "os": "ubuntu22.04", "supported_chip": ["c600"],
-                               "python_label": "py310", "pytorch_label": "torch2.4"},
-        "ubuntu24.04_amd64": {"arch": "amd64", "os": "ubuntu24.04", "supported_chip": ["c588"],
-                               "python_label": "py312", "pytorch_label": "torch2.8"},
-        "centos9_amd64": {"arch": "amd64", "os": "centos9", "supported_chip": ["c500"],
-                           "python_label": "py312", "pytorch_label": "torch2.8"},
-        "disabled": {"python_label": "py399", "pytorch_label": "torch9", "enabled": False},
-    })
+    data["app_build"].update(
+        {
+            "ubuntu20.04_arm64": {
+                "arch": "arm64",
+                "os": "ubuntu20.04",
+                "supported_chip": ["c500"],
+                "python_label": "py312",
+                "pytorch_label": "torch2.8",
+            },
+            "ubuntu22.04_amd64": {
+                "arch": "amd64",
+                "os": "ubuntu22.04",
+                "supported_chip": ["c600"],
+                "python_label": "py310",
+                "pytorch_label": "torch2.4",
+            },
+            "ubuntu24.04_amd64": {
+                "arch": "amd64",
+                "os": "ubuntu24.04",
+                "supported_chip": ["c588"],
+                "python_label": "py312",
+                "pytorch_label": "torch2.8",
+            },
+            "centos9_amd64": {
+                "arch": "amd64",
+                "os": "centos9",
+                "supported_chip": ["c500"],
+                "python_label": "py312",
+                "pytorch_label": "torch2.8",
+            },
+            "disabled": {"python_label": "py399", "pytorch_label": "torch9", "enabled": False},
+        }
+    )
     data["app_test"]["sanity"].update(
-        supported_chip={"c500": ["ubuntu20.04_amd64", "ubuntu20.04_arm64"],
-                        "c600": ["ubuntu22.04_amd64"], "c588": ["ubuntu24.04_amd64"]},
-        img_target="release,dbg", mount_dataset=True, container_args="--device=/dev/dri",
+        supported_chip={
+            "c500": ["ubuntu20.04_amd64", "ubuntu20.04_arm64"],
+            "c600": ["ubuntu22.04_amd64"],
+            "c588": ["ubuntu24.04_amd64"],
+        },
+        img_target="release,dbg",
+        mount_dataset=True,
+        container_args="--device=/dev/dri",
     )
     return data
 
@@ -209,19 +251,37 @@ def make_dependency_app_info(app_name: str = "runtime-app") -> dict[str, Any]:
 def make_platform_app_info():
     x86 = ["C500", "C588", "C600", "C600U", "X201-A", "X206", "X301", "X302", "X201"]
     return {
-        "app_name": "hpcg", "app_version": "0.9.0",
+        "app_name": "hpcg",
+        "app_version": "0.9.0",
         "app_build": {
             "ubuntu20.04_amd64": {"arch": "amd64", "os": "ubuntu20.04", "supported_chip": x86},
-            "kylinv11_amd64": {"arch": "amd64", "os": "kylinv11", "supported_chip": ["X201", "C600"]},
-            "ubuntu20.04_arm64": {"arch": "arm64", "os": "ubuntu20.04", "supported_chip": ["C500", "C600", "X302", "X201"]},
+            "kylinv11_amd64": {
+                "arch": "amd64",
+                "os": "kylinv11",
+                "supported_chip": ["X201", "C600"],
+            },
+            "ubuntu20.04_arm64": {
+                "arch": "arm64",
+                "os": "ubuntu20.04",
+                "supported_chip": ["C500", "C600", "X302", "X201"],
+            },
         },
         "app_test": {
-            "benchmark": {"test_cmd": "/opt/HPCG/autotest.sh", "img_target": "release", "supported_chip": {
-                chip: ["ubuntu20.04_amd64", "kylinv11_amd64"] if chip in ["X201", "C600"] else ["ubuntu20.04_amd64"]
-                for chip in x86
-            }},
-            "benchmark_arm": {"test_cmd": "/opt/HPCG/arm.sh", "img_target": "release",
-                              "supported_chip": {"C500": ["ubuntu20.04_arm64"]}},
+            "benchmark": {
+                "test_cmd": "/opt/HPCG/autotest.sh",
+                "img_target": "release",
+                "supported_chip": {
+                    chip: ["ubuntu20.04_amd64", "kylinv11_amd64"]
+                    if chip in ["X201", "C600"]
+                    else ["ubuntu20.04_amd64"]
+                    for chip in x86
+                },
+            },
+            "benchmark_arm": {
+                "test_cmd": "/opt/HPCG/arm.sh",
+                "img_target": "release",
+                "supported_chip": {"C500": ["ubuntu20.04_arm64"]},
+            },
         },
     }
 
@@ -268,6 +328,7 @@ def seed_app(
                 commit_id=commit_id,
                 source="conftest",
                 user="conftest",
+                on_version_stored=entries_service.on_app_info_version,
             )
         if cicd_status != CICD_RUNNING:
             apps_repo.set_cicd_status(conn, app_id, cicd_status)
@@ -291,6 +352,7 @@ def store_app_info(
             commit_id=commit_id or f"commit{uuid4().hex}",
             source="conftest",
             user=user,
+            on_version_stored=entries_service.on_app_info_version,
         )
 
 
@@ -367,7 +429,7 @@ def seed_signup(
     role: str = "RM",
 ) -> dict[str, Any]:
     """Sign *app_id* up for *release_id* and return the entry view."""
-    return cycle_service.signup(
+    return entries_service.signup(
         conn,
         release_id,
         app_id,
@@ -386,19 +448,22 @@ def seed_legacy_qa(conn, release_id, items, *, user="qa", role="QA"):
     New QA writes must use validated build rows; old databases may still hold
     incomplete or malformed scalar references that history must retain.
     """
-    from app.repositories import entries_repo
-    from app.services import qa_service
-
     fields = ("deliverable_image", "deliverable_digest", "deliverable_commit")
     with transaction(conn):
-        result = qa_service.set_qa_status_batch(conn, release_id, [
-            {key: value for key, value in item.items() if key not in fields} for item in items
-        ], user=user, role=role)
+        result = qa_service.set_qa_status_batch(
+            conn,
+            release_id,
+            [{key: value for key, value in item.items() if key not in fields} for item in items],
+            user=user,
+            role=role,
+        )
         for item in items:
             update = {key: item[key] for key in fields if key in item}
             if update:
                 entry = entries_repo.find_entry(conn, release_id, item["app_id"])
-                entries_repo.update_entry(conn, entry["id"], update, updated_at=beijing_timestamp(), updated_by=user)
+                entries_repo.update_entry(
+                    conn, entry["id"], update, updated_at=beijing_timestamp(), updated_by=user
+                )
     return result
 
 
@@ -412,7 +477,7 @@ def seed_cicd_request(
     submitter_display: str = "Owner",
 ) -> dict:
     """Submit a CICD config-modify request for *app_id*."""
-    from app.services import cicd_service
+    from app.modules.release_lifecycle.cicd import request_service as cicd_service
 
     if payload is None:
         payload = {"notes": {"old": "", "new": "conftest note"}}

@@ -17,6 +17,7 @@ dependencies = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = [".agents", "deploy", "test_data", "web", "web_dist", "build"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
@@ -24,9 +25,17 @@ ignore = [
     "B008",  # do not perform function calls in default arguments (FastAPI Depends pattern)
 ]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["F811"]
+
 [tool.mypy]
 python_version = "3.11"
 ignore_missing_imports = true
 warn_return_any = false
 warn_unused_ignores = true
-# Not strict-everywhere yet — tighten per-module as Phase N progresses.
+
+[[tool.mypy.overrides]]
+module = ["app.core.*", "app.modules.*"]
+disallow_untyped_defs = true
+warn_return_any = true
+check_untyped_defs = true
