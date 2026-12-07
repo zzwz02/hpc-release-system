@@ -1,10 +1,11 @@
-"""CICD assistant conversation repository."""
+"""CICD assistant conversation SQLite repository."""
+
 from __future__ import annotations
 
 import sqlite3
 from typing import Any
 
-from app.repositories.base import dumps_json, loads_json, new_id, row_to_dict
+from app.core.db.sqlite import dumps_json, loads_json, new_id, row_to_dict
 
 
 def _conversation_row(row: sqlite3.Row) -> dict[str, Any]:
