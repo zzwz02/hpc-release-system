@@ -1,0 +1,157 @@
+"""AI助手 → 周报 → 自动周报. Same view/run permissions as the Excel check."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.core.context import AppContext
+from app.modules.ai_tools.weekly_report import auto_service as service
+from app.modules.ai_tools.weekly_report.auto_jobs import AutoWeeklyReportRegistry
+from app.modules.ai_tools.weekly_report.domain import auto_weekly_report as rules
+from app.modules.ai_tools.weekly_report.router import require_run, require_view
+from app.modules.platform.public import get_app_context, get_db
+
+router = APIRouter(prefix="/api/weekly-report/auto", tags=["weekly-report"])
+
+
+class GenerateBody(BaseModel):
+    group: str = Field(max_length=100)
+    since: str = Field(max_length=30)
+    until: str = Field(max_length=30)
+    report_date: str = Field(max_length=10)
+
+
+class EditBody(BaseModel):
+    markdown: str = Field(min_length=1, max_length=200000)
+    notes: str = Field(max_length=200000)
+    revision: int = Field(ge=1)
+
+
+def _registry(ctx: AppContext) -> AutoWeeklyReportRegistry:
+    reg = ctx.auto_weekly_report_jobs
+    if not isinstance(reg, AutoWeeklyReportRegistry):
+        raise RuntimeError("AutoWeeklyReportRegistry is not initialized in AppContext")
+    return reg
+
+
+@router.get("/defaults")
+def defaults(_user: dict = Depends(require_view)) -> dict:
+    return rules.defaults()
+
+
+@router.post("/generate")
+def generate(
+    body: GenerateBody,
+    user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).start_job(rules.options(**body.model_dump()), user, ctx.settings.db_path)
+
+
+@router.get("/jobs")
+def running(
+    _user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return {"jobs": _registry(ctx).running()}
+
+
+@router.get("/jobs/{job_id}")
+def status(
+    job_id: str,
+    _user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).get(job_id)
+
+
+@router.post("/jobs/{job_id}/watch")
+async def watch(
+    job_id: str,
+    request: Request,
+    _user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> StreamingResponse:
+    registry = _registry(ctx)
+    registry.get(job_id)
+
+    async def events() -> Any:
+        while not await request.is_disconnected():
+            job = registry.get(job_id)
+            yield json.dumps(job, ensure_ascii=False) + "\n"
+            if job["status"] != "running":
+                return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel(
+    job_id: str,
+    _user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).cancel(job_id)
+
+
+@router.get("/reports")
+def list_reports(
+    _user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return {"reports": service.list_reports(conn)}
+
+
+@router.get("/reports/{report_id}")
+def detail(
+    report_id: str,
+    _user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.get_report_or_404(conn, report_id)
+
+
+@router.put("/reports/{report_id}")
+def edit(
+    report_id: str,
+    body: EditBody,
+    user: dict = Depends(require_run),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.edit_report(
+        conn,
+        report_id,
+        markdown=body.markdown,
+        notes=body.notes,
+        revision=body.revision,
+        user=user,
+    )
+
+
+@router.get("/reports/{report_id}/export")
+def export(
+    report_id: str,
+    _user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    report = service.get_report_or_404(conn, report_id)
+    content = report["markdown"] + "\n---\n\n# 交付说明\n\n" + report["notes"]
+    filename = f"周报_{report['report_date']}_简洁版.md"
+    return Response(
+        content.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
