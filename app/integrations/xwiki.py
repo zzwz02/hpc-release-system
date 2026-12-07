@@ -1,4 +1,5 @@
 """Read XWiki with a server-managed account and a renewable session."""
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-from app import runtime_config
+from app.core import runtime_config
 
 _SECTION = "xwiki"
 _REST = "/rest/wikis/xwiki"
@@ -31,8 +32,12 @@ class WikiError(RuntimeError):
 
 
 def _segment(value: str) -> str:
-    if (not value or value in (".", "..") or re.search(r"[/\\;%\x00-\x1f\x7f]", value)
-            or value != value.strip()):
+    if (
+        not value
+        or value in (".", "..")
+        or re.search(r"[/\\;%\x00-\x1f\x7f]", value)
+        or value != value.strip()
+    ):
         raise WikiError("Wiki 链接包含无效路径")
     return value
 
@@ -61,17 +66,21 @@ class PageRef:
             if parts.scheme != origin.scheme or parts.netloc.lower() != origin.netloc:
                 raise ValueError
             if parts.path.startswith(_VIEW):
-                segments = [_segment(unquote(part, errors="strict"))
-                            for part in parts.path.removeprefix(_VIEW).removesuffix("/").split("/")]
+                segments = [
+                    _segment(unquote(part, errors="strict"))
+                    for part in parts.path.removeprefix(_VIEW).removesuffix("/").split("/")
+                ]
                 if parts.path.endswith("/") or len(segments) == 1:
                     return cls(tuple(segments))
                 return cls(tuple(segments[:-1]), segments[-1])
             if parts.path.startswith(_REST + "/spaces/"):
                 segments = parts.path.removeprefix(_REST + "/").split("/")
-                if (len(segments) >= 4 and len(segments) % 2 == 0
-                        and segments[-2] == "pages" and all(
-                            part == "spaces" for part in segments[:-2:2]
-                        )):
+                if (
+                    len(segments) >= 4
+                    and len(segments) % 2 == 0
+                    and segments[-2] == "pages"
+                    and all(part == "spaces" for part in segments[:-2:2])
+                ):
                     names = [_segment(unquote(part, errors="strict")) for part in segments[1::2]]
                     return cls(tuple(names[:-1]), names[-1])
         except ValueError:
@@ -92,10 +101,16 @@ class WikiConfig:
         base_url = runtime_config.required(_SECTION, values, "BASE_URL")
         try:
             parts = urlsplit(base_url)
-            if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-                    or parts.path not in ("", "/") or parts.query or parts.fragment):
+            if (
+                parts.scheme != "https"
+                or not parts.hostname
+                or parts.username is not None
+                or parts.path not in ("", "/")
+                or parts.query
+                or parts.fragment
+            ):
                 raise ValueError
-            parts.port
+            _ = parts.port
         except ValueError:
             raise runtime_config.ConfigError("[xwiki] BASE_URL 必须是 HTTPS 站点根地址") from None
         timeout = runtime_config.required_int(_SECTION, values, "TIMEOUT_SECONDS")
@@ -159,8 +174,12 @@ class WikiClient:
     def __init__(self, config: WikiConfig, *, transport: httpx.BaseTransport | None = None):
         self.config = config
         self.http = httpx.Client(
-            base_url=config.base_url, timeout=config.timeout, trust_env=False,
-            follow_redirects=False, verify=ssl.create_default_context(), transport=transport,
+            base_url=config.base_url,
+            timeout=config.timeout,
+            trust_env=False,
+            follow_redirects=False,
+            verify=ssl.create_default_context(),
+            transport=transport,
         )
         self._retry_after = 0.0
 
@@ -170,12 +189,14 @@ class WikiClient:
     def _session_active(self) -> bool:
         # XWiki's login page redirects an authenticated user to xredirect.
         # Inspect that redirect without following it or needing a protected page.
-        with self.http.stream("GET", _LOGIN, params=_LOGIN_PARAMS,
-                              headers={"Cache-Control": "no-cache"}) as response:
+        with self.http.stream(
+            "GET", _LOGIN, params=_LOGIN_PARAMS, headers={"Cache-Control": "no-cache"}
+        ) as response:
             if response.status_code in (200, 401):
                 return False
             if response.is_redirect and response.headers.get("location") in (
-                _REST, self.config.base_url + _REST,
+                _REST,
+                self.config.base_url + _REST,
             ):
                 return True
             raise WikiError(f"无法检查 Wiki 登录会话（HTTP {response.status_code}）")
@@ -193,12 +214,16 @@ class WikiClient:
                 form.feed(_read_body(response, limit=256 * 1024).decode("utf-8", errors="replace"))
             if not form.token:
                 raise WikiError("Wiki 登录表单缺少校验字段")
-            with self.http.stream("POST", _SUBMIT, data={
-                "j_username": self.config.username,
-                "j_password": self.config.password,
-                "form_token": form.token,
-                "xredirect": _REST,
-            }) as response:
+            with self.http.stream(
+                "POST",
+                _SUBMIT,
+                data={
+                    "j_username": self.config.username,
+                    "j_password": self.config.password,
+                    "form_token": form.token,
+                    "xredirect": _REST,
+                },
+            ) as response:
                 if response.status_code >= 400:
                     raise WikiError(f"Wiki 公共账号登录失败（HTTP {response.status_code}）")
             if not self._session_active():
@@ -213,7 +238,9 @@ class WikiClient:
         # The search API may return a successful empty list for an expired session.
         if not self.http.cookies or not self._session_active():
             self._login()
-        with self.http.stream("GET", path, params=params, headers={"Accept": "application/json"}) as response:
+        with self.http.stream(
+            "GET", path, params=params, headers={"Accept": "application/json"}
+        ) as response:
             _json_response(response, missing="找不到 Wiki 页面或搜索接口")
             try:
                 data = json.loads(_read_body(response))
@@ -224,10 +251,17 @@ class WikiClient:
         return data
 
     def search(self, keyword: str, offset: int, limit: int) -> dict:
-        data = self._get_json(_REST + "/search", params=[
-            ("q", keyword), ("scope", "name"), ("scope", "title"), ("scope", "content"),
-            ("start", offset), ("number", limit),
-        ])
+        data = self._get_json(
+            _REST + "/search",
+            params=[
+                ("q", keyword),
+                ("scope", "name"),
+                ("scope", "title"),
+                ("scope", "content"),
+                ("start", offset),
+                ("number", limit),
+            ],
+        )
         hits = data.get("searchResults")
         if not isinstance(hits, list):
             raise WikiError("Wiki 搜索结果格式无效")
@@ -235,10 +269,13 @@ class WikiClient:
         for hit in hits[:limit]:
             page = self._search_ref(hit)
             if page:
-                results.append({
-                    "title": hit.get("title") or page.name, "space": list(page.spaces),
-                    "url": self.config.base_url + page.view_path,
-                })
+                results.append(
+                    {
+                        "title": hit.get("title") or page.name,
+                        "space": list(page.spaces),
+                        "url": self.config.base_url + page.view_path,
+                    }
+                )
         return {"results": results, "next_offset": offset + limit if len(hits) >= limit else None}
 
     def _search_ref(self, hit: object) -> PageRef | None:
@@ -269,8 +306,10 @@ class WikiClient:
             raise WikiError("Wiki 返回的页面缺少正文")
         end = offset + _PAGE_CHARS
         return {
-            "title": data.get("title") or page.name, "syntax": data.get("syntax"),
-            "url": self.config.base_url + page.view_path, "content": content[offset:end],
+            "title": data.get("title") or page.name,
+            "syntax": data.get("syntax"),
+            "url": self.config.base_url + page.view_path,
+            "content": content[offset:end],
             "next_offset": end if end < len(content) else None,
         }
 
@@ -293,3 +332,14 @@ def use_wiki() -> Iterator[WikiClient]:
             yield _client
         except httpx.HTTPError:
             raise WikiError("连接 Wiki 失败，请检查站点网络和证书后重试") from None
+
+
+def close_client() -> None:
+    """Close and clear the cached XWiki HTTP client, if any."""
+    global _client
+    with _lock:
+        if _client is not None:
+            try:
+                _client.close()
+            finally:
+                _client = None

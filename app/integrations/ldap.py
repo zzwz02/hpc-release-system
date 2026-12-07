@@ -4,12 +4,13 @@ Wraps server.py LDAP logic (server.py:104-179) for use as an injectable
 integration.  Same two-step bind flow: service-account bind to locate the
 user DN, then user-password bind to verify credentials.
 """
+
 from __future__ import annotations
 
-from app import runtime_config
+from app.core import runtime_config
 
 try:
-    from ldap3 import ALL as LDAP_ALL  # type: ignore[import-untyped]
+    from ldap3 import ALL as LDAP_ALL
     from ldap3 import SIMPLE as LDAP_SIMPLE
     from ldap3 import SUBTREE as LDAP_SUBTREE
     from ldap3 import Connection as LdapConn
@@ -60,11 +61,10 @@ def authenticate(
 
     # Escape LDAP special chars in username to prevent filter injection
     safe_uid = (
-        username
-        .replace("\\", "\\5c")
-        .replace("(",  "\\28")
-        .replace(")",  "\\29")
-        .replace("*",  "\\2a")
+        username.replace("\\", "\\5c")
+        .replace("(", "\\28")
+        .replace(")", "\\29")
+        .replace("*", "\\2a")
     )
     search_filter = cfg["user_filter"].replace("{uid}", safe_uid)
 
@@ -129,11 +129,10 @@ def groups_for_user(username: str, *, ldap_config: dict) -> list[str]:
         raise RuntimeError("服务器未安装 ldap3 依赖（pip install ldap3）")
 
     safe_uid = (
-        username
-        .replace("\\", "\\5c")
-        .replace("(",  "\\28")
-        .replace(")",  "\\29")
-        .replace("*",  "\\2a")
+        username.replace("\\", "\\5c")
+        .replace("(", "\\28")
+        .replace(")", "\\29")
+        .replace("*", "\\2a")
     )
     search_filter = cfg["user_filter"].replace("{uid}", safe_uid)
 

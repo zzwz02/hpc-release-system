@@ -1,4 +1,5 @@
 """Shared synchronous CICD Agent transport for website routes and MCP tools."""
+
 from __future__ import annotations
 
 import json
@@ -6,15 +7,19 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from app import runtime_config
+from app.core import runtime_config
 
 
 def _agent_timeout_seconds() -> int:
-    return runtime_config.required_int("cicd_agent", runtime_config.section("cicd_agent"), "TIMEOUT_SECONDS")
+    return runtime_config.required_int(
+        "cicd_agent", runtime_config.section("cicd_agent"), "TIMEOUT_SECONDS"
+    )
 
 
 def _agent_url(path: str, query: str = "") -> str:
-    base = runtime_config.required("cicd_agent", runtime_config.section("cicd_agent"), "BASE_URL").rstrip("/")
+    base = runtime_config.required(
+        "cicd_agent", runtime_config.section("cicd_agent"), "BASE_URL"
+    ).rstrip("/")
     url = f"{base}{path}"
     return f"{url}?{query}" if query else url
 

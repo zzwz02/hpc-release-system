@@ -1,4 +1,5 @@
 """Read the public, pinned repo manifests archived by the Jenkins pipeline."""
+
 from __future__ import annotations
 
 import re
@@ -7,8 +8,8 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from app import identity, runtime_config
-from app.api.errors import ApiError
+from app.core import identity, runtime_config
+from app.core.api.errors import ApiError
 from app.integrations.read_session import current_session, http_client
 
 # Manifests are small XML files; bound upstream time and response size.
@@ -29,12 +30,23 @@ def app_info_commit(path: str, expected_url: str) -> dict[str, str]:
     values = runtime_config.section(section)
     base = runtime_config.required(section, values, "BASE_URL").rstrip("/")
     parsed = urlsplit(base)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise runtime_config.ConfigError(f"release_system.conf [{section}] BASE_URL 必须是无账号、查询参数的 HTTPS 地址")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise runtime_config.ConfigError(
+            f"release_system.conf [{section}] BASE_URL 必须是无账号、查询参数的 HTTPS 地址"
+        )
     url = f"{base}/{quote(path, safe='/')}"
     session = current_session()
     if session is not None:
-        return session.memo(("manifest-archive", url, expected_url), lambda: _read(url, expected_url, path))
+        return session.memo(
+            ("manifest-archive", url, expected_url), lambda: _read(url, expected_url, path)
+        )
     return _read(url, expected_url, path)
 
 

@@ -1,4 +1,5 @@
 """Signed DingTalk custom-robot text messages; never expose webhook secrets."""
+
 from __future__ import annotations
 
 import base64
@@ -9,7 +10,7 @@ import time
 
 import httpx
 
-from app import runtime_config
+from app.core import runtime_config
 
 
 class _RedactWebhook(logging.Filter):
@@ -38,11 +39,17 @@ def _request(channel: dict, message: str) -> tuple[dict, dict]:
         raise DingTalkError("钉钉机器人缺少 ACCESS_TOKEN 或 SECRET")
     timestamp = str(int(time.time() * 1000))
     digest = hmac.new(secret.encode(), f"{timestamp}\n{secret}".encode(), hashlib.sha256).digest()
-    params = {"access_token": token, "timestamp": timestamp,
-              "sign": base64.b64encode(digest).decode()}
+    params = {
+        "access_token": token,
+        "timestamp": timestamp,
+        "sign": base64.b64encode(digest).decode(),
+    }
     users = [str(user).strip() for user in channel.get("at_user_ids") or [] if str(user).strip()]
-    body = {"msgtype": "text", "text": {"content": message},
-            "at": {"atUserIds": users, "isAtAll": False}}
+    body = {
+        "msgtype": "text",
+        "text": {"content": message},
+        "at": {"atUserIds": users, "isAtAll": False},
+    }
     return params, body
 
 

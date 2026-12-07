@@ -13,13 +13,12 @@
 import asyncio
 import json
 import os
-from pathlib import Path
 import ssl
 import sys
+from pathlib import Path
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from websockets.asyncio.client import connect
-
 
 # 当前已验证的 Hermes 实例；更换目标时修改此处，HTTPS 和 WS 共用该地址。
 BASE_URL = "https://hermes-7e9dcdb5.agent.kai.metax-tech.com"
@@ -42,12 +41,17 @@ async def check_websocket(key, tls):
         close_timeout=3,
     ) as ws:
         print("WebSocket:", ws.response.status_code, url)
-        await ws.send(json.dumps({
-            "jsonrpc": "2.0",
-            "id": "connection-check",
-            "method": "gateway.ping",
-            "params": {},
-        }) + "\n")
+        await ws.send(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": "connection-check",
+                    "method": "gateway.ping",
+                    "params": {},
+                }
+            )
+            + "\n"
+        )
         async with asyncio.timeout(15):
             async for frame in ws:
                 for line in frame.splitlines():
@@ -93,4 +97,4 @@ if __name__ == "__main__":
     except Exception as exc:
         # Authentication headers and bootstrap credentials are never printed.
         print("Connection failed:", type(exc).__name__, file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

@@ -10,6 +10,7 @@ Protocol notes (codex app-server v2):
     or resumed it, so keep the connection open for the whole turn
   - capability-token auth is an ``Authorization: Bearer`` header on upgrade
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -77,7 +78,11 @@ class CodexAppServerClient:
                 open_timeout=self.open_timeout,
             )
         except Exception as exc:  # InvalidStatus (401), OSError, TimeoutError
-            error = CodexTransportError if isinstance(exc, (OSError, TimeoutError)) else CodexAppServerError
+            error = (
+                CodexTransportError
+                if isinstance(exc, (OSError, TimeoutError))
+                else CodexAppServerError
+            )
             raise error(f"无法连接 Codex app-server：{exc}") from exc
         self._reader = asyncio.create_task(self._read_loop())
         try:
@@ -109,13 +114,11 @@ class CodexAppServerClient:
 
     # ── JSON-RPC ──────────────────────────────────────────────
 
-    async def request(
-        self, method: str, params: dict, *, timeout: float | None = None
-    ) -> dict:
+    async def request(self, method: str, params: dict, *, timeout: float | None = None) -> dict:
         request_id, future = await self._send_request(method, params)
         try:
             message = await asyncio.wait_for(future, timeout or self.request_timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise CodexTransportError(f"Codex RPC {method} 超时") from exc
         finally:
             self._pending.pop(request_id, None)
@@ -150,7 +153,7 @@ class CodexAppServerClient:
         """
         try:
             event = await asyncio.wait_for(self._events.get(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
         if event is None:
             self._events.put_nowait(None)  # keep signalling for later callers
@@ -178,7 +181,7 @@ class CodexAppServerClient:
                     if future is not None and not future.done():
                         future.set_result(message)
                 elif "id" in message:
-                    if self.dynamic_tools and message.get('method') == 'item/tool/call':
+                    if self.dynamic_tools and message.get("method") == "item/tool/call":
                         self._events.put_nowait(message)
                     else:
                         await self._reject_server_request(message)
@@ -248,7 +251,8 @@ class CodexAppServerClient:
         return {**result["thread"], "effective_model_provider": result.get("modelProvider", "")}
 
     async def list_models(self) -> list[dict]:
-        models, cursor = [], None
+        models: list[dict] = []
+        cursor = None
         while True:
             result = await self.request("model/list", {"cursor": cursor})
             models.extend(result.get("data") or [])
@@ -280,15 +284,20 @@ class CodexAppServerClient:
             params["config"] = config
         if tools:
             if not self.dynamic_tools:
-                raise ValueError('dynamic tools were not enabled for this client')
-            params['dynamicTools'] = tools
+                raise ValueError("dynamic tools were not enabled for this client")
+            params["dynamicTools"] = tools
         return self._thread_result(await self.request("thread/start", params))
 
     async def respond_tool(self, request_id: int | str, result: dict) -> None:
-        await self._send({'id': request_id, 'result': result})
+        await self._send({"id": request_id, "result": result})
 
     async def resume_thread(
-        self, thread_id: str, *, model: str = "", model_provider: str = "", config: dict | None = None,
+        self,
+        thread_id: str,
+        *,
+        model: str = "",
+        model_provider: str = "",
+        config: dict | None = None,
     ) -> dict:
         params: dict[str, Any] = {"threadId": thread_id, "excludeTurns": True}
         if model:
@@ -359,7 +368,8 @@ class CodexAppServerClient:
     async def remove_directory(self, path: str) -> None:
         """Idempotent removal; callers must validate ownership of the path."""
         await self.request(
-            "fs/remove", {"path": path, "recursive": True, "force": True},
+            "fs/remove",
+            {"path": path, "recursive": True, "force": True},
             timeout=max(self.request_timeout, 300),
         )
 

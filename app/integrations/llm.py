@@ -7,13 +7,14 @@ Callers run it from a worker thread; it blocks.
 
 Reads the [llm] section of release_system.conf at call time:
 
-  LLM_BASE_URL  OpenAI-compatible endpoint, e.g. http://10.x.x.x:8000/v1
-  LLM_MODEL     model name passed in the payload
-  LLM_API_KEY   bearer token (optional; sent only if set)
+  BASE_URL  OpenAI-compatible endpoint, e.g. http://10.x.x.x:8000/v1
+  MODEL     model name passed in the payload
+  API_KEY   bearer token (optional; sent only if set)
 
 Calls go through the shared [proxy] URL, except to the company's own domains
 (DIRECT_DOMAINS and their subdomains), which are reached directly.
 """
+
 from __future__ import annotations
 
 import json
@@ -25,13 +26,10 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from app import runtime_config
+from app.core import runtime_config
 
 SECTION = "llm"
-# The section's name before it served every feature; still recognised only to
-# say what to rename.
-OLD_SECTION = "qa_llm"
-LLM_CONFIG_KEYS = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
+LLM_CONFIG_KEYS = ("BASE_URL", "API_KEY", "MODEL")
 # Endpoints on these domains (or their subdomains) bypass the [proxy] URL.
 DIRECT_DOMAINS = ("metax-tech.com", "metax-internal.com")
 # Rough characters per token for mixed Chinese / English / table text; the
@@ -95,6 +93,7 @@ class CancelToken:
                     with self._lock:
                         if closer in self._closers:
                             self._closers.remove(closer)
+
                 return unregister
         _quietly(closer)
         return lambda: None
@@ -129,14 +128,9 @@ def llm_settings() -> dict[str, str]:
 def require_config() -> dict[str, str]:
     """Return the [llm] settings, or raise LLMConfigError naming what to fill in."""
     settings = llm_settings()
-    if settings["LLM_BASE_URL"] and settings["LLM_MODEL"]:
+    if settings["BASE_URL"] and settings["MODEL"]:
         return settings
-    if runtime_config.section(OLD_SECTION):
-        raise LLMConfigError(
-            "release_system.conf 的 [qa_llm] 已改名为 [llm]：请把节名改为 [llm]，"
-            "键名 QA_LLM_BASE_URL / QA_LLM_MODEL / QA_LLM_API_KEY 改为 LLM_BASE_URL / LLM_MODEL / LLM_API_KEY"
-        )
-    raise LLMConfigError("未配置 LLM：请在 release_system.conf 的 [llm] 中填写 LLM_BASE_URL 和 LLM_MODEL")
+    raise LLMConfigError("未配置 LLM：请在 release_system.conf 的 [llm] 中填写 BASE_URL 和 MODEL")
 
 
 def proxy_for(base_url: str) -> str | None:
@@ -189,22 +183,30 @@ def chat_json(
     if cancel is not None and cancel.cancelled:
         raise LLMCancelled("LLM 调用已中止")
     settings = require_config()
-    base = settings["LLM_BASE_URL"].rstrip("/")
-    model = settings["LLM_MODEL"]
-    key = settings["LLM_API_KEY"]
+    base = settings["BASE_URL"].rstrip("/")
+    model = settings["MODEL"]
+    key = settings["API_KEY"]
     proxy = proxy_for(base)
     try:
         import httpx
         from openai import DefaultHttpxClient, OpenAI
     except ImportError as exc:
-        raise LLMConfigError("服务器未安装 OpenAI Python SDK：请运行 python -m pip install openai") from exc
+        raise LLMConfigError(
+            "服务器未安装 OpenAI Python SDK：请运行 python -m pip install openai"
+        ) from exc
 
     # Route explicitly like DingTalk: the [proxy] URL or direct, never environment proxies.
     network_timeout = httpx.Timeout(timeout, connect=min(10, timeout))
     http_client = DefaultHttpxClient(proxy=proxy, trust_env=False, timeout=network_timeout)
     # ask_json owns retries. SDK retries would multiply each visible attempt,
     # leaving optional attachment calls blocked for many minutes.
-    client = OpenAI(base_url=base, api_key=key or "not-needed", timeout=network_timeout, http_client=http_client, max_retries=0)
+    client = OpenAI(
+        base_url=base,
+        api_key=key or "not-needed",
+        timeout=network_timeout,
+        http_client=http_client,
+        max_retries=0,
+    )
     active_cancel = CancelToken()
     timed_out = threading.Event()
     releases: list[Callable[[], None]] = []
@@ -222,7 +224,9 @@ def chat_json(
     timer.daemon = True
     timer.start()
     try:
-        reply = _stream_reply(client, model, system, user, progress, active_cancel, releases, images)
+        reply = _stream_reply(
+            client, model, system, user, progress, active_cancel, releases, images
+        )
         if active_cancel.cancelled:
             raise LLMCancelled("LLM 调用已中止")
         return reply
@@ -256,9 +260,15 @@ def _stream_reply(
         "model": model,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": ([{"type": "text", "text": user}] + [
-                {"type": "image_url", "image_url": {"url": url}} for url in images
-            ]) if images else user},
+            {
+                "role": "user",
+                "content": (
+                    [{"type": "text", "text": user}]
+                    + [{"type": "image_url", "image_url": {"url": url}} for url in images]
+                )
+                if images
+                else user,
+            },
         ],
         "temperature": 0,
         "response_format": {"type": "json_object"},
@@ -266,10 +276,14 @@ def _stream_reply(
     }
     try:
         try:
-            stream = client.chat.completions.create(**request, stream_options={"include_usage": True})
+            stream = client.chat.completions.create(
+                **request, stream_options={"include_usage": True}
+            )
         except Exception as exc:
             # Servers that reject stream_options answer 400/422; retry without it.
-            if getattr(exc, "status_code", None) not in (400, 422) or "stream_options" not in str(exc):
+            if getattr(exc, "status_code", None) not in (400, 422) or "stream_options" not in str(
+                exc
+            ):
                 raise
             stream = client.chat.completions.create(**request)
     except Exception as exc:
@@ -323,8 +337,14 @@ class LlmMeter:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._values = {
-            "calls": 0, "finished": 0, "sent_chars": 0, "received": 0, "reasoning": 0,
-            "prompt_tokens": 0, "completion_tokens": 0, "usage_calls": 0,
+            "calls": 0,
+            "finished": 0,
+            "sent_chars": 0,
+            "received": 0,
+            "reasoning": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "usage_calls": 0,
         }
 
     def snapshot(self) -> dict[str, int]:
@@ -351,6 +371,7 @@ class LlmMeter:
 
         *listener* receives the totals after every streamed chunk.
         """
+
         def counted(system: str, prompt: str) -> str:
             self._add(calls=1, sent_chars=len(system) + len(prompt))
             seen = {"content_chunks": 0, "reasoning_chunks": 0}
@@ -362,14 +383,19 @@ class LlmMeter:
                     received=stats.get("content_chunks", 0) - seen["content_chunks"],
                     reasoning=stats.get("reasoning_chunks", 0) - seen["reasoning_chunks"],
                 )
-                seen.update(content_chunks=stats.get("content_chunks", 0), reasoning_chunks=stats.get("reasoning_chunks", 0))
+                seen.update(
+                    content_chunks=stats.get("content_chunks", 0),
+                    reasoning_chunks=stats.get("reasoning_chunks", 0),
+                )
                 if stats.get("usage"):
                     usage.update(stats["usage"])
                 if listener:
                     listener(self.snapshot())
 
             try:
-                return call(system, prompt, progress=on_chunk) if streaming else call(system, prompt)
+                return (
+                    call(system, prompt, progress=on_chunk) if streaming else call(system, prompt)
+                )
             finally:
                 self._add(finished=1)
                 if usage:
@@ -378,6 +404,7 @@ class LlmMeter:
                         completion_tokens=usage.get("completion_tokens", 0),
                         usage_calls=1,
                     )
+
         return counted
 
 
@@ -429,7 +456,11 @@ def ask_json(
     if call is None:
         call = meter.wrap(
             lambda system_text, user_text, progress: chat_json(
-                system_text, user_text, timeout=timeout, progress=progress, cancel=cancel,
+                system_text,
+                user_text,
+                timeout=timeout,
+                progress=progress,
+                cancel=cancel,
                 **({"images": images} if images else {}),
             ),
             streaming=True,
