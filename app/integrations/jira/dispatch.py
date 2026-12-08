@@ -201,6 +201,14 @@ def _field_value(field: str, value: object, repo_type: str = "") -> str:
     return text
 
 
+def _format_table_cell(value: str, *, empty_placeholder: str = "(空)") -> str:
+    """Keep empty values and delimiters from changing Jira table structure."""
+    cleaned = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not cleaned:
+        return empty_placeholder
+    return cleaned.replace("|", "\\|").replace("\n", " ")
+
+
 def build_description(
     *,
     request_id: int | None,
@@ -247,7 +255,7 @@ def build_description(
             if v is None or v == "" or v == []:
                 continue
             label = labels.get(k, k)
-            val = _stringify_value(v)
+            val = _format_table_cell(_stringify_value(v))
             lines.append(f"|{label}|{val}|")
     elif payload:
         lines.append("||字段||原值||新值||")
@@ -258,8 +266,8 @@ def build_description(
             if not isinstance(ch, dict):
                 continue
             label = labels.get(k, k)
-            old_v = _field_value(k, ch.get("old"), repo_type)
-            new_v = _field_value(k, ch.get("new"), repo_type)
+            old_v = _format_table_cell(_field_value(k, ch.get("old"), repo_type))
+            new_v = _format_table_cell(_field_value(k, ch.get("new"), repo_type))
             lines.append(f"|{label}|{old_v}|{new_v}|")
     else:
         lines.append("（无变更详情）")

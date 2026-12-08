@@ -277,3 +277,23 @@ def test_create_issue_sends_fixed_project_types_and_eta_fields(monkeypatch):
     assert task["customfield_10115"] == task["customfield_10116"]
     assert subtask["issuetype"] == {"name": "Sub-task"}
     assert subtask["parent"] == {"key": "SPD-1535"}
+
+
+def test_build_description_uses_placeholder_for_empty_old_or_new_values():
+    desc = jira.build_description(
+        request_id=176,
+        request_type="modify",
+        payload={
+            "build_image": {"old": "", "new": "pyg_lib"},
+            "notes": {"old": "legacy|line1\nline2", "new": None},
+        },
+        task_id="physicsnemo_maca-2-0-0",
+        submitter="m01720",
+        title="[Change] PhysicsNeMo 【修改项目】",
+        field_labels={"build_image": "构建依赖镜像", "notes": "备注"},
+    )
+
+    detail = desc.split("h3. 变更详情", 1)[1]
+    assert "|构建依赖镜像|(空)|pyg_lib|" in detail
+    assert "|构建依赖镜像||pyg_lib|" not in detail
+    assert "|备注|legacy\\|line1 line2|(空)|" in detail
