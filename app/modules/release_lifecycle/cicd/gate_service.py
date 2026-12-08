@@ -180,6 +180,7 @@ def check(conn: sqlite3.Connection, body: Any) -> dict[str, Any]:
             build_locked=bool(entry["build_locked"]),
             snapshot_id=entry["locked_version_id"],
         )
+        evidence["release_locked"] = bool(release["released_locked"])
         if entry["build_locked"] or release["released_locked"]:
             return result(
                 "block",

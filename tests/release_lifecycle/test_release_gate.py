@@ -60,10 +60,22 @@ def test_checks_order_exact_versions_and_success(temp_db, enrolled):
 def test_lock_precedes_commit_and_withdrawal_skips(temp_db, enrolled):
     temp_db.execute("UPDATE entries SET build_locked=1 WHERE id=?", (enrolled["id"],))
     temp_db.commit()
-    assert gate.check(temp_db, request(phase="verify"))["reason"] == "build_locked"
+    result = gate.check(temp_db, request(phase="verify"))
+    assert result["reason"] == "build_locked"
+    assert result["evidence"]["build_locked"] is True
+    assert result["evidence"]["release_locked"] is False
     temp_db.execute("UPDATE entries SET status='withdrawn' WHERE id=?", (enrolled["id"],))
     temp_db.commit()
     assert gate.check(temp_db, request())["decision"] == "skip"
+
+
+def test_archived_release_distinguished_from_app_lock(temp_db, enrolled):
+    temp_db.execute("UPDATE releases SET released_locked=1 WHERE id=?", (enrolled["release_id"],))
+    temp_db.commit()
+    result = gate.check(temp_db, request())
+    assert result["reason"] == "build_locked"
+    assert result["evidence"]["build_locked"] is False
+    assert result["evidence"]["release_locked"] is True
 
 
 def test_snapshot_not_global_head_and_no_sync_or_mutation(temp_db, enrolled):
