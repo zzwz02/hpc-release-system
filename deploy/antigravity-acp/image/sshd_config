@@ -1,0 +1,17 @@
+Port 2222
+HostKey /var/lib/agy-ssh/host/ssh_host_ed25519_key
+PidFile /run/sshd.pid
+AllowUsers agent
+PermitRootLogin no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthorizedKeysFile /var/lib/agy-ssh/authorized_keys
+StrictModes yes
+UsePAM yes
+DisableForwarding yes
+PermitTTY no
+PermitUserRC no
+PrintMotd no
+Subsystem sftp internal-sftp

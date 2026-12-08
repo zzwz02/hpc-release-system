@@ -35,7 +35,7 @@ from app.repositories import jira_agent_repo as repo, jira_testing_repo
 from app.repositories import jira_usage_repo
 from app.services import jira_testing_execution
 from app.repositories.base import dumps_json
-from app.services import jira_agent_models
+from app.services import jira_agent_evidence, jira_agent_models
 from app.timeutil import BEIJING_TZ, beijing_now, beijing_timestamp
 
 logger = logging.getLogger(__name__)
@@ -1495,9 +1495,13 @@ class JiraAgentRunner:
                 _event(conn, cid, tid, "reasoning", {"text": summary}, item_id)
         elif kind == 'acpTool' or (completed and kind not in ("userMessage", "hookPrompt", "contextCompaction")):
             detail = {k: v for k, v in item.items() if k not in ("id", "type")}
+            output = detail.pop('output', None) if kind == 'acpTool' else None
+            if output:
+                jira_agent_evidence.record(Path(settings.jira_agent_data_dir) / cid / tid, item)
             _event(conn, cid, tid, "tool", {
                 "type": kind,
                 "detail": _clip(json.dumps(detail, ensure_ascii=False), 2000),
+                **({'output': _clip(output, _OUTPUT_LIMIT)} if output else {}),
             }, item_id)
         return None
 
@@ -1646,6 +1650,15 @@ class JiraAgentRunner:
                     records.append(record)
             except Exception as exc:
                 errors.append({"path": path, "error": f"产物回收失败：{_error_text(exc)}"})
+        if isinstance(active.client, jira_executor.AntigravityClient):
+            try:
+                record, missing = await jira_agent_evidence.collect(
+                    conn, active.client, conversation, tid, local_dir)
+                if record:
+                    records.append(record)
+                errors.extend(missing)
+            except Exception as exc:
+                errors.append({'path': 'execution-evidence.zip', 'error': f'证据回收失败：{_error_text(exc)}'})
         return records, errors
 
 

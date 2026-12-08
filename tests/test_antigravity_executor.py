@@ -7,6 +7,7 @@ import shlex
 import shutil
 import sys
 import threading
+import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -70,7 +71,7 @@ def local_peer(tmp_path, conf):
     key, host = (asyncssh.generate_private_key('ssh-ed25519') for _ in range(2))
     key.write_private_key(credential / 'id_ed25519')
     peer = SimpleNamespace(prompts=[], sessions={}, hold=False, invalid=False, root=root,
-                           cancels=[], switches=[], machine_authorized=True, commands=[], listing='', approvals=[])
+                           cancels=[], switches=[], machine_authorized=True, commands=[], listing='', approvals=[], evidence=False)
 
     class Server(asyncssh.SSHServer):
         def public_key_auth_supported(self):
@@ -175,6 +176,29 @@ def local_peer(tmp_path, conf):
                         continue
                 folder = root / peer.sessions[session].lstrip('/')
                 (folder / 'artifacts/fix.patch').write_bytes(PATCH)
+                if peer.evidence:
+                    with open_db() as conn:
+                        current = conn.execute('''SELECT c.issue_key, t.id FROM jira_agent_conversations c
+                            JOIN jira_agent_turns t ON t.conversation_id=c.id WHERE c.workspace=?
+                            ORDER BY t.seq DESC LIMIT 1''', (peer.sessions[session],)).fetchone()
+                    key = json.loads((folder / 'issue.json').read_text())['issue']['key']
+                    evidence = folder / 'work/runs' / (key + '-' + current['id']) / 'evidence'
+                    evidence.mkdir(parents=True)
+                    (evidence / 'good_base.log').write_text('baseline result: 3.14\n')
+                    (evidence / 'jira.json').write_text('input snapshot, already indexed')
+                    other = folder / 'work/runs' / (key + '-other') / 'evidence'
+                    other.mkdir(parents=True, exist_ok=True)
+                    (other / 'unrelated.log').write_text('another turn')
+                    if peer.evidence == 'symlink':
+                        (evidence / 'outside').symlink_to(other, target_is_directory=True)
+                    update(sessionUpdate='tool_call', toolCallId='baseline', kind='execute', title='read baseline',
+                           status='in_progress', rawInput={'CommandLine': 'cat good_base.log'})
+                    update(sessionUpdate='tool_call_update', toolCallId='baseline',
+                           content=[{'type': 'content', 'content': {'type': 'text', 'text': 'verified\n' * 4000}}])
+                    update(sessionUpdate='tool_call_update', toolCallId='baseline', status='completed',
+                           rawOutput={'exitCode': 0, 'stdout': 'baseline result: 3.14'})
+                    update(sessionUpdate='tool_call_update', toolCallId='baseline', status='completed',
+                           rawInput=None, rawOutput=None)
                 update(sessionUpdate='tool_call', toolCallId='edit', kind='edit', title='fix.patch', status='completed')
                 answer = {**RESULT, 'comment': {'kind': 'fix', 'outcome': '验证通过', 'body': '请审核候选修改',
                           'evidence_indices': [0], 'commands': [], 'link_text': '候选修改'}}
@@ -296,6 +320,67 @@ def test_frozen_test_uses_its_own_pack_and_input(setup, peer, monkeypatch):
     assert (peer.root / workspace.lstrip('/') / 'uploads/input.txt').read_bytes() == b'original input'
     assert workspace + '/.agents/skills/hpc-jira-agent/SKILL.md' in peer.prompts[0]['prompt'][0]['text']
     assert not calls
+
+
+@pytest.mark.parametrize('evidence', [True, 'symlink'])
+def test_evaluation_can_read_complete_acp_output_and_unlisted_current_turn_logs(setup, peer, tmp_path, evidence):
+    from app.services import jira_test_evaluation
+    from app.services.jira_learning_materials import MaterialStore
+    from tests.test_jira_learning_materials import request
+    from tests.test_jira_test_evaluation_materials import read_all
+
+    env, knowledge, _, case = setup
+    install_test_pack(knowledge, peer)
+    peer.evidence = evidence
+    batch = start(env, case, executor_backend='antigravity', model_provider='google', model='gemini', effort='low')
+    cid = batch['runs'][0]['conversation_id']
+    detail = _wait(env, cid, _done)
+    if evidence == 'symlink':
+        assert _latest(detail)['delivery_status'] == 'incomplete'
+        assert '符号链接' in json.dumps(_latest(detail), ensure_ascii=False)
+        assert not any(f['name'] == 'execution-evidence.zip' for f in detail['files'])
+        return
+    assert _latest(detail)['delivery_status'] == 'complete', _latest(detail)
+    with open_db() as conn:
+        files = jira_agent_repo.list_files(conn, cid)
+    packet = next(f for f in files if f['name'] == 'execution-evidence.zip')
+    with zipfile.ZipFile(packet['local_path']) as archive:
+        assert archive.read('evidence/good_base.log') == b'baseline result: 3.14\n'
+        assert not any('jira.json' in n or 'unrelated' in n for n in archive.namelist())
+        tools = [n for n in archive.namelist() if n.startswith('tools/')]
+        assert len(tools) == 1
+        output = json.loads(archive.read(tools[0]))
+        assert output['input']['CommandLine'] == 'cat good_base.log'
+        assert json.loads(output['output'])['content'][0]['content']['text'] == 'verified\n' * 4000
+        assert json.loads(output['output'])['rawOutput'] == {'exitCode': 0, 'stdout': 'baseline result: 3.14'}
+    assert any('baseline result: 3.14' in e['payload'].get('output', '') or 'verified' in e['payload'].get('output', '')
+               for e in detail['events'])
+    material, _ = jira_test_evaluation.collect(cid, tmp_path / 'evaluation')
+    assert packet['id'] in [f['id'] for f in material['files']]
+    store = MaterialStore(tmp_path / 'evaluation')
+    indexed = store.archive.get('agent:artifact:' + packet['id'])
+    assert indexed['name'] == 'execution-evidence.zip'
+    response, listing = request(store, indexed['id'], action='list')
+    assert response['success']
+    log = next(f for f in listing['items'] if f['name'] == 'evidence/good_base.log')
+    assert read_all(store, log['id']) == 'baseline result: 3.14\n'
+    tool = next(f for f in listing['items'] if f['name'].startswith('tools/'))
+    saved = json.loads(read_all(store, tool['id']))
+    assert json.loads(saved['output'])['content'][0]['content']['text'] == 'verified\n' * 4000
+
+
+def test_non_acp_tool_output_remains_in_timeline(env):
+    from app.services.jira_agent_runner import ActiveTurn
+
+    cid = _handover(env)['conversation']['id']
+    detail = _wait(env, cid, _done)
+    active = ActiveTurn(turn_id=_latest(detail)['id'], conversation_id=cid,
+                        group='HPC', workspace=detail['conversation']['workspace'])
+    with open_db() as conn:
+        runner._record_item(conn, active, {'id': 'tool-with-output', 'type': 'customTool',
+                                          'output': {'text': 'verified result'}}, True)
+        event = jira_agent_repo.event_by_item_id(conn, cid, 'tool-with-output')
+    assert json.loads(event['payload']['detail'])['output'] == {'text': 'verified result'}
 
 
 def test_usage_across_failure_queued_resume_and_historical_backfill(setup, peer, monkeypatch):

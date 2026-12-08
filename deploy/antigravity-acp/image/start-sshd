@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+state=/var/lib/agy-ssh
+install -d -m 0755 /run/sshd "$state"
+install -d -m 0700 "$state/host"
+install -d -o agent -g agent -m 0700 /home/agent
+install -d -o agent -g agent -m 0750 /workspace
+touch "$state/authorized_keys"
+chmod 0644 "$state/authorized_keys"
+host_key="$state/host/ssh_host_ed25519_key"
+if [ ! -s "$host_key" ]; then
+    ssh-keygen -q -t ed25519 -N '' -f "$host_key"
+fi
+/usr/sbin/sshd -t
+exec /usr/sbin/sshd -D -e

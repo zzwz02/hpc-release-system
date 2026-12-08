@@ -1,0 +1,27 @@
+name: antigravity-acp
+services:
+  antigravity:
+    build:
+      context: ./image
+      args: [http_proxy, https_proxy, HTTP_PROXY, HTTPS_PROXY, no_proxy, NO_PROXY]
+    init: true
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${ACP_BIND_IP:?set ACP_BIND_IP in .env}:${ACP_SSH_PORT:-4610}:2222/tcp"
+    env_file: ./egress.env
+    volumes:
+      - agent_home:/home/agent
+      - projects:/workspace
+      - ssh_state:/var/lib/agy-ssh
+      - ./egress.env:/etc/environment:ro
+    healthcheck:
+      test: ["CMD-SHELL", "ssh-keyscan -T 3 -t ed25519 -p 2222 127.0.0.1 2>/dev/null | grep -q ' ssh-ed25519 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+volumes:
+  agent_home:
+  projects:
+  ssh_state:

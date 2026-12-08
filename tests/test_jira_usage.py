@@ -110,6 +110,28 @@ def test_antigravity_counts_overlapping_chunks_and_checks_snapshot_coverage(tmp_
         session_usage(tmp_path, sid, 0)
 
 
+def test_antigravity_byte_chunks_preserve_json_utf8_and_do_not_double_count(tmp_path):
+    sid = str(uuid4())
+    logs = tmp_path / sid / '.system_generated/logs'
+    chunks = logs / 'chunks/transcript'
+    chunks.mkdir(parents=True)
+    rows = [{'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'text': '原测试日志'},
+            {'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE',
+             'created_at': '2026-12-05T00:00:00Z', 'input_tokens': 10, 'cache_read_tokens': 20,
+             'output_tokens': 5, 'thinking_tokens': 2}]
+    raw = ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows).encode()
+    # One-byte chunks split UTF-8 as well as JSON; unpadded names check numeric ordering.
+    for i, byte in enumerate(raw):
+        (chunks / f'{i}.jsonl').write_bytes(bytes([byte]))
+    usage = session_usage(tmp_path, sid, 0)
+    assert usage['total_tokens'] == 35 and not usage['partial']
+    (logs / 'transcript.jsonl').write_bytes(raw)
+    assert session_usage(tmp_path, sid, 0) == usage
+    # Truly unfinished native records must still be reported as partial.
+    (logs / 'transcript.jsonl').write_bytes(raw + b'{"step_index":2')
+    assert session_usage(tmp_path, sid, 0)['partial']
+
+
 @pytest.mark.parametrize('bad', [None, -1, True, '100', 1.5])
 def test_invalid_usage_is_not_turned_into_zero(bad):
     assert codex_usage({'total': {'inputTokens': bad, 'outputTokens': 1, 'totalTokens': 2}}) is None

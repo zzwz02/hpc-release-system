@@ -6,6 +6,7 @@ import os
 import posixpath
 import re
 import shlex
+import stat
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
@@ -407,6 +408,37 @@ class AntigravityClient(ExecutorSSH):
         usage = await self._native_usage(turn) if turn and not busy else None
         return {'usage': usage, 'remote_turn_id': turn.get('id', ''), 'busy': busy}
 
+    async def evidence_files(self, turn_id):
+        """List only this website turn's evidence, never other runs or symlink targets."""
+        packet = json.loads(await self.read_file(self.workspace + '/issue.json'))
+        # A saved test has an internal TEST-* conversation key; the loader uses
+        # the original Jira key from its frozen issue snapshot.
+        issue_key = packet['issue']['key']
+        if not all(re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value) for value in (issue_key, turn_id)):
+            raise ValueError('本轮证据目录标识无效')
+        root = f'{self.workspace}/work/runs/{issue_key}-{turn_id}/evidence'
+        pending, files, visited = [root], [], 0
+        while pending:
+            folder = pending.pop()
+            await self._path(folder)
+            try:
+                async for entry in self.sftp.scandir(folder):
+                    if entry.filename in ('.', '..'):
+                        continue
+                    visited += 1
+                    if visited > 1000:
+                        raise ValueError('本轮证据目录超过 1000 项，请精简后重试回收')
+                    path = folder + '/' + entry.filename
+                    await self._path(path)
+                    if stat.S_ISDIR(entry.attrs.permissions or 0):
+                        pending.append(path)
+                    elif stat.S_ISREG(entry.attrs.permissions or 0) and path != root + '/jira.json':
+                        files.append(path)
+            except asyncssh.SFTPNoSuchFile:
+                if folder != root:
+                    raise
+        return root, sorted(files)
+
     async def _prepare_issue_evidence(self):
         """Run the read-only knowledge pack's local loader against this turn's website snapshot."""
         loader = self.pack_root + _ISSUE_LOADER
@@ -515,6 +547,12 @@ class AntigravityClient(ExecutorSSH):
                     flush()
                 item = tools.setdefault(key, {'id': turn['id'] + ':' + key, 'type': 'acpTool'})
                 item.update({k: data[k] for k in ('kind', 'title', 'status') if k in data})
+                if data.get('rawInput') is not None:
+                    item['input'] = data['rawInput']
+                output = json.loads(item.get('output') or '{}')
+                output.update({k: data[k] for k in ('content', 'rawOutput') if data.get(k) is not None})
+                if output:
+                    item['output'] = json.dumps(output, ensure_ascii=False, indent=2)
                 self._event('item/completed' if item.get('status') in ('completed', 'failed') else 'item/started',
                             turn, item=dict(item))
 
