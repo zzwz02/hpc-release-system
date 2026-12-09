@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import urllib.parse
+import subprocess
+from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from fastapi.responses import JSONResponse
@@ -13,6 +17,54 @@ from app.modules.cicd_agent.platform_config.domain import (
     DingTalkBindingAction,
     FailureNotificationPreferenceUpdate,
 )
+
+
+def _workbench_version() -> str:
+    try:
+        root = Path(__file__).resolve().parents[4]
+        version = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"],
+            cwd=root, timeout=2, stderr=subprocess.DEVNULL).decode().strip()
+        dirty = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "."], cwd=root,
+            timeout=2, stderr=subprocess.DEVNULL).returncode
+        return version + ("（有本地修改）" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        return "未知（部署目录无 Git 信息）"
+
+
+WORKBENCH_VERSION = _workbench_version()
+
+
+def operations_status(user: dict[str, Any]) -> JSONResponse:
+    status_code, payload = proxy.request_agent_payload("GET", "/api/v1/cicd-operations/status", actor=user)
+    if status_code != 200 or not isinstance(payload, dict) or not isinstance(payload.get("components"), list):
+        payload = {"components": [{"key": "backend", "label": "CICD backend", "state": "unknown",
+            "detail": f"状态接口不可用（HTTP {status_code}），请核对 backend 版本、服务和网关配置"}],
+            "notification_issues": {}, "notes": ["backend 状态未读取成功，其他组件状态未知。"]}
+    payload["components"].insert(0, {"key": "workbench", "label": "工作台 Python 服务", "state": "online",
+        "detail": "当前工作台服务响应正常", "version": WORKBENCH_VERSION})
+    payload.setdefault("checked_at", datetime.now(ZoneInfo("Asia/Shanghai")).isoformat())
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+def notification_records(filters: dict[str, Any], user: dict[str, Any]) -> JSONResponse:
+    query = urllib.parse.urlencode({k: str(v) for k, v in filters.items() if v is not None and v != ""})
+    response = proxy.request_agent("GET", "/api/v1/cicd-operations/notifications", query=query, actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def notification_detail(kind: str, key: str, user: dict[str, Any]) -> JSONResponse:
+    response = proxy.request_agent("GET", "/api/v1/cicd-operations/notifications/" +
+        urllib.parse.quote(kind, safe="") + "/" + urllib.parse.quote(key, safe=""), actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def notification_retry(kind: str, key: str, payload: dict[str, Any], user: dict[str, Any]) -> JSONResponse:
+    response = proxy.request_agent("POST", "/api/v1/cicd-operations/notifications/" +
+        urllib.parse.quote(kind, safe="") + "/" + urllib.parse.quote(key, safe="") + "/retry", body=payload, actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def list_repro_nodes(user: dict[str, Any]) -> JSONResponse:

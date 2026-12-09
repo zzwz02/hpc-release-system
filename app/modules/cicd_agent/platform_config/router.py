@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Query
+from datetime import date
 from fastapi.responses import JSONResponse
 
 from app.modules.cicd_agent.deps import (
@@ -12,6 +13,7 @@ from app.modules.cicd_agent.deps import (
     require_known_fault_manager,
     require_node_manager,
     require_repro_manager,
+    require_operations_manager,
 )
 from app.modules.cicd_agent.platform_config import service
 from app.modules.cicd_agent.platform_config.domain import (
@@ -21,6 +23,32 @@ from app.modules.cicd_agent.platform_config.domain import (
 )
 
 router = APIRouter(prefix="/api/cicd-agent", tags=["cicd-agent"])
+
+
+@router.get("/operations/status")
+def operations_status(user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.operations_status(user)
+
+
+@router.get("/operations/notifications")
+def notification_records(date_from: date | None = None, date_to: date | None = None,
+                         kind: str = Query(default="", max_length=30), status: str = Query(default="", max_length=30),
+                         account: str = Query(default="", max_length=255), page: int = Query(default=1, ge=1),
+                         page_size: int = Query(default=20, ge=1, le=100),
+                         user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.notification_records(dict(date_from=date_from, date_to=date_to, kind=kind, status=status,
+                                             account=account, page=page, page_size=page_size), user)
+
+
+@router.get("/operations/notifications/{kind}/{key}")
+def notification_detail(kind: str, key: str, user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.notification_detail(kind, key, user)
+
+
+@router.post("/operations/notifications/{kind}/{key}/retry")
+def notification_retry(kind: str, key: str, payload: dict,
+                       user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.notification_retry(kind, key, payload, user)
 
 
 @router.get("/repro-nodes")
