@@ -15,7 +15,6 @@ from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import transaction
 from app.core.timeutil import beijing_timestamp
 from app.integrations import jira
-from app.integrations.agent_runtime import knowledge_repository as knowledge
 from app.modules.jira_agent.conversations import issue_query_service
 from app.modules.jira_agent.learning import (
     domain as learning_domain,
@@ -37,6 +36,7 @@ from app.modules.jira_agent.skills import (
     sources_service,
     updates_service,
 )
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 
 _ISSUE_KEY = re.compile(r"^[A-Z][A-Z0-9_]*-[0-9]+$")
 _COMMIT = re.compile(r"^[0-9a-fA-F]{7,40}$")

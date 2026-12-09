@@ -10,7 +10,7 @@ from app.core.api.errors import ApiError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import dumps_json, new_id, transaction
 from app.core.timeutil import beijing_timestamp
-from app.integrations.agent_runtime import jira_executor, knowledge_service
+from app.integrations.agent_runtime import jira_executor
 from app.modules.jira_agent.conversations import conversation_service
 from app.modules.jira_agent.conversations.domain import prompts as domain_prompts
 from app.modules.jira_agent.conversations.domain.schema import RESULT_SCHEMA
@@ -29,6 +29,7 @@ from app.modules.jira_agent.shared import (
 )
 from app.modules.jira_agent.shared.domain import execution as domain_execution
 from app.modules.jira_agent.skills import candidates_service
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 from app.modules.jira_agent.testing import evaluation_repo
 from app.modules.jira_agent.testing import execution as testing_execution
 from app.modules.jira_agent.testing import repo as testing_repo

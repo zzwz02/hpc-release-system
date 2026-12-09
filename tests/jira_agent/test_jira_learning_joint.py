@@ -8,10 +8,10 @@ import zipfile
 import pytest
 
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import knowledge_repository as knowledge
 from app.modules.jira_agent.learning import domain as domain
 from app.modules.jira_agent.learning import handoff, repo, service
 from app.modules.jira_agent.learning import runner as execution
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 from app.modules.jira_agent.testing import repo as testing_repo
 from tests.jira_agent.learning_helpers import commit, git, uploaded_baseline
 from tests.jira_agent.test_jira_agent import FakeCodex

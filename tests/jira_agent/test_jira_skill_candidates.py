@@ -11,8 +11,6 @@ import pytest
 
 from app.core.api.errors import ApiError
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import knowledge_repository as repository
-from app.integrations.agent_runtime import knowledge_runtime
 from app.modules.jira_agent.conversations.repo import (
     conversation_repo as _conv_repo,
 )
@@ -29,6 +27,8 @@ from app.modules.jira_agent.learning import (
 )
 from app.modules.jira_agent.skills import candidates_service as candidates
 from app.modules.jira_agent.skills import sources_service as sources
+from app.modules.jira_agent.skills.knowledge import repository
+from app.modules.jira_agent.skills.knowledge import runtime as knowledge_runtime
 from app.modules.jira_agent.testing import execution as jira_testing_execution
 from app.modules.jira_agent.testing import service as jira_testing_service
 from app.modules.jira_agent.testing.domain import testing as jira_testing
@@ -159,7 +159,7 @@ def test_candidate_preparation_runs_outside_formal_project_and_detects_changes(
 ):
     _, _, conn = env
     if uploaded:
-        from app.integrations.agent_runtime import knowledge_pack
+        from app.modules.jira_agent.skills.knowledge import pack as knowledge_pack
         from tests.jira_agent.test_jira_skill_packages import bundle
 
         original = bundle()

@@ -1,29 +1,10 @@
-"""Compatibility shim for ``app.integrations.agent_runtime.knowledge_runtime``.
+"""Compatibility re-export — canonical implementation lives in ``app.modules.jira_agent``.
 
 Retained permanently for ``deploy/jira-agent/build_opencode_pack.py``.
 """
 
 from __future__ import annotations
 
-import sys as _sys
-import types as _types
+from app.modules.jira_agent.public import opencode_files  # noqa: F401
 
-from app.integrations.agent_runtime import knowledge_runtime as _impl
-
-
-class _ModuleAlias(_types.ModuleType):
-    def __getattr__(self, name: str):
-        return getattr(_impl, name)
-
-    def __setattr__(self, name: str, value) -> None:
-        setattr(_impl, name, value)
-
-    def __delattr__(self, name: str) -> None:
-        delattr(_impl, name)
-
-    def __dir__(self):
-        return dir(_impl)
-
-
-__all__ = [name for name in dir(_impl) if not name.startswith("__")]
-_sys.modules[__name__].__class__ = _ModuleAlias
+__all__ = ["opencode_files"]

@@ -11,10 +11,10 @@ from pathlib import PurePosixPath
 
 from app.core import runtime_config
 from app.core.api.errors import ApiError
-from app.integrations.agent_runtime import knowledge_repository as repository
 from app.modules.jira_agent.shared import connections_service
 from app.modules.jira_agent.shared.domain.config import AgentGroup
 from app.modules.jira_agent.skills import review_settings_service
+from app.modules.jira_agent.skills.knowledge import repository
 
 KINDS = {"skill_update", "new_skill", "do_not_publish"}
 

@@ -1,5 +1,7 @@
 """Immutable uploaded skill packages; only knowledge files enter this store."""
 
+from __future__ import annotations
+
 import base64
 import difflib
 import hashlib
@@ -11,21 +13,23 @@ import stat
 import tempfile
 import zipfile
 from pathlib import PurePosixPath
+from typing import Any, cast
 
 from app.core.config import settings
 
-from . import knowledge_repository as repository
+from . import repository
 
 
-def content(pack):
+def content(pack: dict[str, Any]) -> dict[str, bytes]:
     return {
         **{p: t.encode("utf-8") for p, t in pack["files"].items()},
         **{p: base64.b64decode(v, validate=True) for p, v in pack.get("binary", {}).items()},
     }
 
 
-def from_bytes(files, modes):
-    text, binary = {}, {}
+def from_bytes(files: dict[str, bytes], modes: dict[str, int]) -> dict[str, Any]:
+    text: dict[str, str] = {}
+    binary: dict[str, str] = {}
     for path, data in files.items():
         try:
             text[path] = data.decode("utf-8")
@@ -45,7 +49,7 @@ def from_bytes(files, modes):
     }
 
 
-def read_zip(data):
+def read_zip(data: bytes) -> dict[str, Any]:
     if len(data) > repository.MAX_PACK_BYTES:
         raise ValueError("Skill ZIP 不能超过 8 MiB")
     try:
@@ -68,7 +72,8 @@ def read_zip(data):
         start = roots[0]
         if start and len(PurePosixPath(start).parts) != 1:
             raise ValueError("ZIP 包目录层级过深，请直接打包 AGENTS.md 和 .agents/skills")
-        files, modes = {}, {}
+        files: dict[str, bytes] = {}
+        modes: dict[str, int] = {}
         for entry in entries:
             path = PurePosixPath(entry.filename.rstrip("/"))
             mode = entry.external_attr >> 16
@@ -103,7 +108,7 @@ def read_zip(data):
         return from_bytes(files, modes)
 
 
-def digest(pack):
+def digest(pack: dict[str, Any]) -> str:
     files = content(pack)
     modes = pack.get("modes") or {
         p: 0o755 if p in pack.get("executable", []) else 0o644 for p in files
@@ -119,7 +124,7 @@ def digest(pack):
     ).hexdigest()
 
 
-def save(pack):
+def save(pack: dict[str, Any]) -> str:
     files = content(pack)
     pack = from_bytes(
         files,
@@ -138,23 +143,24 @@ def save(pack):
     return key
 
 
-def load(key):
+def load(key: str) -> dict[str, Any]:
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise ValueError("Skill 包标识无效")
-    pack = json.loads(
-        (settings.jira_agent_data_dir / "skill-packages" / (key + ".json")).read_text()
+    pack = cast(
+        dict[str, Any],
+        json.loads((settings.jira_agent_data_dir / "skill-packages" / (key + ".json")).read_text()),
     )
     if digest(pack) != key:
         raise ValueError("Skill 包校验失败，请重新上传")
     return pack
 
 
-def snapshot(source):
+def snapshot(source: dict[str, Any]) -> dict[str, Any]:
     pack = load(source["pack_id"])
     return {**pack, "commit": "upload:" + source["pack_id"], "ref": "uploaded", "source": source}
 
 
-def download(pack):
+def download(pack: dict[str, Any]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path, data in sorted(content(pack).items()):
@@ -171,9 +177,9 @@ def download(pack):
     return buffer.getvalue()
 
 
-def compare(before, after):
+def compare(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
     old, new = content(before), content(after)
-    changes = []
+    changes: list[dict[str, Any]] = []
     for path in sorted(old.keys() | new.keys()):
         mode = before.get("modes", {}).get(path, 0o644)
         changed_mode = mode != after.get("modes", {}).get(path, 0o644)

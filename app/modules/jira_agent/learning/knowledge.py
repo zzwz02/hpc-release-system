@@ -7,15 +7,11 @@ from typing import Any
 
 from app.core.db.registries import open_jira_agent_db
 from app.core.timeutil import beijing_timestamp
-from app.integrations.agent_runtime import (
-    jira_executor,
-    knowledge_service,
-)
-from app.integrations.agent_runtime import (
-    knowledge_repository as repository,
-)
+from app.integrations.agent_runtime import jira_executor
 from app.modules.jira_agent.shared import connections_repo, group_config
 from app.modules.jira_agent.skills import packages_service
+from app.modules.jira_agent.skills.knowledge import repository
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 
 
 async def capture(group: str) -> dict:

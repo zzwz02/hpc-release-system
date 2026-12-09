@@ -16,11 +16,12 @@ from app.core.api.errors import ApiError, AuthzError, DomainValidationError
 from app.core.config import settings
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import new_id, transaction
-from app.integrations.agent_runtime import jira_executor, knowledge_service
+from app.integrations.agent_runtime import jira_executor
 from app.integrations.agent_runtime.codex_app_server import CodexAppServerError
 from app.modules.jira_agent.shared import connections_repo, models_service
 from app.modules.jira_agent.shared.domain.config import AgentGroup, groups_from_sections
 from app.modules.jira_agent.shared.issue_access import is_rm
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 
 _KEY_LOCK = threading.Lock()
 _CONFIGURED = "configured-opencode"

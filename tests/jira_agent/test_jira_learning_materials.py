@@ -14,7 +14,6 @@ import pytest
 
 from app.core.config import settings
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import knowledge_repository as knowledge
 from app.modules.jira_agent.conversations.repo import (
     conversation_repo as _conv_repo,
 )
@@ -30,6 +29,7 @@ from app.modules.jira_agent.learning import runner as execution
 from app.modules.jira_agent.learning import sources as collection
 from app.modules.jira_agent.learning.archive import LearningArchive
 from app.modules.jira_agent.learning.materials import TOOL, MaterialStore, catalog
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 from tests.jira_agent.test_jira_learning_sources import archive, record
 from tests.jira_agent.test_jira_learning_workflow import env as env
 
@@ -525,8 +525,8 @@ def test_uploaded_skill_binary_resource_can_be_read_without_prompt_base64(tmp_pa
 
     from PIL import Image
 
-    from app.integrations.agent_runtime import knowledge_pack as packs
     from app.modules.jira_agent.skills import packages_service as jira_skill_packages
+    from app.modules.jira_agent.skills.knowledge import pack as packs
     from tests.jira_agent.test_jira_skill_packages import bundle
 
     monkeypatch.setattr(settings, "jira_agent_data_dir", tmp_path / "data")

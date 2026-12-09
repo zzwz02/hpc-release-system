@@ -1,9 +1,13 @@
 """Replace only managed knowledge, with an on-host backup and rollback."""
 
+from __future__ import annotations
+
+import base64
 import json
 from pathlib import PurePosixPath
+from typing import Any
 
-from . import knowledge_pack as packs
+from . import pack as packs
 
 _SCRIPT = r"""
 import base64, fcntl, hashlib, json, os, pathlib, shutil, sys
@@ -82,7 +86,7 @@ with (area/'lock').open('a') as lock:
 """
 
 
-async def idle(client, backend, root=""):
+async def idle(client: Any, backend: str, root: str = "") -> None:
     if backend == "opencode":
         for directory in sorted({client.directory, root} - {""}):
             statuses = await client._api("GET", "/session/status", directory=directory)
@@ -108,9 +112,13 @@ async def idle(client, backend, root=""):
             return
 
 
-async def stage(client, root, uid, before, after):
-    import base64
-
+async def stage(
+    client: Any,
+    root: str,
+    uid: str,
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> None:
     path = str(PurePosixPath(root, ".skill-updates", uid))
     payload = {
         "after_id": packs.digest(after),
@@ -125,7 +133,7 @@ async def stage(client, root, uid, before, after):
     await client.write_file(path + "/pack.json", json.dumps(payload).encode())
 
 
-async def run_operation(client, root, uid, operation):
+async def run_operation(client: Any, root: str, uid: str, operation: str) -> None:
     result = await client.exec_command(
         ["python3", "-c", _SCRIPT, root, operation, uid], timeout_ms=60000
     )

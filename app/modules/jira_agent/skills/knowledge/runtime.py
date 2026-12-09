@@ -3,30 +3,38 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path, PurePosixPath
+from collections.abc import Iterable, Mapping
+from pathlib import PurePosixPath
+from typing import Any
 
-from .contracts import ALLOWED_ACTIONS, COMMENT_INSTRUCTIONS, RESULT_SCHEMA
+from app.core.config import PROJECT_ROOT
+from app.modules.jira_agent.conversations.domain.contracts import (
+    ALLOWED_ACTIONS,
+    COMMENT_INSTRUCTIONS,
+    RESULT_SCHEMA,
+)
 
-_RUNTIME_DIR = Path(__file__).resolve().parent
-ROOT = _RUNTIME_DIR.parents[2]
+ROOT = PROJECT_ROOT
+_RESULT_SOURCE_PATH = PROJECT_ROOT / "app/modules/jira_agent/shared/domain/result.py"
+_RESULT_SCHEMA_PATH = PROJECT_ROOT / "app/integrations/agent_runtime/result_schema.py"
 
 
 def opencode_files(
     agent: str = "hpc-jira",
     *,
-    result_schema: dict | None = None,
-    allowed_actions: dict | None = None,
+    result_schema: dict[str, Any] | None = None,
+    allowed_actions: Mapping[str, Iterable[str]] | None = None,
     comment_instructions: str | None = None,
     jira_result_source: str | None = None,
-):
+) -> dict[str, str]:
     assets = ROOT / "deploy/jira-agent/opencode"
     schema = RESULT_SCHEMA if result_schema is None else result_schema
-    actions = ALLOWED_ACTIONS if allowed_actions is None else allowed_actions
+    actions: Mapping[str, Iterable[str]] = (
+        ALLOWED_ACTIONS if allowed_actions is None else allowed_actions
+    )
     instructions = COMMENT_INSTRUCTIONS if comment_instructions is None else comment_instructions
     jira_result_text = (
-        jira_result_source
-        if jira_result_source is not None
-        else (_RUNTIME_DIR / "jira_result.py").read_text()
+        jira_result_source if jira_result_source is not None else _RESULT_SOURCE_PATH.read_text()
     )
     return {
         "opencode.json": json.dumps(
@@ -59,7 +67,7 @@ def opencode_files(
         + "\n",
         "OPENCODE.md": (assets / "OPENCODE.md").read_text(),
         "tools/validate_result.py": (assets / "tools/validate_result.py").read_text(),
-        "tools/result_schema.py": (_RUNTIME_DIR / "result_schema.py").read_text(),
+        "tools/result_schema.py": _RESULT_SCHEMA_PATH.read_text(),
         "tools/jira_result.py": jira_result_text,
         "contracts/result.schema.json": json.dumps(schema, ensure_ascii=False, indent=2) + "\n",
         "contracts/allowed-actions.json": json.dumps(
@@ -70,7 +78,7 @@ def opencode_files(
     }
 
 
-async def check_location(client, workspace, formal):
+async def check_location(client: Any, workspace: str, formal: str) -> None:
     script = """from pathlib import Path, PurePosixPath
 import sys
 target=Path(sys.argv[1]); formal=Path(sys.argv[2]).parent.resolve()
@@ -89,11 +97,17 @@ for path in ('AGENTS.md','.agents','opencode.json','OPENCODE.md','tools','contra
         raise ValueError("候选测试目录与正式目录重叠或存在软链接，停止准备")
 
 
-async def check_loaded(client, workspace, backend, root=None, pack=None):
-    paths = (pack or {}).get("files", {}).keys() | (pack or {}).get("binary", {}).keys()
+async def check_loaded(
+    client: Any,
+    workspace: str,
+    backend: str,
+    root: str | None = None,
+    pack: dict[str, Any] | None = None,
+) -> None:
+    pack_paths = (pack or {}).get("files", {}).keys() | (pack or {}).get("binary", {}).keys()
     entries = {
         path
-        for path in paths
+        for path in pack_paths
         if path.startswith(".agents/skills/")
         and path.endswith("/SKILL.md")
         and len(PurePosixPath(path).parts) == 4
@@ -108,13 +122,15 @@ async def check_loaded(client, workspace, backend, root=None, pack=None):
         groups = [item for item in response.get("data", []) if item.get("cwd") == workspace]
         skills = [skill for item in groups for skill in item.get("skills", [])]
         field, errors = "path", [error for item in groups for error in item.get("errors", [])]
-    missing = []
+    missing: list[str] = []
     for entry in sorted(entries):
-        paths = {workspace + "/" + entry, (root or workspace) + "/" + entry}
+        entry_paths = {workspace + "/" + entry, (root or workspace) + "/" + entry}
         found = [
-            skill for skill in skills if skill.get(field) in paths and skill.get("enabled", True)
+            skill
+            for skill in skills
+            if skill.get(field) in entry_paths and skill.get("enabled", True)
         ]
-        if len(found) != 1 or any(error.get("path") in paths for error in errors):
+        if len(found) != 1 or any(error.get("path") in entry_paths for error in errors):
             missing.append(entry)
     if missing:
         raise ValueError("执行后端未确认加载指定的 Skill：" + "、".join(missing))

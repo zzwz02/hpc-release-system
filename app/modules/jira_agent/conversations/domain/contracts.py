@@ -1,6 +1,8 @@
-"""Dependency-free executor result schema and prompt contracts."""
+"""Dependency-free JIRA agent result schema and prompt contracts."""
 
 from __future__ import annotations
+
+from typing import Any
 
 CONCLUSIONS: dict[str, str] = {
     "insufficient_evidence": "暂时无法判断",
@@ -41,7 +43,7 @@ OWNERSHIP: dict[str, str] = {
 }
 
 
-def _obj(properties: dict) -> dict:
+def _obj(properties: dict[str, Any]) -> dict[str, Any]:
     """Strict JSON-schema object: every property required, nothing extra."""
     return {
         "type": "object",
@@ -51,10 +53,10 @@ def _obj(properties: dict) -> dict:
     }
 
 
-_STR = {"type": "string"}
-_STR_LIST = {"type": "array", "items": _STR}
+_STR: dict[str, Any] = {"type": "string"}
+_STR_LIST: dict[str, Any] = {"type": "array", "items": _STR}
 
-RESULT_SCHEMA: dict = _obj(
+RESULT_SCHEMA: dict[str, Any] = _obj(
     {
         "conclusion": {
             "type": "string",
@@ -115,7 +117,7 @@ RESULT_SCHEMA: dict = _obj(
     }
 )
 
-COMMENT_INSTRUCTIONS = (
+COMMENT_INSTRUCTIONS: str = (
     "comment 是给工单负责人的简短结果通知。首句直接说明当前结果，"
     "正文只保留理解该结果和接手所需的信息，多项问题分别交代结果或未解决之处。"
     "详细调查由网站报告承接，完整分析与产物照常保存。\n\n"

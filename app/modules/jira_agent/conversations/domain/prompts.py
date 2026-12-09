@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 
-from app.integrations.agent_runtime.contracts import COMMENT_INSTRUCTIONS  # noqa: F401
+from app.modules.jira_agent.conversations.domain.contracts import (  # noqa: F401
+    COMMENT_INSTRUCTIONS,
+)
 from app.modules.jira_agent.shared.domain.config import AgentGroup
 
 RESULT_TOOL_INSTRUCTIONS = (

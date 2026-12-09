@@ -10,15 +10,7 @@ from app.core.api.errors import ApiError, DomainValidationError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import new_id, transaction
 from app.core.timeutil import beijing_timestamp
-from app.integrations.agent_runtime import (
-    jira_executor,
-    knowledge_repository,
-    knowledge_runtime,
-    knowledge_update,
-)
-from app.integrations.agent_runtime import (
-    knowledge_pack as packs,
-)
+from app.integrations.agent_runtime import jira_executor
 from app.integrations.agent_runtime.codex_app_server import (
     CodexAppServerError,
     CodexTransportError,
@@ -31,6 +23,18 @@ from app.modules.jira_agent.skills import (
 )
 from app.modules.jira_agent.skills import (
     repo as skills_repo,
+)
+from app.modules.jira_agent.skills.knowledge import (
+    pack as packs,
+)
+from app.modules.jira_agent.skills.knowledge import (
+    repository as knowledge_repository,
+)
+from app.modules.jira_agent.skills.knowledge import (
+    runtime as knowledge_runtime,
+)
+from app.modules.jira_agent.skills.knowledge import (
+    update as knowledge_update,
 )
 
 

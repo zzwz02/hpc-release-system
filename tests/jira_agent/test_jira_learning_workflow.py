@@ -13,7 +13,6 @@ import pytest
 from app.core.config import settings
 from app.core.db.sqlite import transaction
 from app.db_registries import connect_jira_agent, reset_jira_agent_init_state
-from app.integrations.agent_runtime import knowledge_repository as knowledge
 from app.modules.jira_agent.learning import domain as domain
 from app.modules.jira_agent.learning import (
     knowledge as jira_learning_knowledge,
@@ -25,6 +24,7 @@ from app.modules.jira_agent.learning import (
 from app.modules.jira_agent.learning import (
     runner as execution,
 )
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 from tests.jira_agent.learning_helpers import commit, git, knowledge_repo, uploaded_baseline
 
 PREFIX = knowledge.PREFIX

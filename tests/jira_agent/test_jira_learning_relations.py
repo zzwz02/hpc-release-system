@@ -6,9 +6,9 @@ import json
 import pytest
 
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import knowledge_repository as knowledge
 from app.modules.jira_agent.learning import relations, repo, service
 from app.modules.jira_agent.learning import runner as execution
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 from tests.jira_agent.learning_helpers import commit
 from tests.jira_agent.test_jira_learning_workflow import (
     PREFIX,

@@ -28,7 +28,9 @@ from app.modules.jira_agent.shared.domain.config import (
     failure_reason_label,
     groups_from_sections,
 )
+from app.modules.jira_agent.shared.domain.result import validate_assistance
 from app.modules.jira_agent.shared.ssh_key_service import KeySessionManager
+from app.modules.jira_agent.skills.knowledge.runtime import opencode_files
 from app.modules.jira_agent.skills.router import router as skills_router
 from app.modules.jira_agent.testing.builtins import (
     initialize as initialize_testing_builtins,
@@ -103,5 +105,7 @@ __all__ = [
     "groups_from_sections",
     "initialize_testing_builtins",
     "jira_notification_message",
+    "opencode_files",
     "poll_completed_turns_for_notification",
+    "validate_assistance",
 ]

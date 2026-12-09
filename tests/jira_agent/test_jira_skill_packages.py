@@ -9,9 +9,9 @@ import zipfile
 import pytest
 
 from app.core.config import settings
-from app.integrations.agent_runtime import knowledge_pack as packs
-from app.integrations.agent_runtime.knowledge_repository import PREFIX
 from app.modules.jira_agent.skills import sources_service as jira_skill_sources
+from app.modules.jira_agent.skills.knowledge import pack as packs
+from app.modules.jira_agent.skills.knowledge.repository import PREFIX
 from tests.jira_agent.test_jira_agent import env as env
 from tests.jira_agent.test_jira_executor_switch import configure
 from tests.jira_agent.test_opencode_executor import native as native
@@ -279,9 +279,9 @@ def test_uncertain_update_is_reconciled_without_reapplying(env, native, monkeypa
     from app.core.db.registries import open_jira_agent_db
     from app.core.db.sqlite import new_id, transaction
     from app.integrations import jira_executor
-    from app.integrations.agent_runtime import knowledge_update
     from app.modules.jira_agent.skills import packages_service as packages
     from app.modules.jira_agent.skills import updates_service as updates
+    from app.modules.jira_agent.skills.knowledge import update as knowledge_update
 
     root = deployed(env, native, monkeypatch, "opencode")
     user = {"username": "carol", "role": "RM"}

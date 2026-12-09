@@ -11,17 +11,15 @@ import time
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import dumps_json, transaction
 from app.core.timeutil import beijing_now, beijing_timestamp
-from app.integrations.agent_runtime import (
-    jira_executor,
-    knowledge_runtime,
-    knowledge_service,
-)
+from app.integrations.agent_runtime import jira_executor
 from app.modules.jira_agent.conversations import conversation_service
 from app.modules.jira_agent.conversations.repo import conversation_repo, turn_repo
 from app.modules.jira_agent.conversations.runner.service import JiraAgentRunner
 from app.modules.jira_agent.learning.worker import LearningWorkerPool
 from app.modules.jira_agent.shared import group_config, models_service
 from app.modules.jira_agent.skills import candidates_service, review_settings_service
+from app.modules.jira_agent.skills.knowledge import runtime as knowledge_runtime
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 from app.modules.jira_agent.testing import (
     evaluation_repo,
     evaluation_service,

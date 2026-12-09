@@ -14,15 +14,11 @@ from app.core.api.errors import ApiError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import new_id, transaction
 from app.core.timeutil import beijing_timestamp
-from app.integrations.agent_runtime import (
-    jira_executor,
-    knowledge_service,
-)
-from app.integrations.agent_runtime import (
-    knowledge_pack as packs,
-)
+from app.integrations.agent_runtime import jira_executor
 from app.modules.jira_agent.shared import connections_repo, connections_service
 from app.modules.jira_agent.skills import repo as skills_repo
+from app.modules.jira_agent.skills.knowledge import pack as packs
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 
 
 def profile(user: dict, group: str, backend: str = "", connection_id: str = "") -> Any:

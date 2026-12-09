@@ -48,6 +48,9 @@ _INTEGRATION_FORBIDDEN_PREFIXES = (
     "app.db",
 )
 
+# Permanent compatibility shims retained solely for unmodified deploy/ scripts.
+_DEPLOY_COMPAT_SHIMS = frozenset({"app/integrations/knowledge_runtime.py"})
+
 # Transitional exemptions while legacy directories are migrated in Phases 3A-3E.
 # app/core/ MUST NEVER appear here.
 LEGACY_EXEMPT_PREFIXES: tuple[str, ...] = ()
@@ -232,7 +235,7 @@ def test_rule2_acyclic_subsystem_dag_and_layer_isolation() -> None:
 
     # app/integrations/ must not import app.modules.* (or legacy app.domain/services/repos/db).
     for path in _iter_py_files(APP_ROOT / "integrations"):
-        if _is_exempt(path):
+        if _is_exempt(path) or _rel(path) in _DEPLOY_COMPAT_SHIMS:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for lineno, target in _iter_imports(path, tree):
@@ -263,6 +266,45 @@ def test_rule2_acyclic_subsystem_dag_and_layer_isolation() -> None:
                 )
 
     assert not violations, "Layer/DAG violations:\n" + "\n".join(violations)
+
+
+def test_deploy_compat_shims_are_strictly_scoped() -> None:
+    """Verify deploy compat shims only re-export public symbols and are unused by app/."""
+    violations: list[str] = []
+
+    for rel in sorted(_DEPLOY_COMPAT_SHIMS):
+        path = PROJECT_ROOT / rel
+        if not path.is_file():
+            violations.append(f"{rel} is missing")
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        non_future_imports = [
+            (lineno, target)
+            for lineno, target in _iter_imports(path, tree)
+            if target != "__future__" and not target.startswith("__future__.")
+        ]
+        if not non_future_imports:
+            violations.append(f"{rel} does not import app.modules.jira_agent.public")
+        for lineno, target in non_future_imports:
+            if target != "app.modules.jira_agent.public" and not target.startswith(
+                "app.modules.jira_agent.public."
+            ):
+                violations.append(
+                    f"{rel}:{lineno} compat shim imports forbidden target {target!r} "
+                    f"(must only import app.modules.jira_agent.public)"
+                )
+
+    for path in _iter_py_files(APP_ROOT):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for lineno, target in _iter_imports(path, tree):
+            if target == "app.integrations.knowledge_runtime" or target.startswith(
+                "app.integrations.knowledge_runtime."
+            ):
+                violations.append(
+                    f"{_rel(path)}:{lineno} app/ must not import deploy compat shim {target!r}"
+                )
+
+    assert not violations, "Deploy compat shim violations:\n" + "\n".join(violations)
 
 
 def test_rule3_no_raw_sql_outside_repositories_and_core_db() -> None:

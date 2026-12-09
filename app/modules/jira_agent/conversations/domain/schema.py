@@ -7,7 +7,7 @@ import re
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from app.integrations.agent_runtime.contracts import (  # noqa: F401
+from app.modules.jira_agent.conversations.domain.contracts import (  # noqa: F401
     ACTIONS_REQUIRED,
     ALLOWED_ACTIONS,
     COMMENT_INSTRUCTIONS,
@@ -16,8 +16,8 @@ from app.integrations.agent_runtime.contracts import (  # noqa: F401
     RESULT_SCHEMA,
     _obj,
 )
-from app.integrations.agent_runtime.jira_result import validate_assistance
 from app.modules.jira_agent.shared.domain.config import parse_ssh_target
+from app.modules.jira_agent.shared.domain.result import validate_assistance
 
 _LEGACY_CONCLUSIONS = {
     "needs_info": "insufficient_evidence",

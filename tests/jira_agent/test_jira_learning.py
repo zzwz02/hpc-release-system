@@ -571,7 +571,7 @@ def test_learning_sources_include_owner_files_agent_results_and_jira_text(
 
 
 def test_skill_context_includes_committed_references(knowledge):
-    from app.integrations.agent_runtime import knowledge_repository
+    from app.modules.jira_agent.skills.knowledge import repository as knowledge_repository
 
     snapshot = knowledge_repository.snapshot("refs/heads/main")
     context = jira_learning.skill_context(snapshot["files"])

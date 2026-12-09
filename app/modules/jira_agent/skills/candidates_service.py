@@ -10,16 +10,12 @@ from app.core.api.errors import ApiError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import transaction
 from app.core.timeutil import beijing_timestamp
-from app.integrations.agent_runtime import (
-    knowledge_pack as packs,
-)
-from app.integrations.agent_runtime import (
-    knowledge_repository as repository,
-)
 from app.modules.jira_agent.learning import domain as learning_domain
 from app.modules.jira_agent.learning import repo as learning_repo
 from app.modules.jira_agent.skills import repo as skills_repo
 from app.modules.jira_agent.skills import sources_service
+from app.modules.jira_agent.skills.knowledge import pack as packs
+from app.modules.jira_agent.skills.knowledge import repository
 from app.modules.jira_agent.testing.domain import testing as domain_testing
 
 

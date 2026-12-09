@@ -10,10 +10,10 @@ import pytest
 
 from app.core.runtime_config import ConfigError
 from app.integrations import jira_executor
-from app.integrations.agent_runtime import knowledge_service
 from app.modules.jira_agent.conversations.domain import prompts as domain
 from app.modules.jira_agent.shared import group_config as jira_agent_runner
 from app.modules.jira_agent.shared.domain import config as domain_config
+from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 from tests.jira_agent.test_jira_agent import (
     KEY_PATH,
     PUBKEY,

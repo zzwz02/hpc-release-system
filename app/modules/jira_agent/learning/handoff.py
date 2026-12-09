@@ -12,15 +12,11 @@ from typing import Any
 from app.core.api.errors import ApiError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import (
-    knowledge_pack,
-)
-from app.integrations.agent_runtime import (
-    knowledge_repository as knowledge,
-)
 from app.modules.jira_agent.learning import domain as learning_domain
 from app.modules.jira_agent.learning import repo as learning_repo
 from app.modules.jira_agent.skills import candidates_service, sources_service
+from app.modules.jira_agent.skills.knowledge import pack as knowledge_pack
+from app.modules.jira_agent.skills.knowledge import repository as knowledge
 from app.modules.jira_agent.testing import batches as testing_batches
 from app.modules.jira_agent.testing import repo as testing_repo
 

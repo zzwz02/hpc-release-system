@@ -10,13 +10,14 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from app.core.db.sqlite import transaction
-from app.integrations.agent_runtime import jira_executor, knowledge_runtime
+from app.integrations.agent_runtime import jira_executor
 from app.modules.jira_agent.conversations.domain.prompts import (
     build_issue_snapshot,
     render_issue_markdown,
 )
 from app.modules.jira_agent.conversations.repo import event_repo, machine_repo
 from app.modules.jira_agent.shared.domain.config import AgentGroup
+from app.modules.jira_agent.skills.knowledge import runtime as knowledge_runtime
 from app.modules.jira_agent.testing import repo as tests
 from app.modules.jira_agent.testing.domain import testing as domain_testing
 

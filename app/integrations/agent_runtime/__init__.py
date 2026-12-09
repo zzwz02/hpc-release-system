@@ -1,1 +1,1 @@
-"""Executor runtime clients and knowledge pack transport adapters."""
+"""Executor runtime clients and protocol adapters."""

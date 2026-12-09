@@ -5,13 +5,9 @@ from __future__ import annotations
 import json
 
 from app.core.db.registries import open_jira_agent_db
-from app.integrations.agent_runtime import (
-    knowledge_pack as packs,
-)
-from app.integrations.agent_runtime import (
-    knowledge_repository as repository,
-)
 from app.modules.jira_agent.learning import repo as learning_repo
+from app.modules.jira_agent.skills.knowledge import pack as packs
+from app.modules.jira_agent.skills.knowledge import repository
 
 
 def frozen(job: dict) -> dict | None:

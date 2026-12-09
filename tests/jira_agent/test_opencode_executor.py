@@ -776,7 +776,7 @@ def test_website_runner_upload_result_delivery_followup_and_cancel(env, native, 
 
 
 def test_test_runner_restores_cached_pack_and_reports_preparation(setup, native, monkeypatch):
-    from app.integrations.agent_runtime import knowledge_service
+    from app.modules.jira_agent.skills.knowledge import service as knowledge_service
 
     env, _, _, case = setup
     group = replace(
@@ -885,7 +885,7 @@ def test_result_schema_and_symlink_escape_are_rejected(native, tmp_path):
 def test_missing_or_invalid_result_preserves_events_and_can_resume(
     setup, native, monkeypatch, mode
 ):
-    from app.integrations.agent_runtime import knowledge_service
+    from app.modules.jira_agent.skills.knowledge import service as knowledge_service
     from tests.jira_agent.test_jira_testing_resume import resume
 
     env, _, _, case = setup
@@ -1090,7 +1090,7 @@ def test_legacy_binding_migration_backs_up_and_preserves_session(tmp_path):
 def test_retry_start_creates_one_native_session_after_connection_failure(
     setup, native, monkeypatch
 ):
-    from app.integrations.agent_runtime import knowledge_service
+    from app.modules.jira_agent.skills.knowledge import service as knowledge_service
     from tests.jira_agent.test_jira_testing_resume import resume, startup_failure
 
     env, _, _, case = setup

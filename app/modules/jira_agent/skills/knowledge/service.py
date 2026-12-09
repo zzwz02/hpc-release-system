@@ -1,14 +1,17 @@
 """Read a consistent project skill snapshot from the analysis app-server."""
 
+from __future__ import annotations
+
 import asyncio
 import base64
 import json
 import posixpath
+from typing import Any, cast
 
 from app.core.timeutil import beijing_timestamp
+from app.integrations.agent_runtime import jira_executor
 
-from . import jira_executor
-from . import knowledge_repository as repository
+from . import repository
 
 # A fixed read-only command. No user input is interpolated into executable text.
 _READ_PACK = r"""
@@ -82,7 +85,7 @@ else:
 """
 
 
-async def _read(config, mode):
+async def _read(config: Any, mode: str) -> dict[str, Any]:
     root = posixpath.dirname(config.workspace_root.rstrip("/"))
     async with jira_executor.create_client(config, client_name="knowledge_snapshot") as client:
         result = await client.request(
@@ -99,9 +102,10 @@ async def _read(config, mode):
             raise ValueError("分析服务 skill 采集失败，请重试")
         raise ValueError("分析服务 skill 采集失败；可重试或明确选择仅参考仓库版本")
     try:
-        data = json.loads(result.get("stdout") or "{}")
+        raw = json.loads(result.get("stdout") or "{}")
     except json.JSONDecodeError as exc:
         raise ValueError("分析服务 skill 快照不完整，无法使用；请重试采集") from exc
+    data = cast(dict[str, Any], raw)
     files = data.get("files") or {}
     if "AGENTS.md" not in files or repository.PREFIX + "SKILL.md" not in files:
         raise ValueError("分析服务返回的知识包不完整")
@@ -113,9 +117,9 @@ async def _read(config, mode):
     return data
 
 
-async def capture(config, *, complete: bool = False) -> dict:
+async def capture(config: Any, *, complete: bool = False) -> dict[str, Any]:
     if complete:
-        from . import knowledge_pack
+        from . import pack as knowledge_pack
 
         data = await _read(config, "archive")
         pack = knowledge_pack.from_bytes(
@@ -139,7 +143,7 @@ async def capture(config, *, complete: bool = False) -> dict:
     }
 
 
-async def download(config) -> bytes:
-    from . import knowledge_pack
+async def download(config: Any) -> bytes:
+    from . import pack as knowledge_pack
 
     return await asyncio.to_thread(knowledge_pack.download, await capture(config, complete=True))

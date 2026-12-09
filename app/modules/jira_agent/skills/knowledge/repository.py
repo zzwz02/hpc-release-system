@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from app.core.config import settings
 
@@ -15,21 +16,24 @@ MAX_FILE_BYTES = 512 * 1024
 MAX_PACK_BYTES = 8 * 1024 * 1024
 
 
-def prefix(source: dict | None = None) -> str:
-    directory = (source or {}).get("directory", "")
+def prefix(source: dict[str, Any] | None = None) -> str:
+    directory = str((source or {}).get("directory", ""))
     return directory + "/" if directory else ""
 
 
 def allowed(
-    path: str, *, writable: bool = False, complete: bool = False, source: dict | None = None
+    path: str,
+    *,
+    writable: bool = False,
+    complete: bool = False,
+    source: dict[str, Any] | None = None,
 ) -> bool:
     pure = PurePosixPath(path)
     if pure.is_absolute() or ".." in pure.parts or str(pure) != path or "\\" in path:
         return False
     if writable:
-        return path.startswith(
-            prefix(source) + (source or {}).get("scope", PREFIX).rstrip("/") + "/"
-        ) and path.endswith(".md")
+        scope = str((source or {}).get("scope", PREFIX)).rstrip("/")
+        return path.startswith(prefix(source) + scope + "/") and path.endswith(".md")
     if not path.startswith(prefix(source)):
         return False
     path = path.removeprefix(prefix(source))
@@ -39,14 +43,18 @@ def allowed(
     )
 
 
-def location(source: dict | None = None) -> Path:
+def location(source: dict[str, Any] | None = None) -> Path:
     if not source:
         return settings.jira_learning_repo_root
-    key = hashlib.sha256(source["url"].encode()).hexdigest()
+    key = hashlib.sha256(str(source["url"]).encode()).hexdigest()
     return settings.jira_agent_data_dir / "skill-repositories" / key
 
 
-def git(*args: str, root: Path | None = None, source: dict | None = None) -> str:
+def git(
+    *args: str,
+    root: Path | None = None,
+    source: dict[str, Any] | None = None,
+) -> str:
     root = (root or location(source)).resolve()
     if not root.is_dir():
         raise ValueError("skill 仓库不存在，请检查配置的仓库路径")
@@ -65,26 +73,35 @@ def git(*args: str, root: Path | None = None, source: dict | None = None) -> str
     return result.stdout.decode("utf-8")
 
 
-def resolve(ref: str, *, root: Path | None = None, source: dict | None = None) -> str:
+def resolve(
+    ref: str,
+    *,
+    root: Path | None = None,
+    source: dict[str, Any] | None = None,
+) -> str:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/\-]*", ref):
         raise ValueError("知识仓库版本格式无效")
     return git("rev-parse", "--verify", f"{ref}^{{commit}}", root=root, source=source).strip()
 
 
 def snapshot(
-    ref: str, *, root: Path | None = None, complete: bool = False, source: dict | None = None
-) -> dict:
+    ref: str,
+    *,
+    root: Path | None = None,
+    complete: bool = False,
+    source: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if source and source.get("kind") == "upload":
-        from . import knowledge_pack
+        from . import pack
 
-        result = knowledge_pack.snapshot(source)
+        result = pack.snapshot(source)
         if ref not in (result["commit"], source.get("commit"), "uploaded"):
             raise ValueError("所选版本与上传基线不一致")
         return result
     commit = resolve(ref, root=root, source=source)
     entries = git("ls-tree", "-rz", commit, root=root, source=source).split("\0")
-    files = {}
-    executable = []
+    files: dict[str, str] = {}
+    executable: list[str] = []
     total = 0
     for entry in entries:
         if not entry:
@@ -133,7 +150,7 @@ def snapshot(
     }
 
 
-def package(snapshot: dict) -> dict:
+def package(snapshot: dict[str, Any]) -> dict[str, Any]:
     start = prefix(snapshot.get("source"))
     files = {path.removeprefix(start): text for path, text in snapshot["files"].items()}
     return {
@@ -156,7 +173,12 @@ def hashes(files: dict[str, str]) -> dict[str, str]:
 
 
 def verify_commit(
-    commit: str, ref: str, files: list[dict], base_commit: str, *, source: dict | None = None
+    commit: str,
+    ref: str,
+    files: list[dict[str, Any]],
+    base_commit: str,
+    *,
+    source: dict[str, Any] | None = None,
 ) -> str:
     resolved = resolve(commit, source=source)
     head = resolve(ref, source=source)

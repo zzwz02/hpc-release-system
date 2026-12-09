@@ -25,7 +25,6 @@ from pypdf.errors import PyPdfError
 from app.core.api.errors import UpstreamError
 from app.core.timeutil import beijing_timestamp
 from app.integrations import jira
-from app.integrations.agent_runtime import knowledge_pack
 from app.modules.jira_agent.learning import sources
 from app.modules.jira_agent.learning.archive import LearningArchive, public_material
 from app.modules.jira_agent.learning.sources import (
@@ -33,6 +32,7 @@ from app.modules.jira_agent.learning.sources import (
     _decode,
     gerrit_links,
 )
+from app.modules.jira_agent.skills.knowledge import pack as knowledge_pack
 
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 512 * 1024 * 1024

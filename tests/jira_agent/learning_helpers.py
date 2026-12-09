@@ -50,8 +50,9 @@ def uploaded_baseline():
     from app.core.db.sqlite import transaction
     from app.core.timeutil import beijing_timestamp
     from app.db_registries import connect_jira_agent
-    from app.integrations.agent_runtime import knowledge_pack, knowledge_repository
     from app.modules.jira_agent.skills import packages_service as jira_skill_packages
+    from app.modules.jira_agent.skills.knowledge import pack as knowledge_pack
+    from app.modules.jira_agent.skills.knowledge import repository as knowledge_repository
 
     root = settings.jira_learning_repo_root
     assert root.is_relative_to(settings.runtime_conf_path.parent)
