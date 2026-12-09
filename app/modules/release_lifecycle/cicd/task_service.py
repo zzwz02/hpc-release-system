@@ -59,13 +59,6 @@ _PAYLOAD_FIELDS = frozenset(
 )
 
 
-def register_jira_db_lookup() -> None:
-    jira_integration.register_legacy_db_lookup(
-        lambda conn, task_id: (apps_repo.get_app(conn, task_id) or {}).get("official_name") or "",
-        apps_repo.has_official_name,
-    )
-
-
 def validate_payload_fields(payload: dict) -> None:
     for field in payload or {}:
         if field not in _PAYLOAD_FIELDS:

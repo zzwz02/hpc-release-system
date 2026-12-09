@@ -24,7 +24,7 @@ from app.modules.ai_tools.mcp.tools.registry import (
     ToolResult,
     register,
 )
-from app.modules.platform.public import has_capability
+from app.modules.platform.public import has_capability, jira_username_for_user
 
 CATEGORY = "jira"
 SEARCH_MAX_RESULTS = 50
@@ -42,7 +42,7 @@ def _same_user(a: str, b: str) -> bool:
 def is_assignee_or_rm(user: dict, issue: dict) -> bool:
     """Issue write authority using live role capability + JIRA assignee."""
     is_rm = has_capability(user.get("role", ""), "release.manage")
-    return is_rm or _same_user(jira.agent_username(user), jira.assignee_name(issue))
+    return is_rm or _same_user(jira_username_for_user(user), jira.assignee_name(issue))
 
 
 def _key(value: Any) -> str:
@@ -91,7 +91,7 @@ def _search(ctx: ToolContext, args: dict) -> ToolResult:
     issue_key = ""
     if not query:
         jql = (
-            f'assignee = "{jira.agent_username(ctx.user)}" AND status != Closed ORDER BY '
+            f'assignee = "{jira_username_for_user(ctx.user)}" AND status != Closed ORDER BY '
             "updated DESC"
         )
     elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*-\d+", query):

@@ -13,7 +13,8 @@ jira_test.py — Jira REST API 连通性与建单测试脚本（HTTP 只用 stdl
   TOKEN        = <个人访问令牌 PAT>
   ASSIGNEE     = m00930
   PARENT_ISSUE = SPD-123   # 留空则创建顶级 Task；有值则创建子任务
-项目、Component、issue 类型和 ETA 字段与网站相同，取自 app/integrations/jira/dispatch.py 的固定值。
+项目、Component、issue 类型和 ETA 字段与网站相同，
+取自 app/modules/release_lifecycle/cicd/domain/jira_dispatch.py 的固定值。
 
 执行步骤：
   1. 读取 release_system.conf 的 [jira] 节
@@ -38,7 +39,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.integrations.jira import (  # noqa: E402
+from app.modules.release_lifecycle.cicd.domain.jira_dispatch import (  # noqa: E402
     DISPATCH_COMPONENT,
     DISPATCH_ISSUE_TYPE,
     DISPATCH_PROJECT,
@@ -141,7 +142,10 @@ def step_discover_issue_types(cfg: dict) -> dict:
 
 
 def step_discover_eta_fields(cfg: dict) -> dict:
-    """Step 3: 确认 ETA 字段 ID（固定值来自 app/integrations/jira.py）。"""
+    """Step 3: 确认 ETA 字段 ID。
+
+    固定值来自 app/modules/release_lifecycle/cicd/domain/jira_dispatch.py。
+    """
     print("Step 3  查找自定义 ETA 字段 ...")
     result: dict = {}
     # Config override takes priority
@@ -168,7 +172,10 @@ def step_discover_eta_fields(cfg: dict) -> dict:
     except Exception as e:
         print(f"  [WARN] 字段自动发现失败: {e}")
     if not result:
-        print("  [WARN] 未找到 ETA 字段，请核对 app/integrations/jira.py 的 *_ETA_FIELD")
+        print(
+            "  [WARN] 未找到 ETA 字段，请核对 "
+            "app/modules/release_lifecycle/cicd/domain/jira_dispatch.py 的 *_ETA_FIELD"
+        )
     return result
 
 
@@ -203,7 +210,8 @@ def step_create_issue(
             sys.exit(
                 f"[ERROR] 未找到子任务类型。\n"
                 f"  可用类型: {list(types.values())}\n"
-                "  请核对 app/integrations/jira.py 的 DISPATCH_SUBTASK_TYPE"
+                "  请核对 app/modules/release_lifecycle/cicd/domain/jira_dispatch.py 的 "
+                "DISPATCH_SUBTASK_TYPE"
             )
         # 使用网站的固定类型名
         if cfg.get("JIRA_ISSUE_TYPE_SUBTASK"):

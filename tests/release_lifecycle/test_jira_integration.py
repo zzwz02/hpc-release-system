@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.core.config import settings
 from app.integrations import jira
+from app.modules.release_lifecycle.apps.repo import apps_repo
 from app.modules.release_lifecycle.cicd import request_service as cicd_service
 from app.modules.release_lifecycle.cicd import router as cicd_router
+from app.modules.release_lifecycle.cicd.domain import jira_dispatch
 from tests.conftest import seed_app
 from tests.release_lifecycle.test_cicd_ruling_bc import APP_ID, approve, submit_create
 
@@ -68,7 +72,8 @@ def test_approve_reports_jira_create_failure_and_files_under_fixed_project(
     _write_jira_section(tmp_path, monkeypatch, "http://jira")
     created: dict = {}
 
-    def fail_create(title, desc, *, jira_config):
+    def fail_create(fields, *, jira_config=None):
+        created["fields"] = fields
         created["config"] = jira_config
         raise RuntimeError("component SPD_CICD not found")
 
@@ -80,12 +85,17 @@ def test_approve_reports_jira_create_failure_and_files_under_fixed_project(
     assert result["request"]["status"] == "approved"
     assert result["jira_error"] == "component SPD_CICD not found"
     assert created["config"]["BASE_URL"] == "http://jira"
-    assert (jira.DISPATCH_PROJECT, jira.DISPATCH_COMPONENT) == ("SPD", "SPD_CICD")
+    assert created["fields"]["project"] == {"key": jira_dispatch.DISPATCH_PROJECT}
+    assert created["fields"]["components"] == [{"name": jira_dispatch.DISPATCH_COMPONENT}]
+    assert (jira_dispatch.DISPATCH_PROJECT, jira_dispatch.DISPATCH_COMPONENT) == (
+        "SPD",
+        "SPD_CICD",
+    )
 
 
 def test_approve_success_has_no_jira_error(temp_db, tmp_path, monkeypatch):
     _write_jira_section(tmp_path, monkeypatch, "http://jira")
-    monkeypatch.setattr(jira, "create_issue", lambda title, desc, *, jira_config: "SPD-9")
+    monkeypatch.setattr(jira, "create_issue", lambda fields, *, jira_config=None: "SPD-9")
     req = submit_create(temp_db)
 
     result = _approve_with_auto_jira(temp_db, req["id"])
@@ -109,9 +119,9 @@ def test_auto_jira_description_puts_task_context_in_basic_info(temp_db, tmp_path
     )
     captured: dict = {}
 
-    def fake_create(title, desc, *, jira_config):
-        captured["title"] = title
-        captured["description"] = desc
+    def fake_create(fields, *, jira_config=None):
+        captured["title"] = fields["summary"]
+        captured["description"] = fields["description"]
         return "SPD-10"
 
     monkeypatch.setattr(jira, "create_issue", fake_create)
@@ -154,9 +164,9 @@ def test_auto_jira_repo_branch_modify_keeps_old_context_and_prioritizes_change_d
     )
     captured: dict = {}
 
-    def fake_create(title, desc, *, jira_config):
-        captured["title"] = title
-        captured["description"] = desc
+    def fake_create(fields, *, jira_config=None):
+        captured["title"] = fields["summary"]
+        captured["description"] = fields["description"]
         return "SPD-11"
 
     monkeypatch.setattr(jira, "create_issue", fake_create)
@@ -178,7 +188,7 @@ def test_auto_jira_repo_branch_modify_keeps_old_context_and_prioritizes_change_d
 
 
 def test_build_description_includes_version_repo_and_branch_at_end_of_basic_info():
-    desc = jira.build_description(
+    desc = jira_dispatch.build_description(
         request_id=131,
         request_type="modify",
         payload={"status": {"old": "Running", "new": "Stopped"}},
@@ -202,10 +212,9 @@ def test_build_description_includes_version_repo_and_branch_at_end_of_basic_info
     assert basic.index("|版本|") < basic.index("|仓库名|") < basic.index("|分支|")
 
 
-def test_compute_title_uses_app_backed_task_context_for_modify_status(temp_db):
+def test_compute_title_uses_app_backed_task_context_for_modify_status():
     assert (
-        jira.compute_title(
-            temp_db,
+        jira_dispatch.compute_title(
             "modify",
             {"status": {"old": "running", "new": "stopped"}},
             APP_ID,
@@ -215,10 +224,9 @@ def test_compute_title_uses_app_backed_task_context_for_modify_status(temp_db):
     )
 
 
-def test_compute_title_uses_change_for_non_stop_modify(temp_db):
+def test_compute_title_uses_change_for_non_stop_modify():
     assert (
-        jira.compute_title(
-            temp_db,
+        jira_dispatch.compute_title(
             "modify",
             {"status": {"old": "stopped", "new": "running"}},
             APP_ID,
@@ -231,12 +239,12 @@ def test_compute_title_uses_change_for_non_stop_modify(temp_db):
 def test_compute_title_uses_app_backed_append_for_existing_create(temp_db):
     seed_app(temp_db, "alignn", official_name="alignn")
     assert (
-        jira.compute_title(
-            temp_db,
+        jira_dispatch.compute_title(
             "create",
             {"app_name": "alignn", "app_version": "v2.0"},
             "alignn",
             task_context={"app_name": "alignn", "app_version": "v1.0"},
+            is_append_create=lambda name: apps_repo.has_official_name(temp_db, name),
         )
         == "[Append] alignn 【追加发布新版本】"
     )
@@ -244,17 +252,17 @@ def test_compute_title_uses_app_backed_append_for_existing_create(temp_db):
 
 def test_compute_title_uses_new_when_no_app_has_that_name(temp_db):
     assert (
-        jira.compute_title(
-            temp_db,
+        jira_dispatch.compute_title(
             "create",
             {"app_name": "alignn", "app_version": "v1.0"},
             None,
+            is_append_create=lambda name: apps_repo.has_official_name(temp_db, name),
         )
         == "[New] alignn 【新发布项目】"
     )
 
 
-def test_create_issue_sends_fixed_project_types_and_eta_fields(monkeypatch):
+def test_create_dispatch_issue_sends_fixed_project_types_and_eta_fields(monkeypatch):
     sent: list[tuple[str, str, dict]] = []
 
     def fake_request(base, token, method, path, body=None):
@@ -264,8 +272,10 @@ def test_create_issue_sends_fixed_project_types_and_eta_fields(monkeypatch):
     monkeypatch.setattr(jira, "_request", fake_request)
     cfg = {"BASE_URL": "http://jira", "TOKEN": "t", "ASSIGNEE": "m00930"}
 
-    assert jira.create_issue("[New] App", "desc", jira_config=cfg) == "SPD-1"
-    jira.create_issue("[New] App", "desc", jira_config={**cfg, "PARENT_ISSUE": "SPD-1535"})
+    assert jira_dispatch.create_dispatch_issue("[New] App", "desc", jira_config=cfg) == "SPD-1"
+    jira_dispatch.create_dispatch_issue(
+        "[New] App", "desc", jira_config={**cfg, "PARENT_ISSUE": "SPD-1535"}
+    )
 
     assert [(method, path) for method, path, _ in sent] == [("POST", "/rest/api/2/issue")] * 2
     task, subtask = (body["fields"] for _, _, body in sent)
@@ -279,8 +289,30 @@ def test_create_issue_sends_fixed_project_types_and_eta_fields(monkeypatch):
     assert subtask["parent"] == {"key": "SPD-1535"}
 
 
+def test_generic_jira_create_issue_sends_fields_and_requires_key(monkeypatch):
+    sent: list[tuple[str, str, dict | None]] = []
+
+    def fake_request(base, token, method, path, body=None):
+        sent.append((method, path, body))
+        return {"key": "GEN-42"}
+
+    monkeypatch.setattr(jira, "_request", fake_request)
+    cfg = {"BASE_URL": "http://jira", "TOKEN": "t"}
+
+    key = jira.create_issue({"project": {"key": "GEN"}, "summary": "Generic"}, jira_config=cfg)
+
+    assert key == "GEN-42"
+    assert sent == [
+        ("POST", "/rest/api/2/issue", {"fields": {"project": {"key": "GEN"}, "summary": "Generic"}})
+    ]
+
+    monkeypatch.setattr(jira, "_request", lambda *_args, **_kwargs: {})
+    with pytest.raises(RuntimeError, match="未返回 key"):
+        jira.create_issue({"summary": "Missing key"}, jira_config=cfg)
+
+
 def test_build_description_uses_placeholder_for_empty_old_or_new_values():
-    desc = jira.build_description(
+    desc = jira_dispatch.build_description(
         request_id=176,
         request_type="modify",
         payload={
@@ -290,7 +322,6 @@ def test_build_description_uses_placeholder_for_empty_old_or_new_values():
         task_id="physicsnemo_maca-2-0-0",
         submitter="m01720",
         title="[Change] PhysicsNeMo 【修改项目】",
-        field_labels={"build_image": "构建依赖镜像", "notes": "备注"},
     )
 
     detail = desc.split("h3. 变更详情", 1)[1]

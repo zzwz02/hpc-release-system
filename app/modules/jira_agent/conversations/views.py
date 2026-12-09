@@ -18,6 +18,7 @@ from app.modules.jira_agent.conversations.repo import (
 )
 from app.modules.jira_agent.shared import issue_access
 from app.modules.jira_agent.shared.domain import execution as domain_execution
+from app.modules.platform.public import jira_username_for_user
 
 if TYPE_CHECKING:
     from app.modules.jira_agent.conversations.runner.service import JiraAgentRunner
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 def can_view(user: dict, conversation: dict, reporter: str = "") -> bool:
     username = user.get("username", "")
-    identity = jira.agent_username(user)
+    identity = jira_username_for_user(user)
     return (
         issue_access.is_rm(user)
         or issue_access.same_user(identity, conversation["owner"])
@@ -108,7 +109,7 @@ def conversation_view(
         and conversation["status"] == "open"
         and (
             issue_access.is_rm(user)
-            or issue_access.same_user(jira.agent_username(user), conversation["owner"])
+            or issue_access.same_user(jira_username_for_user(user), conversation["owner"])
         )
     )
     browse = (

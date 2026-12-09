@@ -18,6 +18,7 @@ from app.modules.release_lifecycle.apps.repo import apps_repo
 from app.modules.release_lifecycle.cicd import task_service
 from app.modules.release_lifecycle.cicd.domain import cicd_config as cicd_config_domain
 from app.modules.release_lifecycle.cicd.domain import cicd_requests as cicd_requests_domain
+from app.modules.release_lifecycle.cicd.domain import jira_dispatch
 from app.modules.release_lifecycle.cicd.repo import cicd_repo
 from app.modules.release_lifecycle.cycles.domain.cycles import CICD_RUNNING, CICD_STOPPED
 
@@ -350,7 +351,6 @@ def _maybe_create_dispatch_jira(
     request_id: int,
     review_note: str,
 ) -> tuple[str, str]:
-    task_service.register_jira_db_lookup()
     try:
         jcfg = jira_integration.load_config()
         if not jcfg:
@@ -383,7 +383,7 @@ def _maybe_create_dispatch_jira(
             if row["request_type"] == "create" and app_name
             else False
         )
-        title = jira_integration.compute_title(
+        title = jira_dispatch.compute_title(
             request_type=row["request_type"],
             payload=payload_dict,
             task_id=row["task_id"],
@@ -393,7 +393,7 @@ def _maybe_create_dispatch_jira(
                 (apps_repo.get_app(conn, tid) or {}).get("official_name") or ""
             ),
         )
-        desc = jira_integration.build_description(
+        desc = jira_dispatch.build_description(
             request_id=request_id,
             request_type=row["request_type"],
             payload=payload_dict,
@@ -402,9 +402,8 @@ def _maybe_create_dispatch_jira(
             title=title,
             review_note=review_note,
             task_context=task_context,
-            field_labels=cicd_config_domain.CICD_PAYLOAD_CONFIG_LABELS,
         )
-        return jira_integration.create_issue(title, desc, jira_config=jcfg), ""
+        return jira_dispatch.create_dispatch_issue(title, desc, jira_config=jcfg), ""
     except Exception as exc:  # noqa: BLE001
         logger.warning("Jira auto-create failed: %s", exc)
         return "", str(exc) or exc.__class__.__name__

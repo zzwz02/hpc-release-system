@@ -14,8 +14,6 @@ from app.modules.release_lifecycle.cicd.domain.cicd_config import CICD_REPO_TYPE
 from app.modules.release_lifecycle.cicd.domain.cicd_requests import lifecycle_fields
 from app.modules.release_lifecycle.deps import get_db, require_capability, require_login
 
-task_service.register_jira_db_lookup()
-
 router = APIRouter(prefix="/api/cicd", tags=["cicd"])
 
 require_cicd_submit = require_capability(

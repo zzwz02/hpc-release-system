@@ -54,7 +54,7 @@ from app.modules.jira_agent.conversations.runner import (
 )
 from app.modules.jira_agent.conversations.runner.service import JiraAgentRunner
 from app.modules.jira_agent.shared.domain import config as _shared_config
-from app.modules.platform.public import require_login
+from app.modules.platform.public import jira_username_for_user, require_login
 
 domain = SimpleNamespace(
     AgentGroup=_shared_config.AgentGroup,
@@ -1301,8 +1301,8 @@ def test_owner_jira_mapping_shares_visibility_without_rm_access(env):
     env.conf.write_text(
         original + "\n[jira_agent_users]\nbob = alice\ndave = alice\ncarol = alice\n"
     )
-    assert jira.agent_username(USERS["carol"]) == "carol"
-    assert jira.agent_username(USERS["dave"]) == "dave"
+    assert jira_username_for_user(USERS["carol"]) == "carol"
+    assert jira_username_for_user(USERS["dave"]) == "dave"
     env.as_user("carol")
     conversation = _handover(env, "MC3-1", post_comment=False)["conversation"]
     _wait(env, conversation["id"], _done)

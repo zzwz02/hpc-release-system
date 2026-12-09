@@ -5,15 +5,9 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+from typing import Any
 
 from app.core import runtime_config
-
-DISPATCH_PROJECT = "SPD"
-DISPATCH_COMPONENT = "SPD_CICD"
-DISPATCH_ISSUE_TYPE = "Task"
-DISPATCH_SUBTASK_TYPE = "Sub-task"
-EXPECTED_ETA_FIELD = "customfield_10115"
-ESTIMATED_ETA_FIELD = "customfield_10116"
 
 
 def _pkg_attr(name: str, fallback):
@@ -42,18 +36,6 @@ def _require_config() -> dict:
     if cfg is None:
         raise RuntimeError("未配置 JIRA：release_system.conf 的 [jira] 需要 BASE_URL 和 TOKEN")
     return cfg
-
-
-def owner_qa_reporter_group() -> str:
-    return str(_read_config().get("AGENT_OWNER_QA_REPORTER_GROUP") or "").strip() or "dl.sw_qa"
-
-
-def agent_username(user: dict) -> str:
-    """Map an Owner's site login to Jira without changing the audit identity."""
-    username = user.get("username", "")
-    if user.get("role") != "Owner":
-        return username
-    return runtime_config.section("jira_agent_users").get(username, "") or username
 
 
 def browse_url() -> str:
@@ -90,3 +72,24 @@ def _request(
         if max_bytes is not None and len(raw) > max_bytes:
             raise ValueError("Jira response exceeds snapshot size budget")
         return json.loads(raw) if raw else {}
+
+
+def request_json(
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    timeout: float | None = None,
+    max_bytes: int | None = None,
+) -> Any:
+    """Send an authenticated JSON request to the configured Jira server."""
+    cfg = _pkg_attr("_require_config", _require_config)()
+    kwargs: dict[str, Any] = {}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    if max_bytes is not None:
+        kwargs["max_bytes"] = max_bytes
+    req_fn = _pkg_attr("_request", _request)
+    if body is None:
+        return req_fn(cfg["BASE_URL"], cfg["TOKEN"], method, path, **kwargs)
+    return req_fn(cfg["BASE_URL"], cfg["TOKEN"], method, path, body, **kwargs)

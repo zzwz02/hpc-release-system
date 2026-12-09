@@ -1,97 +1,25 @@
-"""Jira issue creation and title/description formatting for CICD dispatch."""
+"""CICD SPD dispatch JIRA issue title, description, and creation rules."""
 
 from __future__ import annotations
 
 import logging
-import sys
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
 from app.core.config import settings
-
-from .client import (
-    DISPATCH_COMPONENT,
-    DISPATCH_ISSUE_TYPE,
-    DISPATCH_PROJECT,
-    DISPATCH_SUBTASK_TYPE,
-    ESTIMATED_ETA_FIELD,
-    EXPECTED_ETA_FIELD,
-)
-from .client import (
-    _request as _client_request,
-)
+from app.integrations import jira
+from app.modules.release_lifecycle.cicd.domain import cicd_config
 
 logger = logging.getLogger(__name__)
 
-_legacy_app_name_lookup: Callable[[Any, str], str] | None = None
-_legacy_append_create_lookup: Callable[[Any, str], bool] | None = None
-
-
-def register_legacy_db_lookup(
-    app_name_fn: Callable[[Any, str], str] | None,
-    has_official_name_fn: Callable[[Any, str], bool] | None,
-) -> None:
-    """Optional callback injected by the caller/repo layer for legacy conn-based tests."""
-    global _legacy_app_name_lookup, _legacy_append_create_lookup
-    _legacy_app_name_lookup = app_name_fn
-    _legacy_append_create_lookup = has_official_name_fn
-
-
-def _pkg_request():
-    pkg = sys.modules.get(__package__ or "")
-    return getattr(pkg, "_request", _client_request) if pkg is not None else _client_request
-
-
-def _change_side(payload: dict, field: str, side: str) -> str:
-    value = payload.get(field)
-    if not isinstance(value, dict):
-        return ""
-    return str(value.get(side) or "").strip()
-
-
-def _is_stop_modify_request(request_type: str, payload: dict) -> bool:
-    return request_type == "modify" and _change_side(payload, "status", "new") == "stopped"
-
-
-def compute_title(
-    conn: Any = None,
-    request_type: str = "",
-    payload: dict | None = None,
-    task_id: str | None = None,
-    task_context: dict | None = None,
-    *,
-    append_create: bool | None = None,
-    is_append_create: Callable[[str], bool] | None = None,
-    lookup_app_name: Callable[[str], str] | None = None,
-) -> str:
-    """Compute the Jira issue title for a CICD request."""
-    payload = payload or {}
-    app_name = payload.get("app_name", "") or (task_context or {}).get("app_name", "")
-    if not app_name and task_id:
-        if lookup_app_name is not None:
-            app_name = lookup_app_name(task_id)
-        elif conn is not None and _legacy_app_name_lookup is not None:
-            app_name = _legacy_app_name_lookup(conn, task_id)
-    app_name = str(app_name or "").strip()
-    if _is_stop_modify_request(request_type, payload):
-        branch = str((task_context or {}).get("branch") or "").strip()
-        if branch:
-            return f"[Stop] {app_name} 【停止发布 {branch} 分支】"
-        return f"[Stop] {app_name} 【停止发布】"
-    if request_type == "create":
-        if append_create is None:
-            if is_append_create is not None:
-                append_create = bool(app_name and is_append_create(app_name))
-            elif conn is not None and _legacy_append_create_lookup is not None:
-                append_create = bool(app_name and _legacy_append_create_lookup(conn, app_name))
-            else:
-                append_create = False
-        if append_create:
-            return f"[Append] {app_name} 【追加发布新版本】"
-        return f"[New] {app_name} 【新发布项目】"
-    return f"[Change] {app_name} 【修改项目】"
-
+# Fixed target project, component, issue types, and ETA fields for SPD CICD dispatch.
+DISPATCH_PROJECT = "SPD"
+DISPATCH_COMPONENT = "SPD_CICD"
+DISPATCH_ISSUE_TYPE = "Task"
+DISPATCH_SUBTASK_TYPE = "Sub-task"
+EXPECTED_ETA_FIELD = "customfield_10115"
+ESTIMATED_ETA_FIELD = "customfield_10116"
 
 _FIELD_LABEL: dict[str, str] = {
     "app_name": "应用名称",
@@ -113,11 +41,60 @@ _FIELD_LABEL: dict[str, str] = {
     "jira_id": "Jira",
 }
 
+_BASE_FIELD_LABELS: dict[str, str] = {
+    **_FIELD_LABEL,
+    **cicd_config.CICD_PAYLOAD_CONFIG_LABELS,
+}
+
 _REQ_TYPE_LABEL: dict[str, str] = {
     "create": "新建任务",
     "modify": "修改任务",
     "owner_transfer": "负责人变更",
 }
+
+
+def _change_side(payload: Mapping[str, Any], field: str, side: str) -> str:
+    value = payload.get(field)
+    if not isinstance(value, Mapping):
+        return ""
+    return str(value.get(side) or "").strip()
+
+
+def _is_stop_modify_request(request_type: str, payload: Mapping[str, Any]) -> bool:
+    return request_type == "modify" and _change_side(payload, "status", "new") == "stopped"
+
+
+def compute_title(
+    request_type: str = "",
+    payload: Mapping[str, Any] | None = None,
+    task_id: str | None = None,
+    task_context: Mapping[str, Any] | None = None,
+    *,
+    append_create: bool | None = None,
+    is_append_create: Callable[[str], bool] | None = None,
+    lookup_app_name: Callable[[str], str] | None = None,
+) -> str:
+    """Compute the Jira issue title for a CICD request."""
+    payload = payload or {}
+    app_name = payload.get("app_name", "") or (task_context or {}).get("app_name", "")
+    if not app_name and task_id and lookup_app_name is not None:
+        app_name = lookup_app_name(task_id)
+    app_name_text = str(app_name or "").strip()
+    if _is_stop_modify_request(request_type, payload):
+        branch = str((task_context or {}).get("branch") or "").strip()
+        if branch:
+            return f"[Stop] {app_name_text} 【停止发布 {branch} 分支】"
+        return f"[Stop] {app_name_text} 【停止发布】"
+    if request_type == "create":
+        if append_create is None:
+            if is_append_create is not None:
+                append_create = bool(app_name_text and is_append_create(app_name_text))
+            else:
+                append_create = False
+        if append_create:
+            return f"[Append] {app_name_text} 【追加发布新版本】"
+        return f"[New] {app_name_text} 【新发布项目】"
+    return f"[Change] {app_name_text} 【修改项目】"
 
 
 def _stringify_value(value: object) -> str:
@@ -126,9 +103,9 @@ def _stringify_value(value: object) -> str:
     return str(value or "")
 
 
-def _payload_context_value(payload: dict, key: str) -> str:
+def _payload_context_value(payload: Mapping[str, Any], key: str) -> str:
     value = payload.get(key)
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return _stringify_value(value.get("old") or value.get("new") or "")
     return _stringify_value(value)
 
@@ -166,7 +143,9 @@ def _format_repo_path(repo_name: str, repo_type: str = "") -> str:
     return hpc_path
 
 
-def _basic_task_context(payload: dict, task_context: dict | None) -> dict[str, str]:
+def _basic_task_context(
+    payload: Mapping[str, Any], task_context: Mapping[str, Any] | None
+) -> dict[str, str]:
     context: dict[str, str] = {}
     repo_type = _stringify_value(
         (task_context or {}).get("repo_type", "")
@@ -182,7 +161,7 @@ def _basic_task_context(payload: dict, task_context: dict | None) -> dict[str, s
     return context
 
 
-def _ordered_change_items(payload: dict) -> list[tuple[str, object]]:
+def _ordered_change_items(payload: Mapping[str, Any]) -> list[tuple[str, object]]:
     priority = ("repo_name", "branch")
     ordered: list[tuple[str, object]] = []
     seen: set[str] = set()
@@ -213,16 +192,16 @@ def build_description(
     *,
     request_id: int | None,
     request_type: str,
-    payload: dict,
+    payload: Mapping[str, Any],
     task_id: str | None,
     submitter: str,
     title: str,
     review_note: str = "",
-    task_context: dict | None = None,
+    task_context: Mapping[str, Any] | None = None,
     field_labels: Mapping[str, str] | None = None,
 ) -> str:
     """Build a Jira wiki-markup description string from a CICD request."""
-    labels = {**_FIELD_LABEL, **(field_labels or {})}
+    labels = {**_BASE_FIELD_LABELS, **(field_labels or {})}
     lines: list[str] = []
     lines.append("由 CICD 发布系统自动创建（审批模式：下发给 SPD 执行交付）。")
     lines.append("")
@@ -263,7 +242,7 @@ def build_description(
             (task_context or {}).get("repo_type", "")
         ) or _payload_context_value(payload, "repo_type")
         for k, ch in _ordered_change_items(payload):
-            if not isinstance(ch, dict):
+            if not isinstance(ch, Mapping):
                 continue
             label = labels.get(k, k)
             old_v = _format_table_cell(_field_value(k, ch.get("old"), repo_type))
@@ -282,13 +261,17 @@ def build_description(
     return "\n".join(lines)
 
 
-def create_issue(title: str, description: str | None = None, *, jira_config: dict) -> str:
-    """Create a Jira issue and return its key (e.g. 'SPD-456')."""
-    cfg = jira_config
-    parent_key = cfg.get("PARENT_ISSUE", "")
+def create_dispatch_issue(
+    title: str,
+    description: str | None = None,
+    *,
+    jira_config: Mapping[str, Any],
+) -> str:
+    """Create a CICD SPD dispatch Jira issue and return its key (e.g. 'SPD-456')."""
+    parent_key = str(jira_config.get("PARENT_ISSUE") or "")
     eta = (date.today() + timedelta(days=2)).strftime("%Y-%m-%d")
 
-    fields: dict = {
+    fields: dict[str, Any] = {
         "project": {"key": DISPATCH_PROJECT},
         "summary": title,
         "issuetype": {"name": DISPATCH_SUBTASK_TYPE if parent_key else DISPATCH_ISSUE_TYPE},
@@ -298,22 +281,14 @@ def create_issue(title: str, description: str | None = None, *, jira_config: dic
     }
     if parent_key:
         fields["parent"] = {"key": parent_key}
-    if cfg.get("ASSIGNEE"):
-        fields["assignee"] = {"name": cfg["ASSIGNEE"]}
+    assignee = jira_config.get("ASSIGNEE")
+    if assignee:
+        fields["assignee"] = {"name": assignee}
     fields["description"] = (
         description
         or f"由 CICD 发布系统自动创建（审批模式：下发给 SPD 执行交付）。\n\n摘要：{title}"
     )
 
-    result = _pkg_request()(
-        cfg["BASE_URL"],
-        cfg["TOKEN"],
-        "POST",
-        "/rest/api/2/issue",
-        {"fields": fields},
-    )
-    key = result.get("key") or ""
-    if not key:
-        raise RuntimeError(f"Jira 建单成功但未返回 key: {result}")
+    key = jira.create_issue(fields, jira_config=jira_config)
     logger.info("Jira issue created: %s — %s", key, title)
     return key

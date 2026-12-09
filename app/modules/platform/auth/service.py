@@ -9,8 +9,11 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
+from app.core import runtime_config
 from app.core.api.errors import DomainValidationError
 from app.core.db.sqlite import transaction
 from app.core.security.passwords import DEFAULT_USERS, hash_password, verify_password
@@ -218,3 +221,11 @@ def change_password(
         raise PermissionError("原密码不正确")
     repo.update_password_hash(conn, username, password_hash=hash_password(new_password))
     conn.commit()
+
+
+def jira_username_for_user(user: Mapping[str, Any]) -> str:
+    """Map an Owner's site login to Jira without changing the audit identity."""
+    username = str(user.get("username") or "")
+    if user.get("role") != "Owner":
+        return username
+    return str(runtime_config.section("jira_agent_users").get(username, "") or username)

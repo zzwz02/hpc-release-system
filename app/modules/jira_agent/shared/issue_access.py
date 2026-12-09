@@ -11,6 +11,7 @@ from app.core.api.errors import ApiError, AuthzError, DomainValidationError
 from app.core.db.registries import open_jira_agent_db
 from app.integrations import jira
 from app.modules.jira_agent.shared import preflight_repo
+from app.modules.platform.public import jira_username_for_user
 
 _ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*-\d+$")
 RISK_LOCK_MESSAGE = "该 JIRA 已触发 cybersecurity risk warning，owner 操作已锁定，仅 RM 可以处理"
@@ -62,7 +63,7 @@ def check_risk_lock(user: dict, issue_key: str, conn: sqlite3.Connection | None 
 
 
 def is_assignee_or_rm(user: dict, issue: dict) -> bool:
-    return is_rm(user) or same_user(jira.agent_username(user), assignee_name(issue))
+    return is_rm(user) or same_user(jira_username_for_user(user), assignee_name(issue))
 
 
 def can_act(user: dict, issue: dict) -> bool:

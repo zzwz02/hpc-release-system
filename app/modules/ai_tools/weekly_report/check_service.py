@@ -20,6 +20,7 @@ from app.core.db.sqlite import dumps_json, transaction
 from app.core.timeutil import BEIJING_TZ, beijing_timestamp
 from app.integrations import jira, llm
 from app.modules.ai_tools.mcp import repo as mcp_repo
+from app.modules.ai_tools.weekly_report import jira_activity
 from app.modules.ai_tools.weekly_report import repo as weekly_report_repo
 from app.modules.ai_tools.weekly_report.domain import prompts
 from app.modules.ai_tools.weekly_report.domain import weekly_report as wr
@@ -380,7 +381,7 @@ def run_check(
     if fetch_activity is None:
         if jira.load_config() is None:
             raise RuntimeError("未配置 JIRA：release_system.conf 的 [jira] 需要 BASE_URL 和 TOKEN")
-        fetch_activity = jira.get_issue_activity
+        fetch_activity = jira_activity.get_issue_activity
 
     def stoppable(call: Any) -> Any:
         def wrapper(*args: Any, **kwargs: Any) -> Any:

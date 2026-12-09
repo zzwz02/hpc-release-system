@@ -19,6 +19,7 @@ from app.modules.ai_tools.mcp import repo as mcp_repo
 from app.modules.ai_tools.weekly_report import (
     check_service as weekly_report_service,
 )
+from app.modules.ai_tools.weekly_report import jira_activity
 from app.modules.ai_tools.weekly_report import (
     jobs as weekly_report_jobs,
 )
@@ -425,7 +426,7 @@ def test_get_issue_activity_is_read_only_and_normalises_events(
     monkeypatch.setattr(jira, "load_config", lambda: {"BASE_URL": "http://jira", "TOKEN": "t"})
     monkeypatch.setattr(jira, "_request", request)
 
-    result = jira.get_issue_activity("PHS-1", SINCE)
+    result = jira_activity.get_issue_activity("PHS-1", SINCE)
 
     assert [method for method, _path in requests] == ["GET", "GET"]
     assert "expand=changelog" in requests[0][1]
@@ -1126,7 +1127,7 @@ def test_upload_analyze_view_and_export_flow(
         llm, "chat_json", lambda system, prompt, **_kwargs: FakeLlm(ITEMS)(system, prompt)
     )
     monkeypatch.setattr(
-        jira,
+        jira_activity,
         "get_issue_activity",
         lambda key, since: activity(key, events=[("alice", since - dt.timedelta(days=1))]),
     )
@@ -1307,7 +1308,7 @@ def test_a_running_analysis_can_be_stopped(
         return FakeLlm(ITEMS)(system, prompt)
 
     monkeypatch.setattr(llm, "chat_json", hanging_llm)
-    monkeypatch.setattr(jira, "get_issue_activity", lambda key, since: activity(key))
+    monkeypatch.setattr(jira_activity, "get_issue_activity", lambda key, since: activity(key))
     members = site.get("/api/weekly-report/check/members").json()
     site.put(
         "/api/weekly-report/check/members",

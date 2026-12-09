@@ -1,4 +1,4 @@
-"""Jira integration package — re-exports client, issue, comment, attachment, and dispatch APIs."""
+"""Jira integration package — re-exports client, issue, comment, attachment, and formatting APIs."""
 
 from __future__ import annotations
 
@@ -8,30 +8,17 @@ from .attachments import (  # noqa: F401
     upload_agent_attachment,
 )
 from .client import (  # noqa: F401
-    DISPATCH_COMPONENT,
-    DISPATCH_ISSUE_TYPE,
-    DISPATCH_PROJECT,
-    DISPATCH_SUBTASK_TYPE,
-    ESTIMATED_ETA_FIELD,
-    EXPECTED_ETA_FIELD,
     _person,
     _read_config,
     _request,
     _require_config,
-    agent_username,
     browse_url,
     load_config,
-    owner_qa_reporter_group,
+    request_json,
 )
 from .comments import (  # noqa: F401
     add_comment,
     find_agent_comment,
-)
-from .dispatch import (  # noqa: F401
-    build_description,
-    compute_title,
-    create_issue,
-    register_legacy_db_lookup,
 )
 from .formatting import (  # noqa: F401
     _MONOSPACE,
@@ -44,8 +31,8 @@ from .issues import (  # noqa: F401
     _issue_data,
     account_can_browse,
     assignee_name,
+    create_issue,
     get_issue,
-    get_issue_activity,
     get_issue_snapshot,
     normalize_issue_key,
     search_issues,

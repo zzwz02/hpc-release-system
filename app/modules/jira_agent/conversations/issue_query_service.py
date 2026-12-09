@@ -7,6 +7,7 @@ import sqlite3
 import urllib.error
 from typing import TYPE_CHECKING
 
+from app.core import runtime_config
 from app.core.api.errors import ApiError, AuthzError, DomainValidationError
 from app.core.db.registries import open_jira_agent_db
 from app.core.db.sqlite import loads_json
@@ -16,6 +17,7 @@ from app.modules.jira_agent.conversations.domain.schema import result_state
 from app.modules.jira_agent.conversations.repo import conversation_repo, turn_repo
 from app.modules.jira_agent.shared import group_config, issue_access
 from app.modules.jira_agent.shared.domain import config as domain_config
+from app.modules.platform.public import jira_username_for_user
 
 if TYPE_CHECKING:
     from app.modules.jira_agent.conversations.runner.service import JiraAgentRunner
@@ -24,6 +26,16 @@ MAX_UPLOAD_FILES = 10
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_SEARCH_RESULTS = 50
 HANDLED_JQL_CHUNK = 100
+DEFAULT_OWNER_QA_REPORTER_GROUP = "dl.sw_qa"
+
+
+def owner_qa_reporter_group() -> str:
+    """Return the Jira reporter group whose bugs appear in the RM default search."""
+    return (
+        str(runtime_config.section("jira").get("AGENT_OWNER_QA_REPORTER_GROUP") or "").strip()
+        or DEFAULT_OWNER_QA_REPORTER_GROUP
+    )
+
 
 _SEARCH_ISSUE_FIELDS = (
     "key",
@@ -169,10 +181,10 @@ async def search_issues(user: dict, query: str) -> dict:
                 username=user["username"],
                 is_rm=True,
                 groups=group_config.load_groups(),
-                reporter_group=jira.owner_qa_reporter_group(),
+                reporter_group=owner_qa_reporter_group(),
             )
         else:
-            jql = domain_config.owner_issue_jql(jira.agent_username(user))
+            jql = domain_config.owner_issue_jql(jira_username_for_user(user))
         validate = not (
             mode == "mine" and issue_access.is_rm(user) and "assignee was in membersOf(" in jql
         )
@@ -220,7 +232,7 @@ async def list_handled_issues(user: dict) -> dict:
             if issue is None:
                 if is_rm or any(
                     conversation_repo.has_owner_history(conn, key, name)
-                    for name in {user["username"], jira.agent_username(user)}
+                    for name in {user["username"], jira_username_for_user(user)}
                 ):
                     missing.append(key)
                 continue

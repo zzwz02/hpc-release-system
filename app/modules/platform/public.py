@@ -34,6 +34,7 @@ from app.modules.platform.auth.router import router as auth_router
 from app.modules.platform.auth.service import (
     ensure_admin_user,
     ensure_default_users,
+    jira_username_for_user,
     verify_local_or_ldap_credentials,
 )
 from app.modules.platform.auth.token_service import authenticate as authenticate_api_token
@@ -101,6 +102,7 @@ __all__ = [
     "get_settings",
     "get_user",
     "has_capability",
+    "jira_username_for_user",
     "ldap_group_matches",
     "ldap_role_from_groups",
     "log_audit",

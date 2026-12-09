@@ -37,6 +37,7 @@ from app.modules.jira_agent.shared import (
 from app.modules.jira_agent.shared.domain import config as domain_config
 from app.modules.jira_agent.shared.domain import execution as domain_execution
 from app.modules.jira_agent.testing import execution as testing_execution
+from app.modules.platform.public import jira_username_for_user
 
 if TYPE_CHECKING:
     from app.modules.jira_agent.conversations.runner.service import JiraAgentRunner
@@ -771,12 +772,9 @@ async def cancel(user: dict, conversation_id: str, *, runner: JiraAgentRunner) -
         if not (
             issue_access.is_rm(user)
             or issue_access.same_user(user.get("username", ""), conversation["owner"])
+            or issue_access.same_user(jira_username_for_user(user), conversation["owner"])
         ):
-            # Also check mapped agent username
-            from app.integrations import jira
-
-            if not issue_access.same_user(jira.agent_username(user), conversation["owner"]):
-                raise AuthzError("只有对话 owner 或 RM 可以取消")
+            raise AuthzError("只有对话 owner 或 RM 可以取消")
         _check_not_recovering(conversation_id, runner)
         turn = turn_repo.active_turn(conn, conversation_id)
         if turn is None:
