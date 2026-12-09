@@ -36,6 +36,7 @@ describe("shared access control", () => {
     expect(can("SPD", "cicd.delivery.return")).toBe(true);
     expect(rolesForCapability("app.app_info.sync")).toEqual(["RM", "Owner"]);
     expect(rolesForCapability("notification.manage")).toEqual(["RM"]);
+    expect(rolesForCapability("llm.manage")).toEqual(["RM"]);
     expect(rolesForCapability("app.app_info.expand_qa_scope")).toEqual(["QA"]);
   });
 });

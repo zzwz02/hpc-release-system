@@ -14,11 +14,18 @@ from app.integrations import llm
 
 
 @pytest.fixture(autouse=True)
+def llm_config(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    cfg = {"BASE_URL": "http://local-llm/v1", "MODEL": "m", "API_KEY": "k"}
+    previous = llm._config_provider
+    llm.register_config_provider(lambda: dict(cfg))
+    yield cfg
+    llm.register_config_provider(previous)
+
+
+@pytest.fixture(autouse=True)
 def conf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "release_system.conf"
-    path.write_text(
-        "[llm]\nBASE_URL = http://local-llm/v1\nMODEL = m\nAPI_KEY = k\n", encoding="utf-8"
-    )
+    path.write_text("", encoding="utf-8")
     monkeypatch.setattr(settings, "runtime_conf_path", path)
     return path
 
@@ -101,25 +108,15 @@ def test_retries_without_stream_options_when_rejected(monkeypatch):
     assert stats[-1]["usage"] is None
 
 
-def test_config_comes_only_from_the_llm_section(
-    conf: Path, monkeypatch: pytest.MonkeyPatch
+def test_config_comes_only_from_platform_provider(
+    llm_config: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LLM_MODEL", "env-model")
     assert llm.require_config() == {"BASE_URL": "http://local-llm/v1", "API_KEY": "k", "MODEL": "m"}
 
-    conf.write_text("[llm]\nBASE_URL = http://local-llm/v1\n", encoding="utf-8")
-    with pytest.raises(llm.LLMConfigError, match=r"\[llm\] 中填写 BASE_URL 和 MODEL"):
+    llm_config["MODEL"] = ""
+    with pytest.raises(llm.LLMConfigError, match=r"平台配置 → 通用大模型.*BASE_URL 和 MODEL"):
         llm.require_config()
-
-
-def test_the_old_section_name_says_what_to_rename(conf: Path) -> None:
-    from app.core import runtime_config
-
-    conf.write_text(
-        "[qa_llm]\nQA_LLM_BASE_URL = http://local-llm/v1\nQA_LLM_MODEL = m\n", encoding="utf-8"
-    )
-    with pytest.raises(runtime_config.ConfigError, match=r"\[qa_llm\].*\[llm\]"):
-        llm.chat_json("s", "u")
 
 
 @pytest.mark.parametrize(
@@ -348,13 +345,12 @@ def test_cancel_token_runs_late_closers_at_once_and_forgets_released_ones() -> N
     ],
 )
 def test_llm_uses_shared_proxy_except_company_domains(
-    conf: Path, monkeypatch, base_url, via_proxy
+    conf: Path, llm_config: dict[str, str], monkeypatch, base_url, via_proxy
 ) -> None:
     proxy = "http://proxy.sha-dc01.metax-tech.com:1080"
     monkeypatch.setenv("HTTPS_PROXY", "http://unrelated-proxy.invalid:8888")
-    conf.write_text(
-        f"[llm]\nBASE_URL = {base_url}\nMODEL = m\n\n[proxy]\nURL = {proxy}\n", encoding="utf-8"
-    )
+    llm_config["BASE_URL"] = base_url
+    conf.write_text(f"[proxy]\nURL = {proxy}\n", encoding="utf-8")
     clients: list[dict] = []
 
     class FakeOpenAI:
@@ -372,15 +368,14 @@ def test_llm_uses_shared_proxy_except_company_domains(
 
 @pytest.mark.parametrize("base_url", ["https://api.example.com/v1", "https://api.deepseek.com"])
 def test_llm_connects_directly_without_a_proxy_section(conf: Path, base_url: str) -> None:
-    conf.write_text(f"[llm]\nBASE_URL = {base_url}\nMODEL = m\n", encoding="utf-8")
+    conf.write_text("", encoding="utf-8")
     assert llm.proxy_for(base_url) is None
 
 
 def test_deepseek_follows_runtime_proxy_changes(conf: Path) -> None:
-    prefix = "[llm]\nBASE_URL = https://api.deepseek.com\nMODEL = m\n\n[proxy]\n"
-    conf.write_text(prefix + "URL =\n", encoding="utf-8")
+    conf.write_text("[proxy]\nURL =\n", encoding="utf-8")
     assert llm.proxy_for("https://api.deepseek.com") is None
-    conf.write_text(prefix + "URL = http://business-proxy.test:1080\n", encoding="utf-8")
+    conf.write_text("[proxy]\nURL = http://business-proxy.test:1080\n", encoding="utf-8")
     assert llm.proxy_for("https://api.deepseek.com") == "http://business-proxy.test:1080"
 
 
@@ -468,3 +463,68 @@ def test_unsupported_image_error_is_not_retried_or_mistaken_for_stream_options(m
         with pytest.raises(llm.LLMCallError, match="HTTP 400") as error:
             llm.ask_json("s", "u", images=["data:image/png;base64,AA=="], attempts=3)
     assert error.value.status_code == 400 and len(calls) == 1
+
+
+def test_connection_uses_explicit_config_without_mutating_file_config(conf: Path) -> None:
+    seen: list[dict] = []
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            seen.append(kwargs)
+            self.chat = types.SimpleNamespace(
+                completions=types.SimpleNamespace(
+                    create=lambda **req: seen.append(req) or iter([_chunk(content='{"ok": true}')])
+                )
+            )
+
+        def close(self):
+            pass
+
+    with mock.patch.dict(sys.modules, {"openai": _openai_module(FakeOpenAI)}):
+        result = llm.test_connection(
+            base_url="https://probe.metax-tech.com/v1",
+            model="probe-model",
+            api_key="probe-key",
+        )
+    assert result["ok"] is True
+    assert result["model"] == "probe-model"
+    assert result["via_proxy"] is False
+    assert result["latency_ms"] >= 1
+    assert seen[0]["base_url"] == "https://probe.metax-tech.com/v1"
+    assert seen[0]["api_key"] == "probe-key"
+    assert seen[1]["model"] == "probe-model"
+
+
+def test_chat_json_uses_openai_timeout_for_sdk_v3_httpx2_compatibility() -> None:
+    """openai 3.x DefaultHttpxClient uses httpx2 and rejects raw httpx.Timeout."""
+    seen: list[object] = []
+
+    class FakeOpenAiTimeout:
+        def __init__(self, timeout: float, *, connect: float) -> None:
+            self.timeout = timeout
+            self.connect = connect
+
+    def fake_http_client(**kwargs):
+        assert isinstance(kwargs["timeout"], FakeOpenAiTimeout)
+        seen.append(kwargs["timeout"])
+        return kwargs
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            assert isinstance(kwargs["timeout"], FakeOpenAiTimeout)
+            self.chat = types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda **_: iter([_chunk(content="{}")]))
+            )
+
+        def close(self) -> None:
+            pass
+
+    fake_mod = types.SimpleNamespace(
+        OpenAI=FakeOpenAI,
+        DefaultHttpxClient=fake_http_client,
+        Timeout=FakeOpenAiTimeout,
+    )
+    with mock.patch.dict(sys.modules, {"openai": fake_mod}):
+        assert llm.chat_json("s", "u", timeout=20) == "{}"
+    assert len(seen) == 1
+    assert seen[0].connect == 10  # type: ignore[attr-defined]

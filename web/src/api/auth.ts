@@ -6,6 +6,7 @@
  */
 import { apiGet, apiPost } from "./http";
 import type { User, LdapStatusResponse } from "../types/common";
+import { setGerritConfig, type GerritConfig } from "../lib/git";
 
 // Re-export so legacy callers of `import { User } from "./auth"` still work.
 export type { User, LdapStatusResponse as LdapStatus };
@@ -26,8 +27,11 @@ export async function fetchLdapStatus(): Promise<LdapStatusResponse> {
  * as "not authenticated".
  */
 export async function fetchMe(): Promise<User> {
-  const data = await apiGet<{ user: User | null }>("/api/platform/auth/me");
+  const data = await apiGet<{ user: User | null; gerrit?: Partial<GerritConfig> }>(
+    "/api/platform/auth/me",
+  );
   if (!data.user) throw new Error("not authenticated");
+  if (data.gerrit) setGerritConfig(data.gerrit);
   return data.user;
 }
 

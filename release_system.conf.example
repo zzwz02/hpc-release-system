@@ -39,7 +39,7 @@ TIMEOUT = 10
 # ── JIRA ───────────────────────────────────────────────────────
 # CICD 派单建单，以及 JIRA agent 读取工单、下载附件、发布评论。
 # 派单建单的项目 SPD、Component SPD_CICD、issue 类型 Task / Sub-task 和两个 ETA 字段
-# 固定在代码里（app/integrations/jira/dispatch.py，对应 jira.metax-tech.com）。
+# 固定在代码里（app/modules/release_lifecycle/cicd/domain/jira_dispatch.py，对应 jira.metax-tech.com）。
 [jira]
 # 必填：地址与 token
 BASE_URL = https://jira.metax-tech.com
@@ -57,13 +57,6 @@ PARENT_ISSUE = SPD-1535
 # site_owner = jira_owner
 
 
-# ── 大模型（QA AI 分析、周报等所有调用大模型的功能共用） ─────────
-# OpenAI 兼容接口（通常以 /v1 结尾），需要 python -m pip install openai。
-# 只读这里，不读环境变量。API_KEY 可选。原来的 [qa_llm] 节改名为本节，键名去掉前缀。
-[llm]
-BASE_URL = http://10.x.x.x:8000/v1
-MODEL = your-model-name
-API_KEY = <api-key>
 
 
 # Release 构建准入使用账号页面创建的 API Token，无需单独配置密钥。
@@ -109,6 +102,16 @@ TIMEOUT_SECONDS = 10
 # 修改名称后用户需重新登录；本地登录、LDAP 登录、鉴权及退出均使用该名称。
 [auth]
 SESSION_COOKIE_NAME = hpc_session_release
+
+
+# ── Gerrit 仓库路径 ─────────────────────────────────────────────
+# 用于解析 App 的 Git 仓库路径、manifest 仓库地址及前端短路径展示。
+# 整节缺省时使用以下默认路径；填写该节时四项均须提供。
+[gerrit]
+SSH_BASE_URL = ssh://gerrit.metax-internal.com:29418
+HPC_PROJECT = PDE/HPC
+MANIFEST_PROJECT = manifest
+MANIFEST_BRANCH = master
 
 
 # ── HPC repo 构建固定 manifest 公开归档 ──────────────────────────
@@ -222,7 +225,7 @@ REPOSITORY_REF = refs/remotes/origin/main
 # TURN_TIMEOUT_SECONDS = 1800
 # 网站测试并发默认 1，可用 JIRA_TESTING_MAX_CONCURRENT 调整；仍受分析组并发限制。
 
-# 公共 HTTP/HTTPS 代理，服务按需接入；目前钉钉通知和 [llm] 使用（BASE_URL 在 metax-tech.com、metax-internal.com 及其子域名时直连），其他服务不自动切换。
+# 公共 HTTP/HTTPS 代理，服务按需接入；目前钉钉通知和通用大模型使用（BASE_URL 在 metax-tech.com、metax-internal.com 及其子域名时直连），其他服务不自动切换。
 # URL 留空或省略时，使用此配置的服务直连，不读取环境代理变量。
 [proxy]
 URL = http://proxy.sha-dc01.metax-tech.com:1080

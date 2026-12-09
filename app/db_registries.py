@@ -52,6 +52,12 @@ MAIN_MIGRATIONS = (
         apply=init_db,
         checksum_source="main_db_baseline_v1",
     ),
+    MigrationStep(
+        version=2,
+        name="platform_llm_settings",
+        apply=platform_schema.apply_v2_llm_settings,
+        checksum_source="main_db_platform_llm_settings_v2",
+    ),
 )
 
 JIRA_AGENT_MIGRATIONS = (

@@ -1116,11 +1116,15 @@ def test_upload_analyze_view_and_export_flow(
     site: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     conf = tmp_path / "release_system.conf"
-    conf.write_text(
-        "[jira]\nBASE_URL = http://jira\nTOKEN = t\n[llm]\nBASE_URL = http://llm/v1\nMODEL = m\n",
-        encoding="utf-8",
-    )
+    conf.write_text("[jira]\nBASE_URL = http://jira\nTOKEN = t\n", encoding="utf-8")
     monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    assert (
+        site.post(
+            "/api/platform/llm/save",
+            json={"base_url": "http://llm/v1", "model": "m"},
+        ).status_code
+        == 200
+    )
     from app.integrations import llm
 
     monkeypatch.setattr(
@@ -1286,11 +1290,15 @@ def test_a_running_analysis_can_be_stopped(
     import threading
 
     conf = tmp_path / "release_system.conf"
-    conf.write_text(
-        "[jira]\nBASE_URL = http://jira\nTOKEN = t\n[llm]\nBASE_URL = http://llm/v1\nMODEL = m\n",
-        encoding="utf-8",
-    )
+    conf.write_text("[jira]\nBASE_URL = http://jira\nTOKEN = t\n", encoding="utf-8")
     monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    assert (
+        site.post(
+            "/api/platform/llm/save",
+            json={"base_url": "http://llm/v1", "model": "m"},
+        ).status_code
+        == 200
+    )
     from app.integrations import llm
 
     entered = threading.Event()

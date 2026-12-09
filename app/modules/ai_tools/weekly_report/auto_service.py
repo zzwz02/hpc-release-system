@@ -159,7 +159,9 @@ def generate(
         attempts=1,
     )
     if probe.get("ok") is not True:
-        raise ValueError("模型连接检查未返回预期结果，请检查 [llm] 的模型服务配置")
+        raise ValueError(
+            "模型连接检查未返回预期结果，请检查「平台配置 → 通用大模型」的模型服务配置"
+        )
     reader = Reader(cancel)
     issues, epics, members = reader.collect(opts, progress)
     warnings = reader.warnings

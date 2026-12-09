@@ -25,12 +25,8 @@ import { confirmDialog } from "../../lib/confirm";
 import { CICD_REPO_TYPE_DEFAULT, CICD_REPO_TYPE_OPTIONS } from "../../lib/domainMetadata";
 import { normalizeTimeoutText } from "./helpers";
 import {
-  GERRIT_HPC_BASE,
-  GERRIT_HPC_PROJECT,
-  GERRIT_MANIFEST_BRANCH,
-  GERRIT_MANIFEST_PROJECT,
-  GERRIT_MANIFEST_REPO_URL,
   formatCicdRepoPath,
+  useGerritConfig,
 } from "../../lib/git";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
@@ -51,8 +47,9 @@ export function RepoPathInput({
   onChange: (value: string) => void;
   testId?: string;
 }) {
+  const gerrit = useGerritConfig();
   const isRepoType = repoType === "repo";
-  const prefix = isRepoType ? GERRIT_MANIFEST_REPO_URL : `${GERRIT_HPC_BASE}/`;
+  const prefix = isRepoType ? gerrit.manifest_repo_url : `${gerrit.hpc_base}/`;
   return (
     <div className="repo-input-group">
       <span className="repo-input-prefix">{prefix}</span>
@@ -112,6 +109,7 @@ export function AppCicdPane({
   app, signedUpCycles, canEdit, pendingRequests, historyRequests, onSubmitted, onDirtyChange,
 }: AppCicdPaneProps) {
   const { user } = useAuth();
+  const gerrit = useGerritConfig();
   const queryClient = useQueryClient();
   const [editMode, setEditMode] = React.useState(false);
   const [form, setForm] = React.useState<ConfigForm>(() => formFromApp(app));
@@ -304,7 +302,7 @@ export function AppCicdPane({
                 <select className="select" value={form.cicd_repo_type}
                   onChange={(e) => {
                     patch("cicd_repo_type", e.target.value);
-                    if (e.target.value === "repo") patch("git_branch", GERRIT_MANIFEST_BRANCH);
+                    if (e.target.value === "repo") patch("git_branch", gerrit.manifest_branch);
                   }}
                   disabled={disabled} data-testid="field-cicd-repo-type">
                   {CICD_REPO_TYPE_OPTIONS.map((value) => <option key={value} value={value}>{value}</option>)}
@@ -314,7 +312,7 @@ export function AppCicdPane({
                 <RepoPathInput repoType={form.cicd_repo_type} value={form.git_url}
                   onChange={(value) => patch("git_url", value)} disabled={disabled} testId="field-cicd-git-url" />
                 <span className="field-help">
-                  git 类型只填 {GERRIT_HPC_PROJECT} 后路径；repo 类型只填 {GERRIT_MANIFEST_PROJECT} 内 XML 路径。
+                  git 类型只填 {gerrit.hpc_project} 后路径；repo 类型只填 {gerrit.manifest_project} 内 XML 路径。
                 </span>
                 {repoError && <span className="field-error" aria-live="polite">{repoError}</span>}
               </label>

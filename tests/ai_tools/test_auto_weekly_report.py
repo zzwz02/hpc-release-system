@@ -304,15 +304,23 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "db_path", tmp_path / "main.db")
     conf = tmp_path / "runtime.conf"
     conf.write_text(
-        "[jira]\nBASE_URL=https://jira.test\nTOKEN=test-token\n[llm]\nBASE_URL=http://llm.test/v1\nMODEL=test-model\n",
+        "[jira]\nBASE_URL=https://jira.test\nTOKEN=test-token\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(settings, "runtime_conf_path", conf)
     current = {"username": "rm", "role": "RM"}
     app = create_app()
     app.dependency_overrides[require_login] = lambda: current.copy()
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/platform/llm/save",
+            json={"base_url": "http://llm.test/v1", "model": "test-model"},
+        ).status_code
+        == 200
+    )
     registry = app.state.context.auto_weekly_report_jobs
-    return TestClient(app), current, registry
+    return client, current, registry
 
 
 @pytest.mark.parametrize("role", ALL_ROLES)
@@ -421,11 +429,14 @@ def test_cancellation_duplicate_start_and_failed_generation_preserve_history(sit
 
 def test_missing_llm_configuration_visible_before_start(site, monkeypatch, tmp_path):
     client, _, _ = site
-    config = tmp_path / "jira-only.conf"
-    config.write_text("[jira]\nBASE_URL=https://jira.test\nTOKEN=test-token\n")
-    monkeypatch.setattr(settings, "runtime_conf_path", config)
+    conn = connect(settings.db_path)
+    try:
+        conn.execute("DELETE FROM llm_settings")
+        conn.commit()
+    finally:
+        conn.close()
     response = client.post("/api/weekly-report/auto/generate", json=OPTS)
-    assert response.status_code == 400 and "[llm]" in response.json()["error"]
+    assert response.status_code == 400 and "平台配置 → 通用大模型" in response.json()["error"]
     assert client.get("/api/weekly-report/auto/jobs").json()["jobs"] == []
 
 
@@ -736,3 +747,28 @@ def test_parallel_sources_failure_cancels_sibling_calls_without_cancelling_paren
             progress=lambda _: None,
         )
     assert len(stopped) == service.LLM_WORKERS - 1 and not parent.cancelled
+
+
+def test_unexpected_exception_reports_stage_and_logs_masked_traceback(site, monkeypatch, caplog):
+    client, _, registry = site
+
+    def boom(_conn, _opts, *, progress, **_kwargs):
+        progress("正在查询 JIRA 工单")
+        raise TypeError("unexpected header Bearer secret-token-value-12345")
+
+    monkeypatch.setattr(service, "generate", boom)
+    with caplog.at_level("ERROR", logger="app.modules.ai_tools.weekly_report.auto_jobs"):
+        job_id = client.post("/api/weekly-report/auto/generate", json=OPTS).json()["id"]
+        finished = wait(registry, job_id)
+
+    assert finished["status"] == "failed"
+    expected_msg = f"在「正在查询 JIRA 工单」阶段失败（TypeError），任务编号 {job_id}"
+    assert finished["error"] == expected_msg
+    assert finished["message"] == expected_msg
+    assert "secret-token-value-12345" not in finished["error"]
+
+    records = [r.getMessage() for r in caplog.records if job_id in r.getMessage()]
+    assert len(records) == 1
+    assert "正在查询 JIRA 工单" in records[0]
+    assert "TypeError: unexpected header Bearer [已打码]" in records[0]
+    assert "secret-token-value-12345" not in records[0]

@@ -23,6 +23,7 @@ from app.core.context import AppContext
 from app.core.db.registries import open_main_db
 from app.core.identity import register_manifest_transport
 from app.db_registries import register_all_db_connectors
+from app.integrations import llm as llm_integration
 from app.integrations import xwiki as xwiki_integration
 from app.integrations.read_session import current_session
 from app.modules.ai_tools import public as ai_tools_public
@@ -208,6 +209,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     register_manifest_transport(current_session, _fetch_gerrit_files)
+    llm_integration.register_config_provider(platform_public.load_llm_runtime_config)
     app = FastAPI(title="HPC App 发布系统", lifespan=_lifespan)
     app.state.context = _build_app_context(app)
 

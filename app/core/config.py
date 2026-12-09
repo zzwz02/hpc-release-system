@@ -2,42 +2,21 @@
 
 from __future__ import annotations
 
-import json
+import os
 from pathlib import Path
 
+from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Project root: three levels up from this file (app/core/config.py -> core -> app -> project/)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROJECT_ROOT = PROJECT_ROOT
-_INTEGRATIONS_PATH = PROJECT_ROOT / "shared" / "integrations.json"
 
-
-def _load_gerrit_defaults() -> tuple[str, str, str, str]:
-    """Load the Gerrit defaults shared by the backend and React frontend."""
-    raw = json.loads(_INTEGRATIONS_PATH.read_text(encoding="utf-8"))
-    try:
-        gerrit = raw["gerrit"]
-        ssh_base_url = str(gerrit["ssh_base_url"]).strip().rstrip("/")
-        hpc_project = str(gerrit["hpc_project"]).strip().strip("/")
-        manifest_project = str(gerrit["manifest_project"]).strip().strip("/")
-        manifest_branch = str(gerrit["manifest_branch"]).strip()
-    except (KeyError, TypeError) as exc:
-        raise RuntimeError(
-            "shared/integrations.json must define gerrit ssh_base_url, "
-            "hpc_project, manifest_project, and manifest_branch"
-        ) from exc
-    if not ssh_base_url or not hpc_project or not manifest_project or not manifest_branch:
-        raise RuntimeError("shared Gerrit configuration values must be non-empty")
-    return ssh_base_url, hpc_project, manifest_project, manifest_branch
-
-
-(
-    DEFAULT_GERRIT_SSH_BASE_URL,
-    DEFAULT_GERRIT_HPC_PROJECT,
-    DEFAULT_GERRIT_MANIFEST_PROJECT,
-    DEFAULT_GERRIT_MANIFEST_BRANCH,
-) = _load_gerrit_defaults()
+# Fallback Gerrit repository defaults used when release_system.conf omits [gerrit].
+DEFAULT_GERRIT_SSH_BASE_URL = "ssh://gerrit.metax-internal.com:29418"
+DEFAULT_GERRIT_HPC_PROJECT = "PDE/HPC"
+DEFAULT_GERRIT_MANIFEST_PROJECT = "manifest"
+DEFAULT_GERRIT_MANIFEST_BRANCH = "master"
 
 
 class Settings(BaseSettings):
@@ -83,9 +62,10 @@ class Settings(BaseSettings):
     jira_learning_repo_root: Path = PROJECT_ROOT.parent / "jira_agent_skill"
 
     # --- Gerrit -----------------------------------------------------------------
-    # One deploy-time override for the Gerrit SSH origin. Project paths come
-    # from shared/integrations.json, which is also consumed by the frontend.
-    gerrit_ssh_base_url: str = DEFAULT_GERRIT_SSH_BASE_URL
+    # Configured in release_system.conf [gerrit]; GERRIT_SSH_BASE_URL in env/.env
+    # remains supported as a fallback override when [gerrit] is omitted.
+    gerrit_ssh_base_url_env: str = Field(default="", validation_alias="GERRIT_SSH_BASE_URL")
+    _gerrit_ssh_base_url_override: str | None = PrivateAttr(default=None)
 
     # --- app_info sync ----------------------------------------------------------
     # Initial app_info fetch when a new App's CICD request takes effect.
@@ -96,17 +76,62 @@ class Settings(BaseSettings):
     hpcbox_bin: str = "/usr/bin/hpcbox"
     hpcbox_timeout_seconds: int = 120
 
+    def _gerrit_runtime_values(self) -> dict[str, str] | None:
+        from app.core import runtime_config
+
+        return runtime_config.gerrit_config()
+
+    def _resolved_gerrit_ssh_base_url(self) -> str:
+        runtime = self._gerrit_runtime_values()
+        if runtime is not None:
+            return runtime["ssh_base_url"].rstrip("/")
+        env_override = (
+            os.environ.get("GERRIT_SSH_BASE_URL", "").strip()
+            or self.gerrit_ssh_base_url_env.strip()
+        )
+        if env_override:
+            return env_override.rstrip("/")
+        return DEFAULT_GERRIT_SSH_BASE_URL.rstrip("/")
+
+    @property
+    def gerrit_ssh_base_url(self) -> str:
+        if self._gerrit_ssh_base_url_override is not None:
+            return self._gerrit_ssh_base_url_override.strip().rstrip("/")
+        return self._resolved_gerrit_ssh_base_url()
+
+    @gerrit_ssh_base_url.setter
+    def gerrit_ssh_base_url(self, value: str) -> None:
+        cleaned = value.strip().rstrip("/")
+        if cleaned == self._resolved_gerrit_ssh_base_url():
+            self._gerrit_ssh_base_url_override = None
+        else:
+            self._gerrit_ssh_base_url_override = cleaned
+
     @property
     def gerrit_hpc_project(self) -> str:
-        return DEFAULT_GERRIT_HPC_PROJECT
+        runtime = self._gerrit_runtime_values()
+        return runtime["hpc_project"] if runtime is not None else DEFAULT_GERRIT_HPC_PROJECT
 
     @property
     def gerrit_manifest_project(self) -> str:
-        return DEFAULT_GERRIT_MANIFEST_PROJECT
+        runtime = self._gerrit_runtime_values()
+        return (
+            runtime["manifest_project"] if runtime is not None else DEFAULT_GERRIT_MANIFEST_PROJECT
+        )
 
     @property
     def gerrit_manifest_branch(self) -> str:
-        return DEFAULT_GERRIT_MANIFEST_BRANCH
+        runtime = self._gerrit_runtime_values()
+        return runtime["manifest_branch"] if runtime is not None else DEFAULT_GERRIT_MANIFEST_BRANCH
+
+    def gerrit_config(self) -> dict[str, str]:
+        """Return effective public Gerrit path configuration for backend & frontend."""
+        return {
+            "ssh_base_url": self.gerrit_ssh_base_url,
+            "hpc_project": self.gerrit_hpc_project,
+            "manifest_project": self.gerrit_manifest_project,
+            "manifest_branch": self.gerrit_manifest_branch,
+        }
 
     @property
     def gerrit_hpc_base_url(self) -> str:

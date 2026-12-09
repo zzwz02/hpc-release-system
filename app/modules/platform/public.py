@@ -49,6 +49,8 @@ from app.modules.platform.deps import (
     require_roles,
     require_tab_access,
 )
+from app.modules.platform.llm.router import router as llm_router
+from app.modules.platform.llm.service import load_runtime_config as load_llm_runtime_config
 from app.modules.platform.notifications.poller import (
     POLLED_KINDS,
     REPLACER_NOTIFICATION_KIND,
@@ -75,6 +77,7 @@ def get_routers() -> tuple[APIRouter, ...]:
         auth_router,
         tokens_router,
         notifications_router,
+        llm_router,
         wiki_router,
         admin_router,
     )
@@ -105,6 +108,7 @@ __all__ = [
     "jira_username_for_user",
     "ldap_group_matches",
     "ldap_role_from_groups",
+    "load_llm_runtime_config",
     "log_audit",
     "notify_kind_enabled",
     "qa_audit_logs_by_app",

@@ -31,24 +31,14 @@ _JIRA_KEY_MAP = {
     "JIRA_ASSIGNEE": "ASSIGNEE",
     "JIRA_PARENT_ISSUE": "PARENT_ISSUE",
 }
-_LLM_KEY_MAP = {
-    "LLM_BASE_URL": "BASE_URL",
-    "LLM_MODEL": "MODEL",
-    "LLM_API_KEY": "API_KEY",
-    "QA_LLM_BASE_URL": "BASE_URL",
-    "QA_LLM_MODEL": "MODEL",
-    "QA_LLM_API_KEY": "API_KEY",
-}
 _CICD_JENKINS_KEY_MAP = {
     "JENKINS_URL": "BASE_URL",
 }
-
-
-def _strip_ini_val(rest: str) -> str:
-    raw = rest.split("=", 1)[1].strip() if "=" in rest else ""
-    if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
-        return raw[1:-1].strip()
-    return raw
+_DEPRECATED_SECTIONS = {
+    "dingtalk": "平台配置 → 通知设置",
+    "llm": "平台配置 → 通用大模型",
+    "qa_llm": "平台配置 → 通用大模型",
+}
 
 
 def migrate_ini_text(raw_text: str) -> tuple[str, list[str]]:
@@ -61,63 +51,14 @@ def migrate_ini_text(raw_text: str) -> tuple[str, list[str]]:
         (m := _SECTION_RE.match(line)) and m.group(1).strip() in {"jenkins:pde", "jenkins_pde"}
         for line in lines
     )
-    has_llm = any((m := _SECTION_RE.match(line)) and m.group(1).strip() == "llm" for line in lines)
-
-    # Pre-scan [qa_llm] entries when both [llm] and [qa_llm] exist so we can merge cleanly.
-    qa_llm_entries: list[tuple[str, str, str]] = []
-    if has_llm:
-        scan_sec: str | None = None
-        for line in lines:
-            sec_match = _SECTION_RE.match(line)
-            if sec_match:
-                scan_sec = sec_match.group(1).strip()
-                continue
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("#", ";")) or scan_sec != "qa_llm":
-                continue
-            kv_match = _KEY_VAL_RE.match(line.rstrip("\r\n"))
-            if kv_match:
-                _, raw_k, rest = kv_match.groups()
-                norm_k = _LLM_KEY_MAP.get(raw_k, raw_k)
-                qa_llm_entries.append((norm_k, rest, _strip_ini_val(rest)))
-
-    qa_llm_nonempty: dict[str, str] = {}
-    for norm_k, rest, val in qa_llm_entries:
-        if val and norm_k not in qa_llm_nonempty:
-            qa_llm_nonempty[norm_k] = rest
 
     current_section: str | None = None
-    seen_llm_keys: set[str] = set()
-    llm_flushed = False
-    qa_llm_merged_noticed = False
     extracted_jenkins_pde: list[str] = []
-    dingtalk_noticed = False
-
-    def _flush_missing_qa_llm() -> None:
-        nonlocal llm_flushed
-        if llm_flushed or not (has_llm and qa_llm_entries):
-            return
-        llm_flushed = True
-        trailing_blanks: list[str] = []
-        while out_lines and not out_lines[-1].strip():
-            trailing_blanks.append(out_lines.pop())
-        for norm_k, rest, val in qa_llm_entries:
-            if norm_k in seen_llm_keys:
-                continue
-            chosen_rest = (
-                qa_llm_nonempty.get(norm_k, rest) if val or norm_k in qa_llm_nonempty else rest
-            )
-            seen_llm_keys.add(norm_k)
-            if out_lines and not out_lines[-1].endswith("\n"):
-                out_lines[-1] = out_lines[-1] + "\n"
-            out_lines.append(f"{norm_k}{chosen_rest}\n")
-        out_lines.extend(reversed(trailing_blanks))
+    deprecated_noticed: set[str] = set()
 
     for line in lines:
         sec_match = _SECTION_RE.match(line)
         if sec_match:
-            if current_section == "llm":
-                _flush_missing_qa_llm()
             sec_name = sec_match.group(1).strip()
             current_section = sec_name
             if sec_name.startswith("jenkins_"):
@@ -128,41 +69,24 @@ def migrate_ini_text(raw_text: str) -> tuple[str, list[str]]:
                 changes.append(f"重命名节 [{sec_name}] -> [{new_sec}]")
                 current_section = new_sec
                 continue
-            if sec_name == "qa_llm":
-                if has_llm:
-                    if not qa_llm_merged_noticed:
-                        changes.append("合并 [qa_llm] 键到 [llm]")
-                        qa_llm_merged_noticed = True
-                    continue
-                line_ending = "\n" if line.endswith("\n") else ""
-                out_lines.append(f"[llm]{line_ending}")
-                changes.append("重命名节 [qa_llm] -> [llm]")
-                current_section = "llm"
-                continue
-            if sec_name == "dingtalk":
-                if not dingtalk_noticed:
-                    out_lines.append(
-                        "# [已废弃] 原 [dingtalk] 节已迁移至「平台配置 → 通知设置」管理\n"
-                    )
-                    dingtalk_noticed = True
+            if sec_name in _DEPRECATED_SECTIONS:
+                target_ui = _DEPRECATED_SECTIONS[sec_name]
+                if sec_name not in deprecated_noticed:
+                    out_lines.append(f"# [已废弃] 原 [{sec_name}] 节已迁移至「{target_ui}」管理\n")
+                    deprecated_noticed.add(sec_name)
                 out_lines.append(f"# {line}")
-                changes.append("注释已废弃的 [dingtalk] 节（请改在「平台配置 → 通知设置」管理）")
+                changes.append(f"注释已废弃的 [{sec_name}] 节（请改在「{target_ui}」管理）")
                 continue
             out_lines.append(line)
             continue
 
         stripped = line.strip()
         if not stripped or stripped.startswith(("#", ";")):
-            if current_section == "qa_llm" and has_llm and not stripped:
-                continue
             out_lines.append(line)
             continue
 
-        if current_section == "dingtalk":
+        if current_section in _DEPRECATED_SECTIONS:
             out_lines.append(f"# {line}")
-            continue
-
-        if current_section == "qa_llm" and has_llm:
             continue
 
         body = line.rstrip("\r\n")
@@ -178,17 +102,6 @@ def migrate_ini_text(raw_text: str) -> tuple[str, list[str]]:
             out_lines.append(f"{indent}{new_key}{rest}{line_ending}")
             changes.append(f"[jira] {key} -> {new_key}")
             continue
-        if current_section == "llm":
-            new_key = _LLM_KEY_MAP.get(key, key)
-            seen_llm_keys.add(new_key)
-            val = _strip_ini_val(rest)
-            if not val and new_key in qa_llm_nonempty:
-                rest = qa_llm_nonempty[new_key]
-                changes.append(f"[llm] 使用 [qa_llm] 填充空键 {new_key}")
-            elif new_key != key:
-                changes.append(f"[llm] {key} -> {new_key}")
-            out_lines.append(f"{indent}{new_key}{rest}{line_ending}")
-            continue
         if current_section == "cicd_agent" and key.startswith("JENKINS_"):
             new_key = _CICD_JENKINS_KEY_MAP.get(key, key[len("JENKINS_") :])
             if not has_jenkins_pde:
@@ -199,9 +112,6 @@ def migrate_ini_text(raw_text: str) -> tuple[str, list[str]]:
             continue
 
         out_lines.append(line)
-
-    if current_section == "llm":
-        _flush_missing_qa_llm()
 
     if extracted_jenkins_pde:
         if out_lines and not out_lines[-1].endswith("\n"):

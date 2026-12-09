@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.core import runtime_config
+from app.core.config import settings
 from app.core.security.http_guards import clear_session_cookie, set_session_cookie
 from app.modules.platform.auth import service
 from app.modules.platform.deps import get_db, get_session_token
@@ -29,7 +30,8 @@ def get_me(
                     "username": user["username"],
                     "role": user["role"],
                     "display_name": user.get("display_name", ""),
-                }
+                },
+                "gerrit": settings.gerrit_config(),
             }
         )
     return JSONResponse({"user": None})

@@ -28,7 +28,7 @@ def main():
             APP_INFO_SYNC_ENABLED="false",
         )
         (folder / "site.conf").write_text(
-            "[jira]\nBASE_URL=https://fixture-jira.test\nTOKEN=fixture\n[llm]\nBASE_URL=http://fixture-llm.test/v1\nMODEL=fixture-model\n"
+            "[jira]\nBASE_URL=https://fixture-jira.test\nTOKEN=fixture\n"
         )
         import datetime as dt
 
@@ -49,6 +49,11 @@ def main():
                 "INSERT INTO users(username,password_hash,role,display_name) VALUES (?,?,?,?)",
                 (username, hash_password("test-password"), role, username),
             )
+        conn.execute(
+            "INSERT OR REPLACE INTO llm_settings "
+            "(id, base_url, model, api_key, updated_at, updated_by) "
+            "VALUES (1, 'http://fixture-llm.test/v1', 'fixture-model', '', '', 'weekly_rm')"
+        )
         conn.commit()
         conn.close()
 

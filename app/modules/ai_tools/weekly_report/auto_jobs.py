@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
+import traceback
 from typing import Any
 
 from app.core.api.errors import ApiError, DomainValidationError
@@ -16,6 +18,8 @@ from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report import auto_service as service
 from app.modules.ai_tools.weekly_report.domain import auto_weekly_report as rules
 from app.modules.platform.public import log_audit
+
+logger = logging.getLogger(__name__)
 
 JOB_TTL_SECONDS = 3600
 MAX_RUNNING_JOBS = 2
@@ -166,6 +170,7 @@ class AutoWeeklyReportRegistry:
             with self.lock:
                 if job["cancel"].cancelled:
                     raise llm.LLMCancelled("自动周报已中止")
+                job["message"] = "保存自动周报"
                 report = {
                     **job["options"],
                     **result,
@@ -206,11 +211,19 @@ class AutoWeeklyReportRegistry:
                         finished_at=time.time(),
                     )
                 else:
-                    message = (
-                        rules.mask(str(exc))
-                        if isinstance(exc, (ValueError, RuntimeError))
-                        else f"生成失败（{type(exc).__name__}），请重试或检查 JIRA 连接"
-                    )
+                    if isinstance(exc, (ValueError, RuntimeError)):
+                        message = rules.mask(str(exc))
+                    else:
+                        error_type = type(exc).__name__
+                        stage = job["message"]
+                        logger.error(
+                            "Auto weekly report job %s failed at %r (%s)\n%s",
+                            job["id"],
+                            stage,
+                            error_type,
+                            rules.mask("".join(traceback.format_exception(exc)).rstrip()),
+                        )
+                        message = f"在「{stage}」阶段失败（{error_type}），任务编号 {job['id']}"
                     job.update(
                         status="failed",
                         error=message,

@@ -29,7 +29,7 @@ def test_sections_keep_key_case_and_missing_file_is_empty(conf: Path) -> None:
     )
 
     assert runtime_config.section("jira") == {"BASE_URL": "http://jira/", "TOKEN": "a=b%c"}
-    assert runtime_config.section("llm") == {}
+    assert runtime_config.section("xwiki") == {}
 
 
 def test_agent_groups_are_collected_by_prefix(conf: Path) -> None:
@@ -144,7 +144,7 @@ def test_example_file_parses_into_every_section(monkeypatch: pytest.MonkeyPatch)
     assert ldap.current_ldap_config()["uri"].startswith(("ldap://", "ldaps://"))
     assert runtime_config.section("jira")["BASE_URL"]
     assert runtime_config.session_cookie_name() == "hpc_session_release"
-    assert runtime_config.section("llm")["MODEL"]
+    assert not runtime_config.has_section("llm")
     assert cicd_agent._agent_timeout_seconds() == 90
     jenkins = runtime_config.section("jenkins:pde")
     assert jenkins["BASE_URL"].startswith("https://")
@@ -157,6 +157,12 @@ def test_example_file_parses_into_every_section(monkeypatch: pytest.MonkeyPatch)
     assert cicd_jenkins["API_TOKEN"] == ""
     assert int(cicd_jenkins["TIMEOUT_SECONDS"]) > 0
     assert not any(key.startswith("JENKINS_") for key in runtime_config.section("cicd_agent"))
+    assert runtime_config.gerrit_config() == {
+        "ssh_base_url": "ssh://gerrit.metax-internal.com:29418",
+        "hpc_project": "PDE/HPC",
+        "manifest_project": "manifest",
+        "manifest_branch": "master",
+    }
     assert runtime_config.section("hpc_manifest_archive")["BASE_URL"].startswith("https://")
     [group] = domain.groups_from_sections(runtime_config.agent_group_sections()).values()
     assert (group.name, group.max_concurrent, group.components) == ("HPC", 2, ("PDE_HPC",))
@@ -207,19 +213,6 @@ def test_learning_timeout_requires_explicit_valid_configuration(conf: Path, time
         jira_learning.load_groups()
 
 
-def test_llm_reads_only_the_file(conf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.integrations import llm
-
-    conf.write_text("[llm]\nBASE_URL = http://file/v1\nMODEL = file-model\n", encoding="utf-8")
-    monkeypatch.setenv("LLM_MODEL", "env-model")
-
-    assert llm.llm_settings() == {
-        "BASE_URL": "http://file/v1",
-        "API_KEY": "",
-        "MODEL": "file-model",
-    }
-
-
 @pytest.mark.parametrize(
     ("content", "hint"),
     [
@@ -227,10 +220,13 @@ def test_llm_reads_only_the_file(conf: Path, monkeypatch: pytest.MonkeyPatch) ->
             "[jira]\nJIRA_BASE_URL = http://jira\nJIRA_TOKEN = tok\n",
             r"\[jira\].*JIRA_BASE_URL.*BASE_URL",
         ),
-        ("[qa_llm]\nQA_LLM_BASE_URL = http://llm/v1\nQA_LLM_MODEL = m\n", r"\[qa_llm\].*\[llm\]"),
         (
-            "[llm]\nLLM_BASE_URL = http://llm/v1\nLLM_MODEL = m\n",
-            r"\[llm\].*LLM_BASE_URL.*BASE_URL",
+            "[qa_llm]\nQA_LLM_BASE_URL = http://llm/v1\nQA_LLM_MODEL = m\n",
+            r"\[qa_llm\].*平台配置 → 通用大模型",
+        ),
+        (
+            "[llm]\nBASE_URL = http://llm/v1\nMODEL = m\n",
+            r"\[llm\].*平台配置 → 通用大模型",
         ),
         ("[jenkins_pde]\nBASE_URL = https://ci.example\n", r"\[jenkins_pde\].*\[jenkins:pde\]"),
         (
@@ -253,3 +249,10 @@ def test_site_public_base_url_builds_comment_links(conf: Path) -> None:
 
     conf.write_text("[site]\nPUBLIC_BASE_URL = http://site/\n", encoding="utf-8")
     assert jira_agent_runner.conversation_url("c1") == "http://site/jira-agent?conversation=c1"
+
+
+def test_gerrit_section_requires_all_four_keys_when_present(conf: Path) -> None:
+    assert runtime_config.gerrit_config() is None
+    conf.write_text("[gerrit]\nSSH_BASE_URL = ssh://gerrit.example.com:29418\n", encoding="utf-8")
+    with pytest.raises(runtime_config.ConfigError, match=r"\[gerrit\] 缺少 HPC_PROJECT"):
+        runtime_config.gerrit_config()

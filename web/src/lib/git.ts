@@ -1,20 +1,96 @@
-import sharedIntegrations from "../../../shared/integrations.json" with { type: "json" };
+import { useSyncExternalStore } from "react";
 
-const gerrit = sharedIntegrations.gerrit;
-const configuredSshBaseUrl = __GERRIT_SSH_BASE_URL__.trim();
-export const GERRIT_SSH_BASE_URL = (configuredSshBaseUrl || gerrit.ssh_base_url).replace(/\/+$/, "");
-export const GERRIT_HPC_PROJECT = gerrit.hpc_project.replace(/^\/+|\/+$/g, "");
-export const GERRIT_MANIFEST_PROJECT = gerrit.manifest_project.replace(/^\/+|\/+$/g, "");
-export const GERRIT_MANIFEST_BRANCH = gerrit.manifest_branch.trim();
-export const GERRIT_HPC_BASE = `${GERRIT_SSH_BASE_URL}/${GERRIT_HPC_PROJECT}`;
-export const GERRIT_MANIFEST_REPO_URL = `${GERRIT_HPC_BASE}/${GERRIT_MANIFEST_PROJECT}`;
-
-if (!GERRIT_SSH_BASE_URL || !GERRIT_HPC_PROJECT || !GERRIT_MANIFEST_PROJECT || !GERRIT_MANIFEST_BRANCH) {
-  throw new Error("Shared Gerrit configuration values must be non-empty");
+export interface GerritConfig {
+  ssh_base_url: string;
+  hpc_project: string;
+  manifest_project: string;
+  manifest_branch: string;
 }
 
-const GERRIT_PATH_MARKER = `/${GERRIT_HPC_PROJECT}/`;
-const MANIFEST_PATH_PREFIX = `${GERRIT_MANIFEST_PROJECT}/`;
+export interface ResolvedGerritConfig extends GerritConfig {
+  hpc_base: string;
+  manifest_repo_url: string;
+}
+
+const DEFAULT_GERRIT_CONFIG: GerritConfig = {
+  ssh_base_url: "ssh://gerrit.local:29418",
+  hpc_project: "PDE/HPC",
+  manifest_project: "manifest",
+  manifest_branch: "master",
+};
+
+function resolveConfig(input: Partial<GerritConfig> | null | undefined): ResolvedGerritConfig {
+  const ssh_base_url = (input?.ssh_base_url ?? DEFAULT_GERRIT_CONFIG.ssh_base_url)
+    .trim()
+    .replace(/\/+$/, "");
+  const hpc_project = (input?.hpc_project ?? DEFAULT_GERRIT_CONFIG.hpc_project)
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  const manifest_project = (input?.manifest_project ?? DEFAULT_GERRIT_CONFIG.manifest_project)
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  const manifest_branch = (input?.manifest_branch ?? DEFAULT_GERRIT_CONFIG.manifest_branch).trim();
+  if (!ssh_base_url || !hpc_project || !manifest_project || !manifest_branch) {
+    throw new Error("Gerrit configuration values must be non-empty");
+  }
+  const hpc_base = `${ssh_base_url}/${hpc_project}`;
+  const manifest_repo_url = `${hpc_base}/${manifest_project}`;
+  return {
+    ssh_base_url,
+    hpc_project,
+    manifest_project,
+    manifest_branch,
+    hpc_base,
+    manifest_repo_url,
+  };
+}
+
+let currentConfig: ResolvedGerritConfig = resolveConfig(DEFAULT_GERRIT_CONFIG);
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getGerritConfig(): ResolvedGerritConfig {
+  return currentConfig;
+}
+
+export function setGerritConfig(config: Partial<GerritConfig> | null | undefined): ResolvedGerritConfig {
+  if (!config) return currentConfig;
+  const next = resolveConfig({ ...currentConfig, ...config });
+  if (
+    next.ssh_base_url === currentConfig.ssh_base_url &&
+    next.hpc_project === currentConfig.hpc_project &&
+    next.manifest_project === currentConfig.manifest_project &&
+    next.manifest_branch === currentConfig.manifest_branch
+  ) {
+    return currentConfig;
+  }
+  currentConfig = next;
+  listeners.forEach((listener) => listener());
+  return currentConfig;
+}
+
+export function resetGerritConfig(): void {
+  currentConfig = resolveConfig(DEFAULT_GERRIT_CONFIG);
+  listeners.forEach((listener) => listener());
+}
+
+export function useGerritConfig(): ResolvedGerritConfig {
+  return useSyncExternalStore(subscribe, getGerritConfig, getGerritConfig);
+}
+
+// Initial default exports for non-reactive helpers and unit tests.
+export const GERRIT_SSH_BASE_URL = currentConfig.ssh_base_url;
+export const GERRIT_HPC_PROJECT = currentConfig.hpc_project;
+export const GERRIT_MANIFEST_PROJECT = currentConfig.manifest_project;
+export const GERRIT_MANIFEST_BRANCH = currentConfig.manifest_branch;
+export const GERRIT_HPC_BASE = currentConfig.hpc_base;
+export const GERRIT_MANIFEST_REPO_URL = currentConfig.manifest_repo_url;
 
 function stripKnownPrefix(value: string, prefix: string): string | null {
   if (value === prefix) return "";
@@ -30,9 +106,10 @@ function stripLeadingSlash(value: string): string {
 export function formatGerritUrl(url: string | null | undefined): string {
   const value = (url ?? "").trim();
   if (!value) return "";
-  const index = value.indexOf(GERRIT_PATH_MARKER);
+  const marker = `/${currentConfig.hpc_project}/`;
+  const index = value.indexOf(marker);
   if (index < 0) return value;
-  return value.slice(index + GERRIT_PATH_MARKER.length) || value;
+  return value.slice(index + marker.length) || value;
 }
 
 export function formatCicdRepoPath(
@@ -42,15 +119,16 @@ export function formatCicdRepoPath(
   const value = (url ?? "").trim();
   if (!value) return "";
 
-  const manifestRelative = stripKnownPrefix(value, GERRIT_MANIFEST_REPO_URL);
+  const manifestRelative = stripKnownPrefix(value, currentConfig.manifest_repo_url);
   if (manifestRelative !== null) return stripLeadingSlash(manifestRelative);
 
   const hpcPath = formatGerritUrl(value);
+  const manifestPrefix = `${currentConfig.manifest_project}/`;
   if (
     (repoType === "repo" || hpcPath.endsWith(".xml")) &&
-    hpcPath.startsWith(MANIFEST_PATH_PREFIX)
+    hpcPath.startsWith(manifestPrefix)
   ) {
-    return hpcPath.slice(MANIFEST_PATH_PREFIX.length);
+    return hpcPath.slice(manifestPrefix.length);
   }
   return hpcPath;
 }

@@ -59,7 +59,8 @@
     "cicd.delivery.redispatch": ["RM"],
     "cicd.delivery.apply_returned": ["RM"],
     "cicd.delivery.reject_returned": ["RM"],
-    "notification.manage": ["RM"]
+    "notification.manage": ["RM"],
+    "llm.manage": ["RM"]
   },
   "ldap_group_grants": {
     "mcp.jenkins.pde": ["dl.pde_*"],

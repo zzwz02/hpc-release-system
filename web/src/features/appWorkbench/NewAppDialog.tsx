@@ -14,15 +14,14 @@ import {
   docTargetMetadata,
 } from "../../lib/domainMetadata";
 import {
-  GERRIT_HPC_PROJECT,
-  GERRIT_MANIFEST_BRANCH,
-  GERRIT_MANIFEST_PROJECT,
   formatGerritUrl,
+  useGerritConfig,
 } from "../../lib/git";
 import { BuildImageLabel, RepoPathInput } from "./AppCicdPane";
 import { normalizeTimeoutText } from "./helpers";
 
 export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; onSubmitted: () => void }) {
+  const gerrit = useGerritConfig();
   const [officialName, setOfficialName] = React.useState("");
   const [docTarget, setDocTarget] = React.useState("");
   const [appType, setAppType] = React.useState("");
@@ -37,7 +36,7 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
   const [error, setError] = React.useState("");
 
   const isRepo = repoType === "repo";
-  const effectiveBranch = isRepo ? GERRIT_MANIFEST_BRANCH : branch.trim();
+  const effectiveBranch = isRepo ? gerrit.manifest_branch : branch.trim();
   const missing = !officialName.trim() ? "官方名称"
     : !docTarget ? "类型（HPC/AI4Sci）"
     : !appType ? "APP 类型"
@@ -137,12 +136,12 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
                 disabled={disabled} testId="new-app-repo-name" />
               <span className="hint">
                 {isRepo
-                  ? `repo 类型只填写 ${GERRIT_MANIFEST_PROJECT} 仓库内的 XML 路径；分支固定为 ${GERRIT_MANIFEST_BRANCH}。`
-                  : `git 类型只填写 ${GERRIT_HPC_PROJECT} 后的短路径。`}
+                  ? `repo 类型只填写 ${gerrit.manifest_project} 仓库内的 XML 路径；分支固定为 ${gerrit.manifest_branch}。`
+                  : `git 类型只填写 ${gerrit.hpc_project} 后的短路径。`}
               </span>
             </label>
             <label>分支 <span className="required" />
-              <input className="input" value={isRepo ? GERRIT_MANIFEST_BRANCH : branch} disabled={isRepo || disabled}
+              <input className="input" value={isRepo ? gerrit.manifest_branch : branch} disabled={isRepo || disabled}
                 onChange={(e) => { setBranch(e.target.value); resetPreview(); }} data-testid="new-app-branch" />
             </label>
             <label><BuildImageLabel />

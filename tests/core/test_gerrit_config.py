@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import configparser
 import json
 from pathlib import Path
+
+import pytest
 
 from app.core import identity
 from app.core.config import (
@@ -12,12 +15,21 @@ from app.core.config import (
 from app.integrations.gerrit import gerrit_remote_url
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SHARED_CONFIG_PATH = PROJECT_ROOT / "shared" / "integrations.json"
+EXAMPLE_CONF_PATH = PROJECT_ROOT / "release_system.conf.example"
 PATH_CONTRACT_PATH = PROJECT_ROOT / "tests" / "contracts" / "gerrit_paths.json"
 
 
-def _shared_gerrit() -> dict[str, str]:
-    return json.loads(SHARED_CONFIG_PATH.read_text(encoding="utf-8"))["gerrit"]
+def _example_gerrit() -> dict[str, str]:
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str  # type: ignore[assignment]
+    parser.read(EXAMPLE_CONF_PATH, encoding="utf-8")
+    sec = parser["gerrit"]
+    return {
+        "ssh_base_url": sec["SSH_BASE_URL"].strip().rstrip("/"),
+        "hpc_project": sec["HPC_PROJECT"].strip().strip("/"),
+        "manifest_project": sec["MANIFEST_PROJECT"].strip().strip("/"),
+        "manifest_branch": sec["MANIFEST_BRANCH"].strip(),
+    }
 
 
 def _expand_contract_value(value: str) -> str:
@@ -32,12 +44,12 @@ def _expand_contract_value(value: str) -> str:
     return value
 
 
-def test_backend_gerrit_urls_are_derived_from_shared_config():
-    shared = _shared_gerrit()
-    ssh_base = shared["ssh_base_url"].rstrip("/")
-    hpc_project = shared["hpc_project"].strip("/")
-    manifest_project = shared["manifest_project"].strip("/")
-    manifest_branch = shared["manifest_branch"].strip()
+def test_backend_gerrit_urls_match_example_conf_defaults():
+    example = _example_gerrit()
+    ssh_base = example["ssh_base_url"]
+    hpc_project = example["hpc_project"]
+    manifest_project = example["manifest_project"]
+    manifest_branch = example["manifest_branch"]
     configured_ssh_base = settings.gerrit_ssh_base_url
     hpc_base = f"{configured_ssh_base}/{hpc_project}"
 
@@ -51,6 +63,37 @@ def test_backend_gerrit_urls_are_derived_from_shared_config():
     assert identity.RESOLVED_REPO_BASE == hpc_base
     assert identity.MANIFEST_REPO_URL == settings.manifest_repo_url
     assert identity.MANIFEST_BRANCH == settings.gerrit_manifest_branch == manifest_branch
+
+
+def test_runtime_conf_gerrit_section_overrides_urls_dynamically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    conf = tmp_path / "release_system.conf"
+    conf.write_text(
+        "[gerrit]\n"
+        "SSH_BASE_URL = ssh://custom-gerrit.example.test:29418/\n"
+        "HPC_PROJECT = /TEAM/HPC/\n"
+        "MANIFEST_PROJECT = /manifests/\n"
+        "MANIFEST_BRANCH = main\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    identity.clear_manifest_cache()
+
+    assert settings.gerrit_config() == {
+        "ssh_base_url": "ssh://custom-gerrit.example.test:29418",
+        "hpc_project": "TEAM/HPC",
+        "manifest_project": "manifests",
+        "manifest_branch": "main",
+    }
+    assert (
+        gerrit_remote_url("hpc_demo") == "ssh://custom-gerrit.example.test:29418/TEAM/HPC/hpc_demo"
+    )
+    assert (
+        identity.normalize_git_url("hpc_demo")
+        == "ssh://custom-gerrit.example.test:29418/TEAM/HPC/hpc_demo"
+    )
+    assert settings.manifest_repo_url == "ssh://custom-gerrit.example.test:29418/TEAM/HPC/manifests"
 
 
 def test_one_base_url_override_updates_gerrit_fetch_and_identity(monkeypatch):
@@ -109,20 +152,20 @@ def test_offline_report_reuses_authoritative_identity_implementation():
     assert report_script.resolve_manifest_url is identity.resolve_manifest_url
 
 
-def test_runtime_sources_do_not_duplicate_shared_gerrit_base_url():
-    """Changing the shared default must not require editing another runtime file."""
-    ssh_base = _shared_gerrit()["ssh_base_url"]
+def test_runtime_sources_do_not_duplicate_gerrit_base_url():
+    """Fallback Gerrit SSH origin must appear only in app/core/config.py."""
+    ssh_base = _example_gerrit()["ssh_base_url"]
     source_roots = (
         PROJECT_ROOT / "app",
         PROJECT_ROOT / "web" / "src",
         PROJECT_ROOT / "tools",
         PROJECT_ROOT / "test_data",
     )
-    duplicates = []
+    occurrences = []
     for root in source_roots:
         for path in root.rglob("*"):
             if path.suffix not in {".py", ".ts", ".tsx", ".js"}:
                 continue
             if ssh_base in path.read_text(encoding="utf-8"):
-                duplicates.append(str(path.relative_to(PROJECT_ROOT)))
-    assert duplicates == []
+                occurrences.append(str(path.relative_to(PROJECT_ROOT)))
+    assert occurrences == ["app/core/config.py"]

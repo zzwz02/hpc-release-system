@@ -158,9 +158,9 @@ AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCod
 
 自动周报由 RM 选择 JIRA 组（默认 `pde_hpc`）、统计起止时间和周五的报告日期后发起。默认窗口为上周五 12:00 至本周六 00:00，周六前终点取当前时间，均按北京时间；单次最多 31 天。服务端使用 `[jira]` 查询本组相关工单、分页补齐评论和变更、沿 parent 补 Epic、读取 PHS Epic 与关联单，跳过只有排序等非实质变化的工单。窗口终点不含；终点之后编辑过的评论无法还原历史正文，跳过并在交付说明提示。没有实质更新时不生成空周报。
 
-自动周报的模型调用全部经过统一 `llm.ask_json()`，每次现读 `release_system.conf` 的 `[llm]`，不依赖 Codex app-server 或本地令牌文件。流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考已内置于 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
+自动周报的模型调用全部经过统一 `llm.ask_json()`，读取网页「平台配置 → 通用大模型」配置，不依赖 Codex app-server 或本地令牌文件。流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考已内置于 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
 
-窗口内的附件在内存中读取：PDF、docx/pptx/xlsx、文本和图片，每件最多 10 MB，每任务最多下载 100 MB；PDF 最多 80 页、Excel 最多 2000 行/60 列，Office 解压内容受预算限制。图片每单最多最近 6 张，使用同一 `[llm]` 模型读取，需要该模型支持图片输入。单张识别最多 30 秒、仅尝试一次；首次超时、拒绝或格式错误后，本次任务停用后续图片识别，继续处理文本，逐件记录未识别附件。超预算、不支持、扫描 PDF 没有文本、图片识别失败等情况会写进交付说明，不猜测附件内容。资料过长会分段提炼；提炼总量超过预算时明确失败，要求缩小统计范围。
+窗口内的附件在内存中读取：PDF、docx/pptx/xlsx、文本和图片，每件最多 10 MB，每任务最多下载 100 MB；PDF 最多 80 页、Excel 最多 2000 行/60 列，Office 解压内容受预算限制。图片每单最多最近 6 张，使用同一通用大模型读取，需要该模型支持图片输入。单张识别最多 30 秒、仅尝试一次；首次超时、拒绝或格式错误后，本次任务停用后续图片识别，继续处理文本，逐件记录未识别附件。超预算、不支持、扫描 PDF 没有文本、图片识别失败等情况会写进交付说明，不猜测附件内容。资料过长会分段提炼；提炼总量超过预算时明确失败，要求缩小统计范围。
 
 生成前先进行一次最多 15 秒的文本模型连接检查，失败即停止，不先拉取全部 JIRA。统一 LLM 层关闭 SDK 隐式重试，连接等待最多 10 秒，外部模型地址（包括 DeepSeek）按 `[proxy]` 配置连接，有配置则走代理，留空或省略则直连；单次调用另有总时限（流式心跳不能无限延长），确定的 400/401/403/404/422 不自动重试。任务在后台运行，通过 NDJSON 流显示阶段、工单号、附件文件名和 LLM 用量；刷新或离开后可重新接续，可中止。按报告日期所在的 ISO 周每周只保留一份（报告日期固定为该周周五，不按 JIRA 组另建副本），同周不允许同时生成。重复生成全部成功后，在同一事务中覆盖该周正文、交付说明、来源与用量，保留记录 ID 并递增 revision。失败或中止不保存任何未完成周报，也不改动该周已有结果；其他周历史记录保留。RM 可编辑正文/交付说明，保存有 revision 冲突校验；下一期参考保存后的正文。RM、Owner 可看历史与下载 `周报_<周五>_简洁版.md`（含交付说明），生成、编辑、中止需要现有 `weekly-report.run` 能力。JIRA 全程只读，不定时运行或自动发送。
 
@@ -188,7 +188,7 @@ RM 每周上传 PDE HPC Project Plan 周报（.xlsx，每人一页，A 列日期
 - 网站对 JIRA 只读（GET issue），不评论、不改单，也不自动通知任何人。
 - RM 和 Owner 能看各周结果；上传、分析和成员管理需要 `weekly-report.run` 能力（RM）。
 
-实现入口：[weekly_report.py](app/modules/ai_tools/weekly_report/domain/weekly_report.py)（解析、日期规则、问题判定）、[prompts.py](app/modules/ai_tools/weekly_report/domain/prompts.py)（两个 prompt）、[check_service.py](app/modules/ai_tools/weekly_report/check_service.py)（一次检查、入库、导出）、[jobs.py](app/modules/ai_tools/weekly_report/jobs.py)（上传缓存与后台作业）、[WeeklyReportPage.tsx](web/src/features/weeklyReport/WeeklyReportPage.tsx)。没有单独的配置节：JIRA 用 `[jira]`，大模型用 `[llm]`；JIRA 更新窗口默认 192 小时，在上传周报后的分析窗口里可改。
+实现入口：[weekly_report.py](app/modules/ai_tools/weekly_report/domain/weekly_report.py)（解析、日期规则、问题判定）、[prompts.py](app/modules/ai_tools/weekly_report/domain/prompts.py)（两个 prompt）、[check_service.py](app/modules/ai_tools/weekly_report/check_service.py)（一次检查、入库、导出）、[jobs.py](app/modules/ai_tools/weekly_report/jobs.py)（上传缓存与后台作业）、[WeeklyReportPage.tsx](web/src/features/weeklyReport/WeeklyReportPage.tsx)。没有单独的配置节：JIRA 用 `[jira]`，通用大模型在网页「平台配置 → 通用大模型」配置；JIRA 更新窗口默认 192 小时，在上传周报后的分析窗口里可改。
 
 ## MCP（AI助手 → MCP）
 
@@ -319,7 +319,7 @@ app/modules/jira_agent/        conversations、learning、testing、skills、sha
 app/modules/ai_tools/          mcp、weekly_report（含 public.py 与 schema/）
 app/resources/                 MCP 安装脚本/技能、JIRA 测试用例包、自动周报参考规则
 web/src/                       React 页面、HTTP 客户端、查询缓存与 UI 状态
-shared/                        跨前后端权限、词表和 Gerrit 路径
+shared/                        跨前后端权限与稳定业务词表
 deploy/jira-agent/             JIRA agent 服务器 B 的启动脚本与 HPC 知识包
 deploy/jira-evaluation/        测试初评 skill，随网站一起部署
 tests/                         按 architecture/core/platform/release_lifecycle/cicd_agent/jira_agent/ai_tools/harnesses 分层组织
@@ -328,7 +328,7 @@ tests/                         按 architecture/core/platform/release_lifecycle/
 
 - 权限：`shared/access_control.json` → Python [permissions.py](app/modules/platform/auth/permissions.py) / React `lib/accessControl.ts`。
 - 稳定词表和字段描述：`shared/domain_metadata.json` → 后端 [shared_metadata.py](app/core/shared_metadata.py) 及前端对应 lib。
-- Gerrit 路径：`shared/integrations.json` → [config.py](app/core/config.py) / 前端 `lib/git.ts`；浏览器只取得它所需的非敏感配置。
+- Gerrit 路径：`release_system.conf` 的 `[gerrit]` 节 → [config.py](app/core/config.py)，登录后由 `/api/platform/auth/me` 运行时下发给前端 `lib/git.ts`（无需重新构建前端）。
 - 运行时服务配置：`release_system.conf` → [runtime_config.py](app/core/runtime_config.py)，每次使用时现读；严格校验规范化节与键。
 - 时间：新写入为 [timeutil.py](app/core/timeutil.py) 的北京时间无时区字符串；**旧库仍可能有 UTC ISO 数据**，不能对全部值统一加 8 小时。
 
@@ -366,13 +366,14 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 ## 集成配置
 
-LDAP、JIRA、大模型、CICD Agent、Jenkins、Wiki、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[auth]`、`[ldap]`、`[jira]`、`[jira_agent_users]`、`[llm]`、`[cicd_agent]`、`[jenkins:pde]`、`[jenkins:cicd]`、`[xwiki]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_executor:<组名>:<后端>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。其中：
+LDAP、JIRA、CICD Agent、Jenkins、Wiki、Gerrit 路径、网站对外地址和各组 JIRA 数字员工的配置统一放在根目录 `release_system.conf`（已 gitignore），分为 `[auth]`、`[ldap]`、`[jira]`、`[jira_agent_users]`、`[cicd_agent]`、`[jenkins:pde]`、`[jenkins:cicd]`、`[xwiki]`、`[gerrit]`、`[hpc_manifest_archive]`、`[proxy]`、`[site]`、`[jira_agent:<组名>]`、`[jira_executor:<组名>:<后端>]`、`[jira_learning:<组名>]`、`[jira_evaluation:<组名>]` 几节。其中：
 
 - `[jira]` 使用无前缀键：`BASE_URL`、`TOKEN`、`ASSIGNEE`、`PARENT_ISSUE`、`AGENT_OWNER_QA_REPORTER_GROUP`。
-- `[llm]` 使用无前缀键：`BASE_URL`、`MODEL`、`API_KEY`（供 QA AI 分析和周报等所有功能共用，经 [llm.py](app/integrations/llm.py) 的 `ask_json()` 调用）。
+- `[gerrit]` 配置 Gerrit SSH 地址与项目路径：`SSH_BASE_URL`、`HPC_PROJECT`、`MANIFEST_PROJECT`、`MANIFEST_BRANCH`。
 - `[jenkins:pde]` 与 `[jenkins:cicd]` 替代旧 `[jenkins_pde]` / `[jenkins_cicd]`。
+- 通用大模型（QA AI 分析、周报等经 [llm.py](app/integrations/llm.py) `ask_json()` 调用）和钉钉机器人统一在网页「平台配置」页面管理，不再写入 `release_system.conf`。
 
-旧节名/旧前缀键（`[jenkins_pde]`、`[jenkins_cicd]`、`[qa_llm]`、`JIRA_*`、`LLM_*`、`[cicd_agent] JENKINS_*`）会被严格校验拒绝并抛出指明新键名的 `ConfigError`。升级或检查配置请运行 [tools/migrate_runtime_conf.py](tools/migrate_runtime_conf.py)（`--check` 只读校验；`--write` 生成 `.bak` 后规范化写入）。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取。
+旧节名/旧前缀键（`[jenkins_pde]`、`[jenkins_cicd]`、`[llm]`、`[qa_llm]`、`[dingtalk]`、`JIRA_*`、`[cicd_agent] JENKINS_*`）会被严格校验拒绝并抛出指明迁移方式的 `ConfigError`。升级或检查配置请运行 [tools/migrate_runtime_conf.py](tools/migrate_runtime_conf.py)（`--check` 只读校验；`--write` 生成 `.bak` 后规范化写入）。复制 `release_system.conf.example` 起步，各键含义与必填规则见其中注释。配置在每次使用时现读，修改后即时生效。旧的 `ldap.conf` / `jira.conf` / `qa_llm.env` / `jira_agent.conf` 已不再读取。
 
 同一域名/IP 部署多个网站时，可增加 `[auth] SESSION_COOKIE_NAME` 隔离登录会话，例如 8011 使用 `hpc_session_8011`、8013 使用 `hpc_session_8013`。浏览器 Cookie 不按端口隔离；不同站点必须配置不同名称。本地登录、LDAP 登录、身份读取、受保护接口和退出统一使用该配置，且不回退读取或清除旧名称。缺少整个 `[auth]` 节时保持历史 `hpc_session` 行为；一旦配置该节，名称必填。修改名称后需重新登录，不影响已提交任务。
 
@@ -386,7 +387,7 @@ Codex 可用 `MODEL_PROVIDER` 和 `MODEL` 设置本站新对话的默认服务�
 | --- | --- |
 | `DB_PATH` / `ADMIN_PASSWORD_FILE` | 主业务库与 Admin 初始口令文件 |
 | `RUNTIME_CONF_PATH` | 上述统一配置文件路径，默认根目录 `release_system.conf` |
-| `GERRIT_SSH_BASE_URL` | 覆盖共享的 Gerrit SSH origin；前端格式化也使用它时需重新构建 |
+| `GERRIT_SSH_BASE_URL` | 当 `release_system.conf` 未配置 `[gerrit]` 时，覆盖默认 Gerrit SSH origin |
 | `ASSISTANT_DATABASE_URL` | 助手会话库；当前仅支持 `sqlite:///` URL |
 | `ASSISTANT_HISTORY_LIMIT` / `ASSISTANT_SUMMARY_*` | 助手上下文窗口及滚动摘要配置 |
 | `JIRA_AGENT_DATABASE_URL` / `JIRA_AGENT_DATA_DIR` | JIRA agent 独立库与文件目录 |
@@ -433,7 +434,7 @@ README 负责产品、使用入口和运行方式；技能负责开发约束，`
 
 ## 钉钉通知
 
-每种通知各用一个钉钉机器人，由 RM 在「右上角齿轮 → 平台配置 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型包括 JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总、版本截止日期提醒和白牌关键字替换规则变更提醒。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和大模型（`[llm]`）使用，其他服务不自动切换；`[llm] BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时大模型直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
+每种通知各用一个钉钉机器人，由 RM 在「右上角齿轮 → 平台配置 → 通知设置」页面逐项填写 `ACCESS_TOKEN`、加签 `SECRET` 和要 @ 的钉钉用户 ID，并可发送测试消息；保存后密钥只显示掩码，未配置或未启用的通知类型不发送。机器人须启用加签安全设置。通知类型包括 JIRA agent 轮次结束、Jenkins 失败数超阈值、测试范围扩大申请、范围扩大审批结果、app_info 同步失败汇总、版本截止日期提醒和白牌关键字替换规则变更提醒。`[proxy]` 的 `URL` 配置公共 HTTP/HTTPS 代理（例如 `http://proxy.sha-dc01.metax-tech.com:1080`），服务按需接入，目前钉钉和通用大模型使用，其他服务不自动切换；通用大模型 `BASE_URL` 是 `metax-tech.com`、`metax-internal.com` 或其子域名时直连，不走代理；修改后下次发送或调用生效；留空或省略则直连，不读取环境代理变量。
 
 - JIRA agent 每分钟检查完成、失败或意外中断的轮次，用工单号、本轮发起人的姓名和网页结论/操作标记发送一句话；姓名读取网站用户资料，缺失时回退显示该轮发起人的域账号。失败和意外中断附上简短原因（如 cybersecurity、model capacity、codex disconnected），未分类错误提示查看对话详情；交付不完整时明确提示，不报成功。主动取消不通知。首次启用只接收启用后结束的轮次，之后停机期间漏发的轮次会补发，每轮通知一次。
 - Jenkins 在北京时间每天 10:00–20:00 的整点（包含 10:00 和 20:00，其他时段不查询、不告警）查询一次网页同源的 `/api/v1/failures/summary`，按责任组聚合，北京时间开始/结束日期均为当天，不附加用户筛选。所有 Code Owner 总错误数 **>20**、DevOps（SPD）总错误数 **>30** 时发送一条包含两项数量的通知；当天发送成功后不再发送，次日重新计算。首次启动不立即补查，等待下一个整点；允许时段内整点启动则立即查询。

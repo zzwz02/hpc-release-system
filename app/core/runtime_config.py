@@ -1,7 +1,7 @@
 """Runtime service configuration — one sectioned INI file, release_system.conf.
 
-Sections: [auth] [ldap] [jira] [jira_agent_users] [llm] [cicd_agent]
-[jenkins:<site>] [xwiki] [hpc_manifest_archive] [proxy] [site] and per-group
+Sections: [auth] [ldap] [jira] [jira_agent_users] [cicd_agent]
+[jenkins:<site>] [xwiki] [gerrit] [hpc_manifest_archive] [proxy] [site] and per-group
 [jira_agent:<group>], [jira_executor:<group>:<backend>],
 [jira_learning:<group>], [jira_evaluation:<group>].
 
@@ -162,6 +162,27 @@ def proxy_url() -> str | None:
     return proxy
 
 
+def gerrit_config() -> dict[str, str] | None:
+    """Read optional [gerrit] repository path overrides; None when section is absent."""
+    parser = _read()
+    if not parser.has_section("gerrit"):
+        return None
+    values = _values(parser, "gerrit")
+    for key in ("SSH_BASE_URL", "HPC_PROJECT", "MANIFEST_PROJECT", "MANIFEST_BRANCH"):
+        required("gerrit", values, key)
+    try:
+        cfg = GerritSectionConfig.model_validate(values)
+    except ValidationError as exc:
+        messages = [str(err.get("msg", "")) for err in exc.errors()]
+        raise ConfigError("release_system.conf [gerrit] 配置无效：" + "；".join(messages)) from exc
+    return {
+        "ssh_base_url": cfg.SSH_BASE_URL,
+        "hpc_project": cfg.HPC_PROJECT,
+        "manifest_project": cfg.MANIFEST_PROJECT,
+        "manifest_branch": cfg.MANIFEST_BRANCH,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Normalized declarative schema & legacy configuration detection (§4.4)
 # ---------------------------------------------------------------------------
@@ -172,14 +193,6 @@ _LEGACY_JIRA_KEYS = (
     "JIRA_AGENT_OWNER_QA_REPORTER_GROUP",
     "JIRA_ASSIGNEE",
     "JIRA_PARENT_ISSUE",
-)
-_LEGACY_LLM_KEYS = (
-    "LLM_BASE_URL",
-    "LLM_MODEL",
-    "LLM_API_KEY",
-    "QA_LLM_BASE_URL",
-    "QA_LLM_MODEL",
-    "QA_LLM_API_KEY",
 )
 _EXECUTOR_KEYS = {
     "CODEX_WS_URL",
@@ -225,6 +238,21 @@ def _valid_ws_url(value: str) -> bool:
             and not any(c.isspace() for c in value)
             and not parsed.username
             and not parsed.password
+            and not parsed.fragment
+            and (parsed.port is None or 0 < parsed.port <= 65535)
+        )
+    except ValueError:
+        return False
+
+
+def _valid_gerrit_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return (
+            parsed.scheme in {"ssh", "http", "https"}
+            and bool(parsed.hostname)
+            and not any(c.isspace() for c in value)
+            and not parsed.query
             and not parsed.fragment
             and (parsed.port is None or 0 < parsed.port <= 65535)
         )
@@ -311,26 +339,6 @@ class JiraSectionConfig(_StrictSectionModel):
         return value
 
 
-class LlmSectionConfig(_StrictSectionModel):
-    BASE_URL: str
-    MODEL: str
-    API_KEY: str = ""
-
-    @field_validator("BASE_URL")
-    @classmethod
-    def _check_base_url(cls, value: str) -> str:
-        if not value or not _valid_http_url(value):
-            raise ValueError("[llm] BASE_URL 必须是有效的 HTTP/HTTPS 地址")
-        return value
-
-    @field_validator("MODEL")
-    @classmethod
-    def _check_model(cls, value: str) -> str:
-        if not value:
-            raise ValueError("[llm] 缺少 MODEL")
-        return value
-
-
 class CicdAgentSectionConfig(_StrictSectionModel):
     BASE_URL: str
     TIMEOUT_SECONDS: int
@@ -398,6 +406,36 @@ class XwikiSectionConfig(_StrictSectionModel):
         if not 1 <= value <= 60:
             raise ValueError("[xwiki] TIMEOUT_SECONDS 必须在 1 至 60 秒之间")
         return value
+
+
+class GerritSectionConfig(_StrictSectionModel):
+    SSH_BASE_URL: str
+    HPC_PROJECT: str
+    MANIFEST_PROJECT: str
+    MANIFEST_BRANCH: str
+
+    @field_validator("SSH_BASE_URL")
+    @classmethod
+    def _check_ssh_base_url(cls, value: str) -> str:
+        if not value or not _valid_gerrit_url(value):
+            raise ValueError("[gerrit] SSH_BASE_URL 必须是有效的 ssh:// 或 HTTP/HTTPS 地址")
+        return value.rstrip("/")
+
+    @field_validator("HPC_PROJECT", "MANIFEST_PROJECT")
+    @classmethod
+    def _check_project(cls, value: str) -> str:
+        cleaned = value.strip().strip("/")
+        if not cleaned:
+            raise ValueError("[gerrit] 项目路径不能为空")
+        return cleaned
+
+    @field_validator("MANIFEST_BRANCH")
+    @classmethod
+    def _check_branch(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("[gerrit] MANIFEST_BRANCH 不能为空")
+        return cleaned
 
 
 class ManifestArchiveSectionConfig(_StrictSectionModel):
@@ -633,10 +671,10 @@ class NormalizedRuntimeConfig(BaseModel):
     ldap: LdapSectionConfig | None = None
     jira: JiraSectionConfig | None = None
     jira_agent_users: dict[str, str] = Field(default_factory=dict)
-    llm: LlmSectionConfig | None = None
     cicd_agent: CicdAgentSectionConfig | None = None
     jenkins: dict[str, JenkinsSiteSectionConfig] = Field(default_factory=dict)
     xwiki: XwikiSectionConfig | None = None
+    gerrit: GerritSectionConfig | None = None
     hpc_manifest_archive: ManifestArchiveSectionConfig | None = None
     site: SiteSectionConfig | None = None
     proxy: ProxySectionConfig | None = None
@@ -665,19 +703,12 @@ def detect_legacy_config_issues(parser: configparser.ConfigParser) -> list[str]:
                 "（改为 BASE_URL、TOKEN 等），可用 python tools/migrate_runtime_conf.py --"
                 "write 自动迁移"
             )
-    if parser.has_section("qa_llm"):
-        issues.append(
-            "检测到旧版节 [qa_llm]：请重命名为 [llm] 并将键名改为 BASE_URL / MODEL / API_KEY"
-            "（可用 python tools/migrate_runtime_conf.py --write 自动迁移）"
-        )
-    if parser.has_section("llm"):
-        llm_vals = _values(parser, "llm")
-        legacy_llm = [k for k in _LEGACY_LLM_KEYS if k in llm_vals]
-        if legacy_llm:
+    for legacy_llm_sec in ("llm", "qa_llm"):
+        if parser.has_section(legacy_llm_sec):
             issues.append(
-                f"检测到旧版 [llm] 键名 {', '.join(legacy_llm)}：请去掉 LLM_ 前缀"
-                "（改为 BASE_URL、MODEL、API_KEY），可用 python tools/migrate_runtime_conf."
-                "py --write 自动迁移"
+                f"检测到已废弃的 [{legacy_llm_sec}] 节：通用大模型已由「平台配置 → 通用大模型」"
+                "管理，请删除或注释该节"
+                "（可用 python tools/migrate_runtime_conf.py --write 自动处理）"
             )
     if parser.has_section("cicd_agent"):
         agent_vals = _values(parser, "cicd_agent")
@@ -733,9 +764,9 @@ def validate_normalized(path_or_text: str | Path) -> NormalizedRuntimeConfig:
             "ldap",
             "jira",
             "jira_agent_users",
-            "llm",
             "cicd_agent",
             "xwiki",
+            "gerrit",
             "hpc_manifest_archive",
             "site",
             "proxy",

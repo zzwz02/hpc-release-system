@@ -5,7 +5,8 @@ goes through ask_json(): one OpenAI-compatible endpoint, streamed, the reply
 parsed as one JSON object, a failed or unparseable reply asked again.
 Callers run it from a worker thread; it blocks.
 
-Reads the [llm] section of release_system.conf at call time:
+Reads settings from the registered runtime config provider (Platform Config UI
+in SQLite) at call time:
 
   BASE_URL  OpenAI-compatible endpoint, e.g. http://10.x.x.x:8000/v1
   MODEL     model name passed in the payload
@@ -28,13 +29,22 @@ from urllib.parse import urlsplit
 
 from app.core import runtime_config
 
-SECTION = "llm"
 LLM_CONFIG_KEYS = ("BASE_URL", "API_KEY", "MODEL")
 # Endpoints on these domains (or their subdomains) bypass the [proxy] URL.
 DIRECT_DOMAINS = ("metax-tech.com", "metax-internal.com")
 # Rough characters per token for mixed Chinese / English / table text; the
 # server's own count replaces the estimate once a call reports usage.
 SENT_CHARS_PER_TOKEN = 3
+
+_config_provider: Callable[[], dict[str, str] | None] | None = None
+
+
+def register_config_provider(
+    provider: Callable[[], dict[str, str] | None] | None,
+) -> None:
+    """Register an optional runtime LLM settings provider (e.g. Platform Config DB)."""
+    global _config_provider
+    _config_provider = provider
 
 
 class LLMConfigError(RuntimeError):
@@ -121,16 +131,23 @@ def _cut_stream(stream: Any) -> None:
 
 
 def llm_settings() -> dict[str, str]:
-    values = runtime_config.section(SECTION)
-    return {key: values.get(key, "") for key in LLM_CONFIG_KEYS}
+    if _config_provider is not None:
+        provided = _config_provider()
+        if provided is not None:
+            return {key: str(provided.get(key, "") or "") for key in LLM_CONFIG_KEYS}
+    return {key: "" for key in LLM_CONFIG_KEYS}
 
 
-def require_config() -> dict[str, str]:
-    """Return the [llm] settings, or raise LLMConfigError naming what to fill in."""
-    settings = llm_settings()
+def require_config(override: dict[str, str] | None = None) -> dict[str, str]:
+    """Return effective LLM settings, or raise LLMConfigError naming what to fill in."""
+    settings = (
+        {key: str(override.get(key, "") or "") for key in LLM_CONFIG_KEYS}
+        if override is not None
+        else llm_settings()
+    )
     if settings["BASE_URL"] and settings["MODEL"]:
         return settings
-    raise LLMConfigError("未配置 LLM：请在 release_system.conf 的 [llm] 中填写 BASE_URL 和 MODEL")
+    raise LLMConfigError("未配置 LLM：请在「平台配置 → 通用大模型」填写 BASE_URL 和 MODEL")
 
 
 def proxy_for(base_url: str) -> str | None:
@@ -173,6 +190,7 @@ def chat_json(
     progress: Callable[[dict[str, Any]], None] | None = None,
     cancel: CancelToken | None = None,
     images: list[str] | None = None,
+    config: dict[str, str] | None = None,
 ) -> str:
     """Stream one reply in JSON mode and return its raw text (see ask_json).
 
@@ -182,13 +200,14 @@ def chat_json(
     connection and raises LLMCancelled."""
     if cancel is not None and cancel.cancelled:
         raise LLMCancelled("LLM 调用已中止")
-    settings = require_config()
+    settings = require_config(config)
     base = settings["BASE_URL"].rstrip("/")
     model = settings["MODEL"]
     key = settings["API_KEY"]
     proxy = proxy_for(base)
     try:
         import httpx
+        import openai
         from openai import DefaultHttpxClient, OpenAI
     except ImportError as exc:
         raise LLMConfigError(
@@ -196,7 +215,9 @@ def chat_json(
         ) from exc
 
     # Route explicitly like DingTalk: the [proxy] URL or direct, never environment proxies.
-    network_timeout = httpx.Timeout(timeout, connect=min(10, timeout))
+    # Use openai.Timeout when available so both openai 2.x (httpx) and 3.x (httpx2) accept it.
+    timeout_cls = getattr(openai, "Timeout", httpx.Timeout)
+    network_timeout = timeout_cls(timeout, connect=min(10, timeout))
     http_client = DefaultHttpxClient(proxy=proxy, trust_env=False, timeout=network_timeout)
     # ask_json owns retries. SDK retries would multiply each visible attempt,
     # leaving optional attachment calls blocked for many minutes.
@@ -241,6 +262,31 @@ def chat_json(
         for release in releases:
             release()
         _quietly(lambda: client.close())
+
+
+def test_connection(
+    *,
+    base_url: str,
+    model: str,
+    api_key: str = "",
+    timeout: int = 20,
+) -> dict[str, Any]:
+    """Verify an OpenAI-compatible LLM endpoint using the same routing path as chat_json."""
+    started = time.monotonic()
+    via_proxy = proxy_for(base_url) is not None
+    chat_json(
+        'Reply with a compact JSON object: {"ok": true}',
+        "ping",
+        timeout=timeout,
+        config={"BASE_URL": base_url, "MODEL": model, "API_KEY": api_key},
+    )
+    latency_ms = max(1, int((time.monotonic() - started) * 1000))
+    return {
+        "ok": True,
+        "latency_ms": latency_ms,
+        "model": model,
+        "via_proxy": via_proxy,
+    }
 
 
 def _stream_reply(
@@ -454,15 +500,29 @@ def ask_json(
     """
     meter = meter or LlmMeter()
     if call is None:
-        call = meter.wrap(
-            lambda system_text, user_text, progress: chat_json(
+
+        def _invoke_chat(
+            system_text: str, user_text: str, progress: Callable[[dict[str, Any]], None]
+        ) -> str:
+            if images:
+                return chat_json(
+                    system_text,
+                    user_text,
+                    timeout=timeout,
+                    progress=progress,
+                    cancel=cancel,
+                    images=images,
+                )
+            return chat_json(
                 system_text,
                 user_text,
                 timeout=timeout,
                 progress=progress,
                 cancel=cancel,
-                **({"images": images} if images else {}),
-            ),
+            )
+
+        call = meter.wrap(
+            _invoke_chat,
             streaming=True,
             listener=progress,
         )

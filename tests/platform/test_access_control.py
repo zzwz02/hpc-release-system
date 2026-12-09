@@ -31,6 +31,7 @@ def test_shared_capabilities_cover_operation_level_exceptions() -> None:
     assert roles_for_capability("app.app_info.sync") == ("RM", "Owner")
     assert roles_for_capability("app.app_info.expand_qa_scope") == ("QA",)
     assert roles_for_capability("notification.manage") == ("RM",)
+    assert roles_for_capability("llm.manage") == ("RM",)
     assert has_capability("RM", "cicd.request.approve")
     assert not has_capability("Admin", "cicd.request.approve")
     assert "app.edit.owned" in capabilities_for_role("Owner")

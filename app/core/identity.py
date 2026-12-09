@@ -127,7 +127,7 @@ def prefetch_manifests(git_urls: Iterable[str]) -> None:
     if session is None or not paths or _files_fetcher is None:
         return
 
-    remote, branch = settings.manifest_repo_url, MANIFEST_BRANCH
+    remote, branch = settings.manifest_repo_url, settings.gerrit_manifest_branch
     try:
         files = _files_fetcher(remote, branch, paths, settings.db_path.parent)
     except Exception:
@@ -217,7 +217,7 @@ def resolve_manifest_url(
         with tempfile.TemporaryDirectory() as tmpdir:
             if not _git_archive_extract(
                 manifest_repo_url,
-                MANIFEST_BRANCH,
+                settings.gerrit_manifest_branch,
                 xml_path,
                 tmpdir,
             ):
@@ -228,7 +228,7 @@ def resolve_manifest_url(
             if not os.path.exists(xml_full):
                 print(
                     f"  [warn] manifest xml missing after extract: {xml_path} "
-                    f"(not found in {manifest_repo_url}@{MANIFEST_BRANCH})"
+                    f"(not found in {manifest_repo_url}@{settings.gerrit_manifest_branch})"
                 )
                 cache[xml_path] = (None, None)
                 return None, None

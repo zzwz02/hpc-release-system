@@ -241,9 +241,11 @@ def test_a_running_analysis_is_shared_single_and_stoppable(
         user="qa",
         role="QA",
     )
-    conf = tmp_path / "release_system.conf"
-    conf.write_text("[llm]\nBASE_URL = http://llm/v1\nMODEL = m\n", encoding="utf-8")
-    monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    conn.execute(
+        "INSERT OR REPLACE INTO llm_settings (id, base_url, model, api_key, updated_at, updated_by)"
+        " VALUES (1, 'http://llm/v1', 'm', '', '', 'rm')"
+    )
+    conn.commit()
     monkeypatch.setattr(settings, "db_path", db_path)
 
     entered = threading.Event()

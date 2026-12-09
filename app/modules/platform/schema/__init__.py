@@ -32,7 +32,24 @@ def reconcile_baseline(conn: sqlite3.Connection) -> None:
     ensure_column(conn, "users", "display_name", "TEXT NOT NULL DEFAULT ''")
 
 
+_V2_LLM_SETTINGS_DDL = """
+CREATE TABLE IF NOT EXISTS llm_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    base_url TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    api_key TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
 def apply_baseline(conn: sqlite3.Connection) -> None:
     """Execute platform baseline DDL and reconcile legacy tables."""
     conn.executescript(load_baseline_sql())
     reconcile_baseline(conn)
+
+
+def apply_v2_llm_settings(conn: sqlite3.Connection) -> None:
+    """Migration v2: create singleton llm_settings table for Platform Config UI."""
+    conn.execute(_V2_LLM_SETTINGS_DDL)

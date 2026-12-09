@@ -36,11 +36,6 @@ PARENT_ISSUE = SPD-1
 [jira_agent_users]
 owner_a = jira_a
 
-[llm]
-BASE_URL = http://llm.example.com/v1
-MODEL = qwen-test
-API_KEY = key-123
-
 [cicd_agent]
 BASE_URL = http://127.0.0.1:8056
 TIMEOUT_SECONDS = 90
@@ -63,6 +58,12 @@ BASE_URL = https://wiki.example.com/
 USERNAME = reader
 PASSWORD = pw
 TIMEOUT_SECONDS = 15
+
+[gerrit]
+SSH_BASE_URL = ssh://gerrit.example.com:29418
+HPC_PROJECT = PDE/HPC
+MANIFEST_PROJECT = manifest
+MANIFEST_BRANCH = master
 
 [hpc_manifest_archive]
 BASE_URL = https://s3.example.com/bucket
@@ -160,6 +161,7 @@ def test_validate_normalized_accepts_complete_normalized_config() -> None:
     cfg = validate_normalized(FULL_NORMALIZED_INI)
     assert cfg.auth and cfg.auth.SESSION_COOKIE_NAME == "hpc_session_test"
     assert cfg.jira and cfg.jira.BASE_URL == "https://jira.example.com"
+    assert cfg.gerrit and cfg.gerrit.SSH_BASE_URL == "ssh://gerrit.example.com:29418"
     assert set(cfg.jenkins) == {"pde", "cicd"}
     assert "HPC:codex" in cfg.jira_executor
     assert "HPC:opencode" in cfg.jira_executor
@@ -173,7 +175,7 @@ def test_detect_legacy_config_issues_and_schema_rejections() -> None:
     parser.read_string(
         LEGACY_INI
         + "\n[jenkins_pde]\nBASE_URL = https://p.example.com\nUSERNAME = u\nTIMEOUT_SECONDS = 10\n"
-        + "\n[llm]\nLLM_BASE_URL = http://llm/v1\nLLM_MODEL = m\n"
+        + "\n[llm]\nBASE_URL = http://llm/v1\nMODEL = m\n"
     )
     issues = detect_legacy_config_issues(parser)
     joined = "\n".join(issues)
@@ -181,7 +183,7 @@ def test_detect_legacy_config_issues_and_schema_rejections() -> None:
     assert "[jenkins_cicd]" in joined
     assert "JIRA_BASE_URL" in joined
     assert "[qa_llm]" in joined
-    assert "LLM_BASE_URL" in joined
+    assert "[llm]" in joined
     assert "JENKINS_BASE_URL" in joined
     assert "[dingtalk]" in joined
 
@@ -215,10 +217,8 @@ def test_migrate_runtime_conf_check_and_write_output(tmp_path: Path) -> None:
     assert "# top comment preserved" in migrated_text
     assert "[jenkins:pde]" in migrated_text
     assert "[jenkins:cicd]" in migrated_text
-    assert "[llm]" in migrated_text
-    assert "[qa_llm]" not in migrated_text
+    assert "# [qa_llm]" in migrated_text
     assert "JIRA_BASE_URL" not in migrated_text
-    assert "QA_LLM_BASE_URL" not in migrated_text
     assert "JENKINS_BASE_URL" not in migrated_text
     assert "# [已废弃]" in migrated_text
     assert "# [dingtalk]" in migrated_text
@@ -245,7 +245,7 @@ def test_migrate_runtime_conf_inplace_creates_bak_and_handles_example_conf(tmp_p
     assert migrate_runtime_conf.main(["--config", str(legacy_copy), "--check"]) == 0
 
 
-def test_migrate_cicd_jenkins_url_and_llm_qa_llm_coexistence() -> None:
+def test_migrate_cicd_jenkins_url_and_comments_deprecated_llm_sections() -> None:
     raw = """\
 [cicd_agent]
 BASE_URL = http://127.0.0.1:8056
@@ -257,7 +257,7 @@ JENKINS_TIMEOUT_SECONDS = 30
 
 [llm]
 BASE_URL = http://llm-primary.example.com/v1
-MODEL =
+MODEL = qwen
 
 [qa_llm]
 QA_LLM_BASE_URL = http://qa-llm.example.com/v1
@@ -265,18 +265,18 @@ QA_LLM_MODEL = qwen-qa
 QA_LLM_API_KEY = qa-key
 """
     migrated, changes = migrate_runtime_conf.migrate_ini_text(raw)
-    assert "[qa_llm]" not in migrated
-    assert migrated.count("[llm]") == 1
+    assert "# [llm]" in migrated
+    assert "# [qa_llm]" in migrated
     cfg = validate_normalized(migrated)
     assert "pde" in cfg.jenkins
     assert cfg.jenkins["pde"].BASE_URL == "https://jenkins-pde.example.com/"
-    assert cfg.llm is not None
-    assert cfg.llm.BASE_URL == "http://llm-primary.example.com/v1"
-    assert cfg.llm.MODEL == "qwen-qa"
-    assert cfg.llm.API_KEY == "qa-key"
     assert any("BASE_URL" in ch for ch in changes)
+    assert any("[llm]" in ch for ch in changes)
+    assert any("[qa_llm]" in ch for ch in changes)
 
 
 def test_validate_normalized_rejects_duplicate_section_as_config_error() -> None:
     with pytest.raises(ConfigError, match="格式错误"):
-        validate_normalized("[llm]\nMODEL = a\n\n[llm]\nMODEL = b\n")
+        validate_normalized(
+            "[site]\nPUBLIC_BASE_URL = http://a\n\n[site]\nPUBLIC_BASE_URL = http://b\n"
+        )

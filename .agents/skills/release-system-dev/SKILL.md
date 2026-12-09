@@ -23,7 +23,7 @@ description: Develop, debug, or review this HPC release collaboration repository
 - `app/core/`：基础设施（`config.py`、`runtime_config.py`、`context.py`、`identity.py`、`timeutil.py`、`shared_metadata.py`、`db/`、`security/`、`api/`），只依赖标准库/三方库。
 - `app/integrations/`：纯外部适配器（含 `jira/` 与 `agent_runtime/`），只可导入 `app.core.*`，不可导入 `app.modules.*`。
 - `app/modules/`：五个业务子域（`platform`、`release_lifecycle`、`cicd_agent`、`jira_agent`、`ai_tools`）。跨子域调用**必须**通过 `app.modules.<name>.public` 且遵守无环 DAG（`platform` 无出边）；router 必须保持薄层（禁止直连 integrations/repo 或写 SQL）；service/domain 禁止原生 SQL（SQL 集中于 `repo*.py`、`schema/`、`app/core/db/`、`archive_repo.py`）；禁止模块级后台单例（全部 runner/poller/registry 由 `AppContext` 管理）。
-- 静态权限唯一来源为 `shared/access_control.json`（`app/modules/platform/auth/permissions.py` / `web/src/lib/accessControl.ts`）；词表与字段描述为 `shared/domain_metadata.json`（`app/core/shared_metadata.py`）；Gerrit 路径为 `shared/integrations.json`（`app/core/config.py`）；路径解析统一从 `app.core.config` 导入 `PROJECT_ROOT`。
+- 静态权限唯一来源为 `shared/access_control.json`（`app/modules/platform/auth/permissions.py` / `web/src/lib/accessControl.ts`）；词表与字段描述为 `shared/domain_metadata.json`（`app/core/shared_metadata.py`）；Gerrit 路径配置在 `release_system.conf` 的 `[gerrit]` 节（由 `app/core/config.py` 解析并经 `/api/platform/auth/me` 运行时下发给前端）；路径解析统一从 `app.core.config` 导入 `PROJECT_ROOT`。
 - 修改常量、默认值、状态、身份或权限前，先全仓搜索同义定义。让消费者使用现有权威实现，不复制角色数组、状态谓词或仓库解析。
 - 所有权、阶段、锁定与申请状态由后端组合静态权限。读取模型已有 `allowed_actions` 时前端消费它；后端仍需重新鉴权，缓存中的动作列表不是写入凭证。
 - `app/core/identity.py` 处理仓库短路径、manifest 存储身份与 Git 解析。使用 App ID 做当前身份；涉及历史匹配同时检查仓库与分支，不能仅按 URL、名称或模型名合并。
@@ -42,14 +42,14 @@ MCP 的功能、权限规则和 skill 内容应由网站服务端统一提供和
 
 | 放在哪 | 放什么 | 例子 |
 | --- | --- | --- |
-| `release_system.conf`（`app/core/runtime_config.py` 读取） | 随部署变化的外部连接、账号与密钥、按服务器能力调的参数 | JIRA 地址/token、LDAP、LLM、CICD Agent、`[jenkins:<站点>]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`、`[site] PUBLIC_BASE_URL` |
+| `release_system.conf`（`app/core/runtime_config.py` 读取） | 随部署变化的外部连接、账号与密钥、按服务器能力调的参数 | JIRA 地址/token、LDAP、CICD Agent、`[jenkins:<站点>]`、`[gerrit]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`、`[site] PUBLIC_BASE_URL`（通用大模型与钉钉机器人由网页「平台配置」管理） |
 | 环境变量（`app/core/config.py` 的 `Settings`，可写 `.env`） | 文件在哪里，以及测试/隔离实例需要切换的开关 | 各库路径、`RUNTIME_CONF_PATH`、`JIRA_AGENT_RUNNER_ENABLED`、`ASSISTANT_*` |
-| `shared/*.json` | 前后端必须一致、需版本化的约定 | 权限矩阵、词表、Gerrit 项目路径 |
+| `shared/*.json` | 前后端必须一致、需版本化的约定 | 权限矩阵、词表 |
 | 所在模块顶部的常量 | 其余一切：调优参数、固定业务规则、固定外部实例的标识 | `GERRIT_FETCH_WORKERS`、派单 JIRA 的项目/Component/类型/ETA 字段 |
 
 `release_system.conf` 的规则：
 
-- 键名大写，节名小写；每个集成一节，按组的对象用 `[前缀:<名>]`（如 `[jenkins:pde]`、`[jenkins:cicd]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`），`[jira]` 与 `[llm]` 使用无前缀键名。新增键同步更新 `release_system.conf.example`（`tests/core/test_runtime_config.py` 与 `tests/core/test_migrate_runtime_conf.py` 会校验它）和 README 的节列表；`app/core/runtime_config.py` 严格拒绝旧节名/旧前缀键并抛出指明迁移的 `ConfigError`。
+- 键名大写，节名小写；每个集成一节，按组的对象用 `[前缀:<名>]`（如 `[jenkins:pde]`、`[jenkins:cicd]`、`[jira_agent:<组>]`、`[jira_executor:<组>:<后端>]`），`[jira]` 使用无前缀键名。新增键同步更新 `release_system.conf.example`（`tests/core/test_runtime_config.py` 与 `tests/core/test_migrate_runtime_conf.py` 会校验它）和 README 的节列表；`app/core/runtime_config.py` 严格拒绝已废弃节（`[dingtalk]`、`[llm]`、`[qa_llm]`）及旧节名/旧前缀键并抛出指明迁移的 `ConfigError`。
 - 代码不替缺失的键补值：整节缺省表示该集成未配置；必填键用 `runtime_config.required()` / `required_int()` 读取，缺失时抛出指明节与键的 `ConfigError`；可选键为空只表示关闭对应功能，不能在代码里换成某个具体值。
 - 每次使用时调用 `runtime_config.section()` 现读，不在模块级、`app.state` 或启动时缓存，保证改文件即时生效；配置升级或核验可使用 `tools/migrate_runtime_conf.py --check / --write`。
 - 不为这些键再开环境变量覆盖，也不恢复旧的单独配置文件；密钥只出现在该文件中，不写入日志、接口返回或提交。
