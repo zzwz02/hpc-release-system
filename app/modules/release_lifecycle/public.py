@@ -19,6 +19,7 @@ from app.modules.release_lifecycle.artifacts.router import router as artifacts_r
 from app.modules.release_lifecycle.cicd.gate_router import router as release_gate_router
 from app.modules.release_lifecycle.cicd.router import router as cicd_router
 from app.modules.release_lifecycle.cycles import repo as releases_repo
+from app.modules.release_lifecycle.cycles.notifications import register_notification_jobs
 from app.modules.release_lifecycle.cycles.router import router as cycles_router
 from app.modules.release_lifecycle.entries.router import router as entries_router
 from app.modules.release_lifecycle.qa.compat_router import router as compat_router
@@ -81,4 +82,5 @@ __all__ = [
     "get_app_summary",
     "get_routers",
     "list_release_rows",
+    "register_notification_jobs",
 ]

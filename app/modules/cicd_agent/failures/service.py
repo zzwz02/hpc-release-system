@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from app.core.api.errors import UpstreamError
 from app.modules.cicd_agent import proxy
 from app.modules.cicd_agent.failures.domain import (
     FailureBatchLifecycleRequest,
@@ -208,3 +209,18 @@ def download_repro_log(task_id: str, name: str) -> JSONResponse | PlainTextRespo
 
 def failure_chat(body: Any) -> JSONResponse:
     return proxy.request_agent("POST", "/api/v1/failure-chat", body=body)
+
+
+def fetch_daily_failure_summary(today: str) -> dict[str, Any]:
+    """Fetch daily Jenkins failure counts grouped by owner_role for *today* (YYYY-MM-DD)."""
+    query = urllib.parse.urlencode({"date_from": today, "date_to": today, "group_by": "owner_role"})
+    status, payload = proxy.request_agent_payload(
+        "GET",
+        "/api/v1/failures/summary",
+        query=query,
+    )
+    if status != 200:
+        raise UpstreamError(f"Jenkins 查询失败（HTTP {status}）")
+    if not isinstance(payload, dict):
+        raise UpstreamError("Jenkins 汇总响应格式错误")
+    return payload

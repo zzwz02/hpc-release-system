@@ -22,10 +22,13 @@ from app.db_registries import (
     reset_jira_agent_init_state,
 )
 from app.integrations import dingtalk
+from app.modules.cicd_agent import public as cicd_agent_public
+from app.modules.cicd_agent.failures import notifications as cicd_notifications
 from app.modules.jira_agent.conversations.repo import turn_repo as jira_turn_repo
 from app.modules.platform.notifications import poller as service
 from app.modules.platform.notifications import service as notification_channels
 from app.modules.release_lifecycle.cycles import crud_service as cycle_service
+from app.modules.release_lifecycle.cycles import notifications as release_notifications
 from app.modules.release_lifecycle.cycles import repo as releases_repo
 from tests.conftest import seed_cycle
 
@@ -38,7 +41,8 @@ def _new_poller() -> service.NotificationPoller:
 
 def _patch_clock(monkeypatch, fn) -> None:
     monkeypatch.setattr(service, "beijing_timestamp", fn)
-    monkeypatch.setattr(app_main, "beijing_timestamp", fn)
+    monkeypatch.setattr(release_notifications, "beijing_timestamp", fn)
+    monkeypatch.setattr(cicd_notifications, "beijing_timestamp", fn)
     monkeypatch.setattr(jira_turn_repo, "beijing_timestamp", fn)
 
 
@@ -219,6 +223,29 @@ def test_daily_thresholds_retry_restart_and_rollover(configured, monkeypatch):
             assert not any(k.startswith("jenkins:") for k in jkeys)
 
     asyncio.run(scenario())
+
+
+def test_jenkins_notification_counts_aggregates_and_validates():
+    counts = cicd_agent_public.jenkins_notification_counts(
+        {
+            "group_by": "owner_role",
+            "groups": [
+                {"group": "Code Owner", "failure_count": 7},
+                {"group": "SPD", "failure_count": 3},
+                {"group": "DevOps", "failure_count": 5},
+                {"group": "Other", "failure_count": 99},
+            ],
+        }
+    )
+    assert counts == {"Code Owner": 7, "SPD": 8}
+
+    with pytest.raises(ValueError, match="格式错误"):
+        cicd_agent_public.jenkins_notification_counts({"group_by": "other", "groups": []})
+
+    with pytest.raises(ValueError, match="无效"):
+        cicd_agent_public.jenkins_notification_counts(
+            {"group_by": "owner_role", "groups": [{"group": "SPD", "failure_count": True}]}
+        )
 
 
 @pytest.mark.parametrize(

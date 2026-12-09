@@ -10,24 +10,19 @@ create_app():
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, closing
-from datetime import datetime, timedelta
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
-from app.core import runtime_config
 from app.core.api.errors import RequestIdMiddleware, register_error_handlers
 from app.core.config import settings
 from app.core.context import AppContext
 from app.core.db.registries import open_main_db
 from app.core.identity import register_manifest_transport
-from app.core.timeutil import beijing_timestamp
 from app.db_registries import register_all_db_connectors
-from app.integrations import dingtalk
 from app.integrations import xwiki as xwiki_integration
 from app.integrations.read_session import current_session
 from app.modules.ai_tools import public as ai_tools_public
@@ -109,96 +104,16 @@ def _fetch_gerrit_files(
     return gerrit.fetch_files_at(remote, branch, paths, project_root=project_root)
 
 
-_JENKINS_THRESHOLDS = {"Code Owner": 20, "SPD": 30}
-_JENKINS_START_HOUR = 10
-_JENKINS_END_HOUR = 20
-_RELEASE_REMINDER_HOUR = 10
-_RELEASE_REMINDER_DAYS = (5, 1)
-_RELEASE_MILESTONES = {
-    "signup_deadline": "报名截止",
-    "qa_deadline": "QA 截止",
-    "release_date": "发布日",
-}
-
-
-def jenkins_notification_counts(payload: dict) -> dict[str, int]:
-    if payload.get("group_by") != "owner_role" or not isinstance(payload.get("groups"), list):
-        raise ValueError("Jenkins 汇总响应格式错误")
-    counts = dict.fromkeys(_JENKINS_THRESHOLDS, 0)
-    for group in payload["groups"]:
-        role = group["group"]
-        if role == "DevOps":
-            role = "SPD"
-        count = group["failure_count"]
-        if type(count) is not int or count < 0:
-            raise ValueError("Jenkins 错误数无效")
-        if role in counts:
-            counts[role] += count
-    return counts
-
-
 def register_default_notification_jobs(
     poller: platform_public.NotificationPoller,
 ) -> None:
     """Register domain notification jobs onto *poller*."""
 
-    async def _release_deadlines(channel: dict[str, Any], send_once_main: Any) -> None:
-        now = datetime.fromisoformat(beijing_timestamp())
-        if now.hour < _RELEASE_REMINDER_HOUR:
-            return
-        days_until = {
-            (now.date() + timedelta(days=days)).isoformat(): days for days in _RELEASE_REMINDER_DAYS
-        }
-        with closing(open_main_db(settings.db_path)) as main:
-            releases_rows = release_lifecycle_public.list_release_rows(main)
-        failure = None
-        for release in releases_rows:
-            if release["released_locked"]:
-                continue
-            for field, label in _RELEASE_MILESTONES.items():
-                target_date = release[field].strip()[:10]
-                days = days_until.get(target_date)
-                if days is None:
-                    continue
-                key = f"release_deadlines:{release['id']}:{field}:{target_date}:{days}"
-                message = (
-                    f"【版本截止日期提醒】{release['name']} 版本距离 {label}"
-                    f"还有 {days} 天（{target_date}）"
-                )
-                try:
-                    await send_once_main(channel, key, message)
-                except dingtalk.DingTalkError as exc:
-                    failure = exc
-        if failure is not None:
-            raise failure
-
-    async def _jenkins_failures(channel: dict[str, Any], send_once_main: Any) -> None:
-        if not runtime_config.section("cicd_agent"):
-            return
-        today = beijing_timestamp()[:10]
-        payload = await asyncio.to_thread(
-            cicd_agent_public.fetch_daily_failure_summary,
-            today,
-        )
-        counts = jenkins_notification_counts(payload)
-        if any(counts[role] > limit for role, limit in _JENKINS_THRESHOLDS.items()):
-            await send_once_main(
-                channel,
-                f"jenkins:{today}",
-                f"{today} Jenkins 当天错误：Code Owner {counts['Code Owner']} 个（阈值 20），"
-                f"SPD / DevOps {counts['SPD']} 个（阈值 30）；已触发超限提醒",
-            )
-
     async def _jira_agent_turn(channel: dict[str, Any], _send_once_main: Any) -> None:
         await jira_agent_public.poll_completed_turns_for_notification(channel, poller)
 
-    poller.register_job("release_deadlines", _release_deadlines)
-    poller.register_job(
-        "jenkins_failures",
-        _jenkins_failures,
-        error_key="jenkins",
-        hourly_range=(_JENKINS_START_HOUR, _JENKINS_END_HOUR),
-    )
+    release_lifecycle_public.register_notification_jobs(poller)
+    cicd_agent_public.register_notification_jobs(poller)
     poller.register_job("jira_agent_turn", _jira_agent_turn, error_key="jira")
 
 
