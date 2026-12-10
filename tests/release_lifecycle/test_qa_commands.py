@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
 from app.core.api.errors import ApiError
-from app.integrations import harbor
+from app.integrations import gerrit, harbor
 from app.main import create_app
 from app.modules.platform.public import get_db, require_login
 from app.modules.release_lifecycle.entries import service as cycle_service
@@ -712,3 +712,138 @@ def test_harbor_artifact_pagination_404_and_failure(monkeypatch):
     state["status"] = 503
     with pytest.raises(ApiError, match="503"):
         harbor.list_artifacts("hpc-release", "team/hpl", "3.10.1")
+
+
+def test_older_image_without_tests_for_expanded_target_uses_historical_commit_without_error(
+    temp_db, scope, live, monkeypatch
+):
+    historical = deepcopy(live[0])
+    historical["app_build"] = {
+        "ubuntu24.04_amd64_manifest": {
+            "arch": "amd64",
+            "os": "ubuntu24.04",
+            "python_label": "py312",
+            "pytorch_label": "torch2.10",
+            "spec": "manifest",
+            "build_target": "dbg, release",
+            "supported_chip": ["C500"],
+        }
+    }
+    historical["app_test"] = {
+        "smoke_test": {
+            "img_target": "dbg",
+            "test_cmd": "old-dbg-smoke",
+            "supported_chip": {"C500": ["ubuntu24.04_amd64_manifest"]},
+        },
+        "legacy_unit": {
+            "img_target": "dbg",
+            "test_cmd": "old-dbg-unit",
+            "supported_chip": {"C500": ["ubuntu24.04_amd64_manifest"]},
+        },
+    }
+    expanded = deepcopy(historical)
+    expanded["app_test"] = {
+        "smoke_test": historical["app_test"]["smoke_test"],
+        "new_benchmark": {
+            "img_target": "release",
+            "test_cmd": "new-release-bench",
+            "supported_chip": {"C500": ["ubuntu24.04_amd64_manifest"]},
+        },
+    }
+    store_app_info(temp_db, "testapp", expanded, commit_id="cc57d71")
+
+    old_commit = "bb46c60"
+    dbg_digest = "sha256:" + "7c" * 32
+    release_digest = DIGEST
+    base_tags = [
+        f"3.9.0.27-{old_commit}-torch2.10-py312-ubuntu24.04-amd64-3012",
+        "3.9.0.27-3.10.1.2-torch2.10-py312-ubuntu24.04-amd64-3012",
+        "3.9.0.27-3.10.1.2-torch2.10-py312-ubuntu24.04-amd64",
+    ]
+
+    def listing(project, repository, version):
+        if repository == "abacus-manifest-maca":
+            return [{"digest": release_digest, "tags": [{"name": tag} for tag in base_tags]}]
+        if repository == "abacus-manifest-maca-dbg":
+            return [{"digest": dbg_digest, "tags": [{"name": tag} for tag in base_tags]}]
+        return []
+
+    def artifact(project, repository, digest):
+        return {"digest": digest, "tags": [{"name": tag} for tag in base_tags]}
+
+    monkeypatch.setattr(harbor, "list_artifacts", listing)
+    monkeypatch.setattr(harbor, "get_artifact", artifact)
+    monkeypatch.setattr(
+        gerrit,
+        "fetch_app_info_at",
+        lambda url, commit, **kwargs: json.dumps(historical if commit == old_commit else expanded),
+    )
+
+    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version="latest")
+    assert result["errors"] == []
+    assert result["hpc_versions"] == ["3.10.1.2"]
+    assert [(row["test_name"], row["hpc_version"]) for row in result["rows"]] == [
+        ("legacy_unit", "3.10.1.2"),
+        ("smoke_test", "3.10.1.2"),
+    ]
+    assert all(
+        f"abacus-manifest-maca-dbg:{base_tags[2]}@{dbg_digest}" in row["website_docker_cmd"]
+        for row in result["rows"]
+    )
+    csv_text, filename = qa_commands_service.export_csv(
+        temp_db, release_id=scope[0], hpc_version="latest"
+    )
+    assert filename == "test_commands_latest.csv"
+    assert "legacy_unit" in csv_text and "smoke_test" in csv_text
+
+
+def test_mismatched_historical_build_still_reports_error_and_blocks_csv(
+    temp_db, scope, live, monkeypatch
+):
+    historical = deepcopy(live[0])
+    historical["app_build"] = {
+        "ubuntu22.04_amd64": {
+            "arch": "amd64",
+            "os": "ubuntu22.04",
+            "python_label": "py310",
+            "pytorch_label": "torch2.8",
+            "build_target": "release",
+            "supported_chip": ["C500"],
+        }
+    }
+    historical["app_test"] = {
+        "sanity": {
+            "img_target": "release",
+            "test_cmd": "old-py310-sanity",
+            "supported_chip": {"C500": ["ubuntu22.04_amd64"]},
+        }
+    }
+    expanded = deepcopy(historical)
+    expanded["app_build"]["ubuntu22.04_amd64"]["python_label"] = "py310,py312"
+    store_app_info(temp_db, "testapp", expanded, commit_id="cc57d72")
+
+    tags = [
+        "3.9.0.27-bb46c60-torch2.8-py310-ubuntu22.04-amd64-3012",
+        "3.9.0.27-3.10.1.2-torch2.8-py310-ubuntu22.04-amd64",
+        "3.9.0.27-3.10.1.2-torch2.8-py312-ubuntu22.04-amd64",
+    ]
+    artifact = {"digest": DIGEST, "tags": [{"name": tag} for tag in tags]}
+    monkeypatch.setattr(
+        harbor,
+        "list_artifacts",
+        lambda project, repo, version: [artifact] if repo == "abacus-maca" else [],
+    )
+    monkeypatch.setattr(harbor, "get_artifact", lambda *args: artifact)
+    monkeypatch.setattr(
+        gerrit,
+        "fetch_app_info_at",
+        lambda url, commit, **kwargs: json.dumps(historical),
+    )
+
+    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version="latest")
+    assert result["errors"] == [
+        {"image": IMAGE, "error": "镜像历史 app_info 与当前报名构建不匹配"}
+    ]
+    with pytest.raises(ApiError) as exc_info:
+        qa_commands_service.export_csv(temp_db, release_id=scope[0], hpc_version="latest")
+    assert exc_info.value.status_code == 502

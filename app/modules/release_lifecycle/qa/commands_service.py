@@ -191,6 +191,11 @@ def query(conn: sqlite3.Connection, *, release_id: str, hpc_version: str) -> dic
                     if command["image_pattern"] == key[1]
                 ]
                 if not commands:
+                    if any(
+                        build.get("image_pattern") == key[1]
+                        for build in image.get("builds") or []
+                    ):
+                        continue
                     errors.append(
                         {
                             "image": reference,
