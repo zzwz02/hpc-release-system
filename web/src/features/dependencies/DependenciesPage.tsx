@@ -1,8 +1,10 @@
 /** Official compatibility snapshots and a separate development dependency reference. */
 import React from "react";
+import "./dependencies.css";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { RefreshBar } from "../../components/RefreshBar";
 import { CompatibilityPane } from "./CompatibilityPane";
 import { QaTabs } from "../qa/QaTabs";
@@ -41,8 +43,8 @@ function DevelopmentDependenciesPane() {
   const { user } = useAuth();
   const [component, setComponent] = React.useState("");
   const { data, isFetching, dataUpdatedAt, refetch, error } = useQuery({
-    queryKey: ["dependencies", user?.username, user?.role, "development"],
-    queryFn: () => apiGet<DependencyOverview>("/api/dependencies?source=development"),
+    queryKey: queryKeys.dependencies.development(user),
+    queryFn: () => apiGet<DependencyOverview>("/api/apps/dependencies?source=development"),
     staleTime: Infinity,
     refetchOnMount: "always",
   });

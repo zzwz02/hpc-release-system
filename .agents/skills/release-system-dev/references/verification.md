@@ -4,7 +4,7 @@
 
 ## 保护真实数据
 
-仓库根 `release_system.db` 可能是正在使用的业务库。`app.db.connection.connect()` 和应用 lifespan 会建表、补默认用户并运行兼容处理，只读分析用标准 SQLite `mode=ro`（示例见根 README），不能启动应用来“看一下库”。
+仓库根 `release_system.db` 可能是正在使用的业务库。`app.core.db.registries.open_main_db()`（及 `open_jira_agent_db()` / `open_assistant_db()`）和应用 lifespan 会运行 `_schema_migrations` 建表、补默认用户并执行基线校验，只读分析用标准 SQLite `mode=ro`（示例见根 README），不能启动应用来“看一下库”。
 
 有些 TestClient 用例只覆盖 `get_db`，不覆盖 lifespan 的 `settings.db_path`，所以先给进程设置独立的库与文件路径再跑测试：
 
@@ -25,11 +25,12 @@ python -m pytest -q
 
 ## 后端与契约
 
-- `python -m pytest -q`：完整后端套件；`pytest.ini` 的 `phase2` 标记是现存 HTTP golden 回放，不是尚未实现的占位符。
-- `python -m pytest tests/golden/test_golden_replay.py -m phase2 -q`：针对临时 uvicorn 的 HTTP 回放，需要本机 socket 权限。
-- 快速检查可选受影响 service/domain/repository 测试；记录选择范围，不能写成“全套通过”。
+- `python -m pytest -q`：完整后端套件（测试按 `tests/{architecture,core,platform,release_lifecycle,cicd_agent,jira_agent,ai_tools,harnesses}/` 组织）。
+- `python -m pytest -q tests/architecture/test_boundaries.py`：AST 架构边界检查（跨子域门面、无环 DAG、SQL 落点、薄路由、无模块级后台单例）。
+- `ruff check .` 与 `mypy app`：代码规范与类型检查（`app/core/` 与 `app/modules/` 启用严格模式）。
+- 快速检查可选受影响子域测试（如 `tests/release_lifecycle/`）；记录选择范围，不能写成“全套通过”。
 
-Golden 的部分样本已按当前业务有意更新。`tests/golden/capture.py` 仍启动旧 `server.py`，不可用它批量覆盖所有当前期望。流程见 [golden README](../../../../tests/golden/README.md)。新增/变更接口需要核对实际 payload、HTTP 状态和 response，前后端各自的 mock 通过不证明契约一致。
+新增/变更接口需要核对实际 payload、HTTP 状态和 response（统一错误信封由 `app/core/api/errors.py` 与 `web/src/api/http.ts` 的 `ApiError` 处理），前后端各自的 mock 通过不证明契约一致。隔离测试服务脚本统一位于 `tests/harnesses/`（如 `python -m tests.harnesses.run_app_info_site`）。
 
 并发修复应验证可控交错和失败回滚；接口错误应验证错误状态、幂等和用户可理解的返回。避免只断言函数调用次数或复制实现中的条件表达式。
 
@@ -68,4 +69,4 @@ E2E 的 Admin 登录读取 `HPC_ADMIN_PASSWORD`，否则读取根 `admin_passwor
 
 区分通过、真实失败、环境阻塞和未执行。Socket/代理/缺依赖问题不等于产品缺陷，也不等于验证成功。环境限制不允许用放宽断言、删除测试或重置真实数据来绕过。
 
-完成后检查 `git diff --check` 与 `git status --short`；确认没有意外改动旧参考代码，没有数据库、凭据、备份、构建产物或临时脚本进入变更。提交仅在任务需要时进行，按实际作者填写信息。
+完成后检查 `git diff --check` 与 `git status --short`；确认没有数据库、凭据、备份、构建产物或临时脚本进入变更。提交仅在任务需要时进行，按实际作者填写信息。

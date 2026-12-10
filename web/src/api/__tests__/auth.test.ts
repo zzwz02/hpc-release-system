@@ -1,12 +1,13 @@
 /**
  * Tests for api/auth.ts.
  *
- * Key case: /api/me returns 200 {user:null} when logged out (NOT a 401).
+ * Key case: /api/platform/auth/me returns 200 {user:null} when logged out (NOT a 401).
  * fetchMe() must throw so the bootstrap catch-block transitions to logged-out
  * instead of leaving user=null (stuck loading).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fetchMe, fetchLdapStatus } from "../auth";
+import { getGerritConfig, resetGerritConfig } from "../../lib/git";
 
 // Mock the http module
 vi.mock("../http", () => ({
@@ -21,17 +22,29 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+afterEach(() => {
+  resetGerritConfig();
+});
+
 describe("fetchMe", () => {
-  it("returns the user when /api/me returns a populated user object", async () => {
+  it("returns the user and applies runtime gerrit config when present", async () => {
     mockApiGet.mockResolvedValue({
       user: { username: "rm", role: "RM", display_name: "" },
+      gerrit: {
+        ssh_base_url: "ssh://live-gerrit.example.test:29418",
+        hpc_project: "PDE/HPC",
+        manifest_project: "manifest",
+        manifest_branch: "release",
+      },
     });
     const user = await fetchMe();
     expect(user.username).toBe("rm");
     expect(user.role).toBe("RM");
+    expect(getGerritConfig().ssh_base_url).toBe("ssh://live-gerrit.example.test:29418");
+    expect(getGerritConfig().manifest_branch).toBe("release");
   });
 
-  it("throws when /api/me returns {user: null} — logged-out path (H1 fix)", async () => {
+  it("throws when /api/platform/auth/me returns {user: null} — logged-out path (H1 fix)", async () => {
     // This is what the backend sends for unauthenticated requests: HTTP 200
     // with {user: null}.  fetchMe must throw so the caller treats it as
     // logged-out rather than leaving user=null (permanent loading state).
@@ -39,7 +52,7 @@ describe("fetchMe", () => {
     await expect(fetchMe()).rejects.toThrow("not authenticated");
   });
 
-  it("throws when /api/me returns {user: undefined}", async () => {
+  it("throws when /api/platform/auth/me returns {user: undefined}", async () => {
     mockApiGet.mockResolvedValue({});
     await expect(fetchMe()).rejects.toThrow("not authenticated");
   });

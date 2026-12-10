@@ -49,7 +49,16 @@ for (const followup of [false, true]) {
     const path = "/api/jira-agent/conversations" + (id ? `/${id}/messages` : "");
     await page.route("**" + path, async route => {
       if (route.request().method() !== "POST") return route.continue();
-      await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ detail: "测试请求失败" }) });
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: false,
+          error: "测试请求失败",
+          code: "validation_error",
+          request_id: "req-test",
+        }),
+      });
     });
     const failed = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(path));
     await submit.click();

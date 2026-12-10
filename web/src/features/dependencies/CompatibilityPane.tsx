@@ -2,6 +2,7 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { RefreshBar } from "../../components/RefreshBar";
 import { downloadCsv } from "../../lib/csv";
 import { compatibilityComponentLabel, universalComponentGroupMetadata, universalComponentMetadata } from "../../lib/domainMetadata";
@@ -78,8 +79,8 @@ export function CompatibilityPane() {
   const [component, setComponent] = React.useState("");
   const [platform, setPlatform] = React.useState<Record<FilterKey, string>>({ arch: "", os: "", chip: "" });
   const result = useQuery({
-    queryKey: ["lookup", user?.username, user?.role, "latest-running"],
-    queryFn: () => apiGet<{ app_count: number; rows: ReleaseRow[] }>("/api/lookup/latest-running"),
+    queryKey: queryKeys.lookup.latestRunning(user),
+    queryFn: () => apiGet<{ app_count: number; rows: ReleaseRow[] }>("/api/qa/lookup/latest-running"),
     staleTime: Infinity,
     refetchOnMount: "always",
   });

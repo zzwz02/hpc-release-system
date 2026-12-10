@@ -10,21 +10,22 @@
  * for its sub-pane.
  */
 import { useEffect, useState } from "react";
+import "./init.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { stripDockerPullPrefix } from "../../lib/containerImage";
 import { DateInput } from "../../components/DateInput";
 import { RefreshBar } from "../../components/RefreshBar";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
 import { formatDateValue, formatServerTime } from "../../lib/time";
 import { releasePhaseLabel, signupOpen } from "../../lib/phase";
 import { cicdStatusLabel } from "../../lib/domainMetadata";
-import type { BaseImage, EnvironmentRow, ReleaseDetail, ReleaseSummary, StatePayload } from "../../types";
+import type { BaseImage, EnvironmentRow, ReleaseDetail, ReleaseSummary } from "./types";
+import type { StatePayload } from "../../types/state";
 import { toast } from "../../lib/toast";
 import { confirmDialog, promptDialog } from "../../lib/confirm";
-
-const STATE_KEY = (releaseId?: string) => (releaseId ? ["state", releaseId] : ["state"]);
 
 async function fetchState(releaseId?: string): Promise<StatePayload> {
   const qs = releaseId ? `?release_id=${encodeURIComponent(releaseId)}` : "";
@@ -219,7 +220,7 @@ function CycleSettingsPanel({ release, onMutated }: { release: ReleaseDetail; on
             {saving ? "保存中…" : "保存版本设置"}
           </button>
           <button className="btn primary" data-testid="export-csv-btn"
-            onClick={() => window.open(`/api/test-scope.csv?release_id=${encodeURIComponent(release.id)}`, "_blank")}>
+            onClick={() => window.open(`/api/artifacts/test-scope.csv?release_id=${encodeURIComponent(release.id)}`, "_blank")}>
             导出测试范围 CSV
           </button>
           {err && <span className="action-err" role="alert">{err}</span>}
@@ -492,8 +493,8 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
   const [onlyErrors, setOnlyErrors] = useState(true);
   const [starting, setStarting] = useState(false);
   const { data, refetch, isFetching, error } = useQuery({
-    queryKey: ["app-info-sync-status", user?.username, user?.role],
-    queryFn: () => apiGet<SyncStatusResponse>("/api/app-info/sync-status"),
+    queryKey: queryKeys.appWorkbench.syncStatus(user),
+    queryFn: () => apiGet<SyncStatusResponse>("/api/apps/app-info/sync-status"),
     refetchInterval: (query) => (query.state.data?.job.running ? 3000 : false),
   });
 
@@ -501,7 +502,7 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
     if (!release || !signupOpen(release)) return;
     setStarting(true);
     try {
-      await apiPost("/api/app-info/sync-all", { release_id: release.id });
+      await apiPost("/api/apps/app-info/sync-all", { release_id: release.id });
       void refetch();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -512,7 +513,7 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
 
   async function syncOne(appId: string) {
     try {
-      const r = await apiPost<{ status: string; error?: string }>("/api/app-info/sync", { app_id: appId, force: true });
+      const r = await apiPost<{ status: string; error?: string }>("/api/apps/app-info/sync", { app_id: appId, force: true });
       if (r.status === "error") toast.error(`同步失败：${r.error ?? ""}`);
       else toast.success(r.status === "updated" ? "已更新" : "没有变化");
       void refetch();
@@ -578,13 +579,14 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
 type SubPane = "cycle" | "sync";
 
 export function ReleaseCyclePage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [subPane, setSubPane] = useState<SubPane>("cycle");
   const selectedReleaseId = useUiStore((s) => s.selectedReleaseId) || undefined;
   const setSelectedReleaseId = useUiStore((s) => s.setSelectedReleaseId);
 
   const { data, isFetching, dataUpdatedAt, refetch, error } = useQuery({
-    queryKey: STATE_KEY(selectedReleaseId),
+    queryKey: queryKeys.state.summary(user, selectedReleaseId),
     queryFn: () => fetchState(selectedReleaseId),
     staleTime: Infinity,
     refetchInterval: false,
@@ -595,10 +597,10 @@ export function ReleaseCyclePage() {
 
   useEffect(() => {
     if (data?.release?.id && !selectedReleaseId) {
-      queryClient.setQueryData(STATE_KEY(data.release.id), data);
+      queryClient.setQueryData(queryKeys.state.summary(user, data.release.id), data);
       setSelectedReleaseId(data.release.id);
     }
-  }, [data, selectedReleaseId, setSelectedReleaseId, queryClient]);
+  }, [data, selectedReleaseId, setSelectedReleaseId, queryClient, user]);
 
   const releases = data?.releases ?? [];
   const release = data?.release ?? null;
@@ -606,7 +608,7 @@ export function ReleaseCyclePage() {
   function handleMutated(newReleaseId?: string) {
     if (newReleaseId && newReleaseId !== selectedReleaseId) {
       setSelectedReleaseId(newReleaseId);
-      void queryClient.invalidateQueries({ queryKey: STATE_KEY(newReleaseId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.state.summary(user, newReleaseId) });
     } else {
       void refetch();
     }

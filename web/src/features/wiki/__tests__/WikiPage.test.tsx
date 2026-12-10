@@ -6,8 +6,8 @@
  *  - "新建文章" button visible for RM, hidden for Owner
  *  - Clicking a card navigates to view mode (shows article title)
  *  - View mode: edit/pin/delete buttons for RM; absent for Owner
- *  - Editor: title/body/save flow calls POST /api/wiki/articles/save
- *  - Image paste in editor calls POST /api/wiki/images/upload and inserts link
+ *  - Editor: title/body/save flow calls POST /api/platform/wiki/articles/save
+ *  - Image paste in editor calls POST /api/platform/wiki/images/upload and inserts link
  *  - RefreshBar rendered
  *  - Loading state while fetching
  *  - Error state on fetch failure
@@ -216,7 +216,7 @@ describe("WikiPage article view", () => {
     const article = makeArticle("a1");
 
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/wiki/articles/a1"))
+      if (path.includes("/api/platform/wiki/articles/a1"))
         return Promise.resolve({ article });
       return Promise.resolve({ articles });
     });
@@ -237,7 +237,7 @@ describe("WikiPage article view", () => {
     const article = makeArticle("a1");
 
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/wiki/articles/a1"))
+      if (path.includes("/api/platform/wiki/articles/a1"))
         return Promise.resolve({ article });
       return Promise.resolve({ articles });
     });
@@ -264,7 +264,7 @@ describe("WikiPage article view", () => {
     const article = makeArticle("a1");
 
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/wiki/articles/a1"))
+      if (path.includes("/api/platform/wiki/articles/a1"))
         return Promise.resolve({ article });
       return Promise.resolve({ articles });
     });
@@ -285,7 +285,7 @@ describe("WikiPage article view", () => {
     const article = makeArticle("a1");
 
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/wiki/articles/a1"))
+      if (path.includes("/api/platform/wiki/articles/a1"))
         return Promise.resolve({ article });
       return Promise.resolve({ articles });
     });
@@ -319,7 +319,7 @@ describe("WikiPage editor", () => {
     expect(screen.getByTestId("wiki-save-btn")).toBeDefined();
   });
 
-  it("save button calls POST /api/wiki/articles/save", async () => {
+  it("save button calls POST /api/platform/wiki/articles/save", async () => {
     const savedArticle = makeArticle("new-1", { title: "My New Article" });
 
     (apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ articles: [] });
@@ -346,7 +346,7 @@ describe("WikiPage editor", () => {
     });
 
     expect(apiPost).toHaveBeenCalledWith(
-      "/api/wiki/articles/save",
+      "/api/platform/wiki/articles/save",
       expect.objectContaining({ title: "My New Article" }),
     );
   });
@@ -367,7 +367,7 @@ describe("WikiPage editor", () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it("image paste calls POST /api/wiki/images/upload and inserts markdown", async () => {
+  it("image paste calls POST /api/platform/wiki/images/upload and inserts markdown", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ articles: [] });
     (apiPost as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
@@ -375,7 +375,7 @@ describe("WikiPage editor", () => {
         id: "wiki_img_abc",
         filename: "screenshot.png",
         content_type: "image/png",
-        url: "/api/wiki/images/wiki_img_abc",
+        url: "/api/platform/wiki/images/wiki_img_abc",
         created_by: "alice",
         created_at: "2026-01-01 10:00:00",
       },
@@ -424,7 +424,7 @@ describe("WikiPage editor", () => {
     window.FileReader = origFileReader;
 
     expect(apiPost).toHaveBeenCalledWith(
-      "/api/wiki/images/upload",
+      "/api/platform/wiki/images/upload",
       expect.objectContaining({ filename: "screenshot.png" }),
     );
   });

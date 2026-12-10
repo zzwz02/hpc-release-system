@@ -6,8 +6,8 @@ test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires tests.run_app_inf
 for (const username of ["app_rm", "app_owner", "app_qa"]) {
   test(`${username} browses published Apps by frozen version with exact images and QA results`, async ({ page }) => {
     expect((await page.request.post(base + "/api/login", { data: { username, password: "test-password" } })).ok()).toBeTruthy();
-    const optionsResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/lookup/releases");
-    const latestResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/lookup/release");
+    const optionsResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/qa/lookup/releases");
+    const latestResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/qa/lookup/release");
     await page.goto(base + "/lookup");
     const options = await (await optionsResponse).json();
     expect(options.releases.map((release: { name: string }) => release.name)).toEqual(["history-3.10.0", "history-3.9.0", "history-empty"]);
@@ -37,7 +37,7 @@ for (const username of ["app_rm", "app_owner", "app_qa"]) {
     await filter.fill("");
     await expect(table.getByTestId("published-app-row")).toHaveCount(3);
     const older = options.releases.find((release: { name: string }) => release.name === "history-3.9.0");
-    const change = page.waitForResponse(r => r.url().includes(`/api/lookup/release?release_id=${older.id}`));
+    const change = page.waitForResponse(r => r.url().includes(`/api/qa/lookup/release?release_id=${older.id}`));
     await select.selectOption(older.id);
     expect((await change).ok()).toBeTruthy();
     await expect(passed.locator("td").nth(1)).toHaveText("1.0");

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
+import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { createLearningJobs } from "./jiraLearningApi";
 
 import { LearningSkillUpload, type LearningBaseline } from "./SkillPackage";
@@ -8,6 +10,7 @@ import { LearningSkillUpload, type LearningBaseline } from "./SkillPackage";
 const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 export function LearningStart({ keys, parentJobId, onCreated }: { keys: string[]; parentJobId?: string; onCreated: () => void }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [instructions, setInstructions] = useState("");
   const [baseline, setBaseline] = useState<LearningBaseline | null>(null);
@@ -23,7 +26,7 @@ export function LearningStart({ keys, parentJobId, onCreated }: { keys: string[]
       const job = result.job;
       setParams((previous) => { const next = new URLSearchParams(previous); next.set("view", "learning"); next.set("learning_list", "jobs"); next.set("learning_job", job.id); next.delete("issue"); return next; });
       onCreated(); setOpen(false);
-      void client.invalidateQueries({ queryKey: ["jira-learning"] });
+      void client.invalidateQueries({ queryKey: queryKeys.jiraLearning.root(user) });
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
   }

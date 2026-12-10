@@ -5,7 +5,7 @@
  * released); these helpers only read it.
  */
 
-import type { ReleaseSummary } from "../types";
+import type { ReleaseSummary } from "../features/init/types";
 import { releasePhaseLabel } from "./domainMetadata";
 
 export { releasePhaseLabel };

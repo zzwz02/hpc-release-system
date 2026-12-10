@@ -27,7 +27,7 @@ beforeEach(() => vi.clearAllMocks());
 
 it("defaults to frozen release publications and filters by image or QA result", async () => {
   vi.mocked(apiGet).mockImplementation(async (url) => {
-    if (url === "/api/lookup/releases") return { releases };
+    if (url === "/api/qa/lookup/releases") return { releases };
     if (url.endsWith("release_id=recent")) return { release: releases[0], apps: [app] };
     throw new Error(`Unexpected request ${url}`);
   });
@@ -50,7 +50,7 @@ it("does not show another release's rows while the selected version is loading o
   let rejectOld!: (reason: Error) => void;
   const pending = new Promise((_, reject) => { rejectOld = reject; });
   vi.mocked(apiGet).mockImplementation(async (url) => {
-    if (url === "/api/lookup/releases") return { releases };
+    if (url === "/api/qa/lookup/releases") return { releases };
     if (url.endsWith("release_id=recent")) return { release: releases[0], apps: [app] };
     if (url.endsWith("release_id=old")) return pending;
     throw new Error(`Unexpected request ${url}`);
@@ -66,21 +66,21 @@ it("does not show another release's rows while the selected version is loading o
 
 it("handles no frozen versions and refreshes without requesting an empty release id", async () => {
   vi.mocked(apiGet).mockImplementation(async (url) => {
-    if (url === "/api/lookup/releases") return { releases: [] };
+    if (url === "/api/qa/lookup/releases") return { releases: [] };
     throw new Error(`Unexpected request ${url}`);
   });
   renderPage();
   await screen.findByText("暂无已冻结版本。");
   fireEvent.click(screen.getByRole("button", { name: "刷新当前页" }));
   await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(apiGet).mock.calls.every(([url]) => url === "/api/lookup/releases")).toBe(true);
+  expect(vi.mocked(apiGet).mock.calls.every(([url]) => url === "/api/qa/lookup/releases")).toBe(true);
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("refresh removes an unlocked selected version and loads the remaining frozen version", async () => {
   let unlocked = false;
   vi.mocked(apiGet).mockImplementation(async (url) => {
-    if (url === "/api/lookup/releases") return { releases: unlocked ? [releases[1]] : releases };
+    if (url === "/api/qa/lookup/releases") return { releases: unlocked ? [releases[1]] : releases };
     if (url.endsWith("release_id=recent")) {
       if (unlocked) throw new Error("版本已解锁");
       return { release: releases[0], apps: [app] };

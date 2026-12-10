@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import {
   approveSkillCandidate, createSkillCandidate, exportLearningBundle, linkLearningValidation,
   listLearningValidations, publishLearningBundle, recordLearningDeployment,
@@ -23,9 +24,8 @@ export function LearningHandoff({ jobId, group, change, proposals, disabled, can
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
-  const identity = `${user?.username}:${user?.role}`;
-  const cases = useQuery({ queryKey: ["jira-testing", identity, "cases"], queryFn: listTestCases, enabled: choosing });
-  const records = useQuery({ queryKey: ["jira-learning", user?.username, "validations", jobId, change.revision], queryFn: () => listLearningValidations(jobId),
+  const cases = useQuery({ queryKey: queryKeys.jiraTesting.cases(user), queryFn: listTestCases, enabled: choosing });
+  const records = useQuery({ queryKey: queryKeys.jiraLearning.validations(user, jobId, change.revision), queryFn: () => listLearningValidations(jobId),
     refetchInterval: query => query.state.data?.validations.some(row => row.active) ? 5000 : false });
   const approved = Boolean(change.review.reviewer);
   const blocked = disabled || busy || Boolean(change.blocker);
@@ -125,7 +125,7 @@ function ExternalOperations({ jobId, proposals, onUpdate }: { jobId: string; pro
   const ids = proposals.filter(p => p.status === "approved" || (mode !== "publish" && p.status === "published")).map(p => p.id);
   const commits = [...new Set(proposals.filter(p => p.status === "published").map(p => p.published_commit))];
   const deployments = [...new Map(proposals.flatMap(p => p.deployments || []).map(row => [row.id, row])).values()];
-  const suites = useQuery({ queryKey: ["jira-learning", user?.username, "validation-suites"], queryFn: listTestSuites, enabled: open && mode === "validation" });
+  const suites = useQuery({ queryKey: queryKeys.jiraLearning.validationSuites(user), queryFn: listTestSuites, enabled: open && mode === "validation" });
   async function save() {
     setBusy(true); setError(""); setNotice("");
     try {

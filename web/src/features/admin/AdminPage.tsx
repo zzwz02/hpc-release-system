@@ -5,11 +5,11 @@
  *
  * Two sub-panels:
  *   1. 数据库管理
- *      - 清空数据库: confirm text "CLEAR_DATABASE" + admin password → POST /api/admin/clear-db
- *      - 删除单个 App: table from GET /api/state apps + POST /api/admin/apps/delete (prompt)
+ *      - 清空数据库: confirm text "CLEAR_DATABASE" + admin password → POST /api/platform/admin/clear-db
+ *      - 删除单个 App: table from GET /api/state apps + POST /api/apps/delete (prompt)
  *   2. 成员管理
- *      - GET /api/admin/users → table with role dropdowns
- *      - POST /api/admin/users/set-role per row
+ *      - GET /api/platform/admin/users → table with role dropdowns
+ *      - POST /api/platform/admin/users/set-role per row
  *
  * Data for the app-delete table comes from the shared state (GET /api/state).
  * Members are loaded separately on-demand.
@@ -19,27 +19,26 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshBar } from "../../components/RefreshBar";
 import { apiGet, apiPost } from "../../api/http";
+import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
 import { displayName } from "../../lib/identity";
 import { formatGerritUrl } from "../../lib/git";
 import { toast } from "../../lib/toast";
 import { confirmDialog, promptDialog } from "../../lib/confirm";
 import type {
-  StatePayload,
   AdminUser,
   AdminUsersResponse,
   AdminClearDbResponse,
   AdminDeleteAppResponse,
   AdminSetRoleResponse,
-} from "../../types";
+} from "./types";
+import type { StatePayload } from "../../types/state";
 import { ALL_ROLES } from "../../lib/accessControl";
 
 // ---------------------------------------------------------------------------
 // Query keys + fetchers
 // ---------------------------------------------------------------------------
-
-const STATE_QK = (releaseId?: string) =>
-  releaseId ? ["state", releaseId] : ["state"];
 
 async function fetchState(releaseId?: string): Promise<StatePayload> {
   const qs = releaseId
@@ -48,10 +47,8 @@ async function fetchState(releaseId?: string): Promise<StatePayload> {
   return apiGet<StatePayload>(`/api/state${qs}`);
 }
 
-const USERS_QK = ["admin", "users"] as const;
-
 async function fetchUsers(): Promise<AdminUsersResponse> {
-  return apiGet<AdminUsersResponse>("/api/admin/users");
+  return apiGet<AdminUsersResponse>("/api/platform/admin/users");
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +101,7 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
     setClearing(true);
     setLog("清空中...");
     try {
-      const r = await apiPost<AdminClearDbResponse>("/api/admin/clear-db", {
+      const r = await apiPost<AdminClearDbResponse>("/api/platform/admin/clear-db", {
         confirm: clearConfirm,
         password: clearPassword,
       });
@@ -137,7 +134,7 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
     setLog("删除中...");
     try {
       const r = await apiPost<AdminDeleteAppResponse>(
-        "/api/admin/apps/delete",
+        "/api/apps/delete",
         { app_id: appId, confirm: confirmText },
       );
       void r;
@@ -290,7 +287,7 @@ function MemberPanel({
     const newRole = roleOverrides[username] ?? users.find((u) => u.username === username)?.role ?? "";
     setSavingUser(username);
     try {
-      await apiPost<AdminSetRoleResponse>("/api/admin/users/set-role", {
+      await apiPost<AdminSetRoleResponse>("/api/platform/admin/users/set-role", {
         username,
         role: newRole,
       });
@@ -427,6 +424,7 @@ function MemberPanel({
 type AdminPane = "db" | "members";
 
 export function AdminPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activePane, setActivePane] = useState<AdminPane>("db");
 
@@ -440,7 +438,7 @@ export function AdminPage() {
     refetch: refetchState,
     error: stateError,
   } = useQuery({
-    queryKey: STATE_QK(selectedReleaseId),
+    queryKey: queryKeys.state.summary(user, selectedReleaseId),
     queryFn: () => fetchState(selectedReleaseId),
     staleTime: Infinity,
     refetchInterval: false,
@@ -457,7 +455,7 @@ export function AdminPage() {
     refetch: refetchUsers,
     error: usersError,
   } = useQuery({
-    queryKey: USERS_QK,
+    queryKey: queryKeys.admin.users(user),
     queryFn: fetchUsers,
     enabled: activePane === "members",
     staleTime: Infinity,
@@ -521,7 +519,7 @@ export function AdminPage() {
         <DbPanel
           payload={stateData}
           onStateRefresh={() => {
-            void queryClient.invalidateQueries({ queryKey: STATE_QK(selectedReleaseId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.state.summary(user, selectedReleaseId) });
           }}
         />
       )}

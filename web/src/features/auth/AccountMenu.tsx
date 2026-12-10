@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KeyRound, LogOut, Settings, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { User } from "../../types";
+import type { User } from "../../types/common";
 import { ApiTokenDialog } from "./ApiTokenSetting";
 import { canAccessTab } from "../../lib/accessControl";
 import { routeForView } from "../../routes/routeConfig";
@@ -67,7 +67,7 @@ export function AccountMenu({ user, logout }: { user: User; logout: () => Promis
       {error && <p className="action-err small" role="alert">{error}</p>}
     </div>}
     {pane && createPortal(pane === "tokens"
-      ? <ApiTokenDialog username={user.username} onClose={closePane} />
+      ? <ApiTokenDialog username={user.username} role={user.role} onClose={closePane} />
       : <AccountProfile user={user} onClose={closePane} />, document.body)}
   </div>;
 }

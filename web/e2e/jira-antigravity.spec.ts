@@ -1,4 +1,4 @@
-/** Run against tests.run_jira_testing_site --antigravity with isolated databases. */
+/** Run against tests.harnesses.run_jira_testing_site --antigravity with isolated databases. */
 import { expect, test } from "@playwright/test";
 
 const base = process.env.JIRA_ANTIGRAVITY_E2E_URL || "";

@@ -6,7 +6,7 @@ const image = "harbor.sh.mxcr.io/hpc-release/abacus-maca@sha256:" + "8d".repeat(
 
 test("published Apps show official names and App IDs in separate columns", async ({ page }) => {
   expect((await page.request.post(base + "/api/login", { data: { username: "app_qa", password: "test-password" } })).ok()).toBeTruthy();
-  const { releases } = await (await page.request.get(base + "/api/lookup/releases")).json();
+  const { releases } = await (await page.request.get(base + "/api/qa/lookup/releases")).json();
   test.skip(!releases.length, "Requires the optional --releases fixture");
   await page.goto(base + "/lookup");
   const pane = page.getByTestId("published-apps-pane");
@@ -14,7 +14,7 @@ test("published Apps show official names and App IDs in separate columns", async
   const first = pane.getByTestId("published-app-row").first();
   await expect(first.locator("td").nth(1)).not.toHaveText("");
   const releaseId = await pane.getByRole("combobox", { name: "发布版本" }).inputValue();
-  const data = await (await page.request.get(base + `/api/lookup/release?release_id=${releaseId}`)).json();
+  const data = await (await page.request.get(base + `/api/qa/lookup/release?release_id=${releaseId}`)).json();
   await expect(first.locator("td").nth(0)).toHaveText(data.apps[0].app_name);
   await expect(first.locator("td").nth(1)).toHaveText(data.apps[0].app_id);
 });
@@ -26,7 +26,7 @@ test("image digest resolves historical app_info and assembles commands with the 
   const input = page.getByRole("textbox", { name: "完整镜像名", exact: true });
   await input.fill(`docker pull ${image}`);
   await expect(input).toHaveValue(image);
-  const request = page.waitForResponse(r => r.url().endsWith("/api/lookup/images"));
+  const request = page.waitForResponse(r => r.url().endsWith("/api/qa/lookup/images"));
   await page.getByTestId("lookup-search").click();
   const response = await request;
   expect(response.ok()).toBeTruthy();
@@ -46,7 +46,7 @@ test("image digest resolves historical app_info and assembles commands with the 
   await expect(sourceLink).toContainText("bb46c60");
   await expect(sourceLink).toHaveAttribute("target", "_blank");
   const sourceUrl = new URL((await sourceLink.getAttribute("href"))!, base);
-  expect(sourceUrl.pathname).toBe("/api/lookup/app-info");
+  expect(sourceUrl.pathname).toBe("/api/qa/lookup/app-info");
   expect(sourceUrl.searchParams.get("image")).toBe(image);
   expect(sourceUrl.searchParams.get("commit_id")).toBe("bb46c60");
   const source = await page.request.get(sourceUrl.toString());
@@ -88,9 +88,9 @@ test("QA can query images and denied roles cannot call the image endpoint", asyn
   await page.getByTestId("lookup-search").click();
   await expect(page.getByTestId("lookup-image-result")).toBeVisible();
   for (const username of ["app_guest", "app_spd"]) {
-    await page.request.post(base + "/api/logout");
+    await page.request.post(base + "/api/platform/auth/logout");
     await page.request.post(base + "/api/login", { data: { username, password: "test-password" } });
-    expect((await page.request.get(base + `/api/lookup/image?image=${encodeURIComponent(image)}`)).status()).toBe(403);
+    expect((await page.request.get(base + `/api/qa/lookup/image?image=${encodeURIComponent(image)}`)).status()).toBe(403);
     await page.goto(base + "/lookup");
     await expect(page.getByTestId("lookup-page")).toHaveCount(0);
   }
@@ -103,7 +103,7 @@ test("HPCC and MACA resolve the same App while preserving actual image and relea
   await page.goto(base + "/lookup");
   await page.getByRole("button", { name: "按镜像 digest", exact: true }).click();
   await page.getByLabel("完整镜像名", { exact: true }).fill([hpcc, debug, image].join("\n"));
-  const returned = page.waitForResponse(r => r.url().endsWith("/api/lookup/images"));
+  const returned = page.waitForResponse(r => r.url().endsWith("/api/qa/lookup/images"));
   await page.getByTestId("lookup-search").click();
   const response = await returned;
   expect(response.ok()).toBeTruthy();

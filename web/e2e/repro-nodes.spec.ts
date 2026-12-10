@@ -9,7 +9,7 @@ for (const width of [1440,390]) {
       {name:'owner-x86-84',arch:'amd64',docker_host:'ssh://fu_pde-hpc_bot@10.0.100.84',priority:200,enabled:true,extra_hosts:{},buildkit_config:'/worker/buildkit.toml'}]};
     await page.route('**/api/**',async route=>{
       const request=route.request(),path=new URL(request.url()).pathname;let data:unknown={};
-      if(path==='/api/me')data={user:{username:'rm',role:'RM'}};
+      if(path==='/api/platform/auth/me')data={user:{username:'rm',role:'RM'}};
       if(path==='/api/state')data={releases:[],apps:[],user_display_names:{}};
       if(path==='/api/cicd-agent/repro-nodes'){
         if(request.method()==='PUT')pool={...pool,...request.postDataJSON(),revision:pool.revision+1};data=pool;

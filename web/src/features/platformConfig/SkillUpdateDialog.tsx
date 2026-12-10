@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "../jiraAgent/skillUpload.css";
 import { SkillDiff, SkillService } from "../jiraAgent/SkillPackage";
 import { applySkill, previewSkill, uploadSkill, skillUpdates, skillBackup, reconcileSkill, saveSkillFile, type SkillPreview, type SkillUpdate } from "../jiraAgent/skillPackagesApi";
 import type { AgentConnection } from "../jiraAgent/jiraAgentApi";

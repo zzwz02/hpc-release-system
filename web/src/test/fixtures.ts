@@ -1,12 +1,7 @@
 /** Test fixtures for the monthly release model (App, Entry, cycle, state). */
-import type {
-  App,
-  AppInfoVersion,
-  Entry,
-  ReleaseDetail,
-  ReleaseSummary,
-  StatePayload,
-} from "../types";
+import type { App, AppInfoVersion } from "../features/appWorkbench/types";
+import type { Entry, ReleaseDetail, ReleaseSummary } from "../features/init/types";
+import type { StatePayload } from "../types/state";
 
 export function makeAppInfo(overrides: Partial<AppInfoVersion> = {}): AppInfoVersion {
   return {

@@ -22,6 +22,42 @@ export function register401Handler(fn: Handler401): void {
 interface ApiEnvelope {
   ok?: boolean;
   error?: string;
+  code?: string;
+  request_id?: string;
+}
+
+/** Normalized API error preserving backend message plus optional metadata. */
+export class ApiError extends Error {
+  code?: string;
+  requestId?: string;
+  status?: number;
+
+  constructor(
+    message: string,
+    opts?: { code?: string; requestId?: string; status?: number },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    if (opts?.code) this.code = opts.code;
+    if (opts?.requestId) this.requestId = opts.requestId;
+    if (opts?.status !== undefined) this.status = opts.status;
+  }
+}
+
+function buildApiError(
+  envelope: ApiEnvelope | null | undefined,
+  fallbackMessage: string,
+  status?: number,
+): ApiError {
+  const message =
+    (typeof envelope?.error === "string" && envelope.error.trim()
+      ? envelope.error
+      : fallbackMessage) || (status !== undefined ? `HTTP ${status}` : "Request failed");
+  return new ApiError(message, {
+    code: typeof envelope?.code === "string" ? envelope.code : undefined,
+    requestId: typeof envelope?.request_id === "string" ? envelope.request_id : undefined,
+    status,
+  });
 }
 
 /** Core fetch wrapper. All requests use credentials:'include' for session cookie. */
@@ -43,9 +79,9 @@ export async function apiFetch<T = unknown>(
     .json()
     .catch(() => ({}));
 
-  if (!res.ok || data.error) {
+  if (!res.ok || data.ok === false || data.error) {
     if (res.status === 401) _on401();
-    throw new Error((data.error as string | undefined) ?? res.statusText);
+    throw buildApiError(data, res.statusText, res.status);
   }
 
   return data as T;
@@ -84,14 +120,16 @@ export async function apiPostNdjson<T = unknown>(
   if (!res.ok) {
     if (res.status === 401) _on401();
     const raw = await res.text().catch(() => "");
-    let message = raw || res.statusText;
+    let envelope: ApiEnvelope | null = null;
     try {
-      const parsed = JSON.parse(raw) as ApiEnvelope;
-      message = parsed.error || message;
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object") {
+        envelope = parsed as ApiEnvelope;
+      }
     } catch {
       // Keep the plain-text response as the error message.
     }
-    throw new Error(message || `HTTP ${res.status}`);
+    throw buildApiError(envelope, raw || res.statusText, res.status);
   }
   if (!res.body) {
     throw new Error("服务器未返回批量拉取进度流");
@@ -144,11 +182,30 @@ export async function apiGetText(path: string): Promise<{
   const res = await fetch(path, { credentials: "include" });
   if (res.status === 401) {
     _on401();
-    throw new Error("Login required");
+    const raw = await res.text().catch(() => "");
+    let envelope: ApiEnvelope | null = null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object") {
+        envelope = parsed as ApiEnvelope;
+      }
+    } catch {
+      // Fall back to default message.
+    }
+    throw buildApiError(envelope, "Login required", res.status);
   }
   if (!res.ok) {
-    const body = await res.text().catch(() => res.statusText);
-    throw new Error(body || res.statusText);
+    const raw = await res.text().catch(() => "");
+    let envelope: ApiEnvelope | null = null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object") {
+        envelope = parsed as ApiEnvelope;
+      }
+    } catch {
+      // Fall back to plain-text response.
+    }
+    throw buildApiError(envelope, raw || res.statusText, res.status);
   }
   const text = await res.text();
   return { text, headers: res.headers };
@@ -160,7 +217,7 @@ export async function apiGetBlob(path: string): Promise<Blob> {
   if (res.status === 401) _on401();
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as ApiEnvelope;
-    throw new Error(data.error || res.statusText);
+    throw buildApiError(data, res.statusText, res.status);
   }
   return res.blob();
 }

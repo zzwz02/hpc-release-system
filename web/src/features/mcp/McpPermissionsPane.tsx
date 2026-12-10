@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { toast } from "../../lib/toast";
 import { getPermissions, savePermissions, type McpPermissions } from "./mcpApi";
 
@@ -11,9 +12,9 @@ type Draft = {
 
 const CATEGORY_TITLES: Record<string, string> = { jira: "JIRA", wiki: "WIKI", skill: "技能" };
 
-export function McpPermissionsPane({ viewer, active }: { viewer: string; active: boolean }) {
+export function McpPermissionsPane({ auth, active }: { auth: AuthScope | null | undefined; active: boolean }) {
   const queryClient = useQueryClient();
-  const queryKey = ["mcp", "permissions", viewer];
+  const queryKey = queryKeys.mcp.permissions(auth);
   const matrixQuery = useQuery({ queryKey, queryFn: getPermissions, enabled: active, refetchOnWindowFocus: false });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [guestSearch, setGuestSearch] = useState("");
@@ -24,7 +25,7 @@ export function McpPermissionsPane({ viewer, active }: { viewer: string; active:
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKey, updated);
       setDraft(null);
-      void queryClient.invalidateQueries({ queryKey: ["mcp", "info"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.info(auth) });
       toast.success("MCP 权限已保存");
     },
   });

@@ -33,7 +33,7 @@ export function BatchImageLookupPane() {
     setBusy(true); setError(""); setResult(null);
     const images = input.split(/\r?\n/).map(line => stripDockerPullPrefix(line).trim()).filter(Boolean);
     try {
-      const data = await apiPost<BatchResult>("/api/lookup/images", { images });
+      const data = await apiPost<BatchResult>("/api/qa/lookup/images", { images });
       if (id === request.value) setResult(data);
     } catch (e) {
       if (id === request.value) setError(e instanceof Error ? e.message : String(e));
@@ -91,7 +91,7 @@ export function BatchImageLookupPane() {
         {result.images.map(source => <details key={source.image} className="mt-8">
           <summary>{source.app_id || "未能唯一确定 app_id"} {source.app_version} · HPC {source.hpc_version || "未找到版本 tag"} · Commit {source.commit_id}</summary>
           <p className="mono small break">{source.image}</p>
-          <a href={`/api/lookup/app-info?${new URLSearchParams({ image: source.image, commit_id: source.commit_id })}`} target="_blank" rel="noopener noreferrer" data-testid="app-info-source-link">{source.git_url} @ {source.commit_id}</a>
+          <a href={`/api/qa/lookup/app-info?${new URLSearchParams({ image: source.image, commit_id: source.commit_id })}`} target="_blank" rel="noopener noreferrer" data-testid="app-info-source-link">{source.git_url} @ {source.commit_id}</a>
           {source.tags.map(tag => <div className="mono small break mt-4" key={tag}>{tag}</div>)}
         </details>)}
       </div>

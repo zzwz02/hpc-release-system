@@ -5,6 +5,7 @@ pool automatically, so this does not block the event loop.
 
 Ported from server.py:1424-1461.
 """
+
 from __future__ import annotations
 
 import io
@@ -20,7 +21,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from app.config import settings
+from app.core.api.errors import GerritNetworkError
+from app.core.config import settings
 from app.integrations.read_session import current_session
 
 GERRIT_FETCH_TIMEOUT_SECONDS = 10
@@ -63,23 +65,43 @@ class _ReadOrigin:
         # communicate() would wait until the master exits instead of returning.
         with path.with_suffix(".log").open("wb") as log:
             subprocess.run(
-                ["ssh", "-o", "BatchMode=yes", "-o", "ControlMaster=yes",
-                 "-o", "ControlPersist=5s", "-o", f"ControlPath={path}",
-                 "-N", "-f", *self.port_args, self.target],
-                stdout=subprocess.DEVNULL, stderr=log, check=True,
+                [
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ControlMaster=yes",
+                    "-o",
+                    "ControlPersist=5s",
+                    "-o",
+                    f"ControlPath={path}",
+                    "-N",
+                    "-f",
+                    *self.port_args,
+                    self.target,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+                check=True,
                 timeout=GERRIT_FETCH_TIMEOUT_SECONDS,
             )
 
     @contextmanager
     def lease(self):
         with self._lock:
-            if self._error is None and (not self._started or any(not path.exists() for path in self.paths)):
+            if self._error is None and (
+                not self._started or any(not path.exists() for path in self.paths)
+            ):
                 self._started = True
                 try:
                     with ThreadPoolExecutor(max_workers=READ_CONNECTIONS) as pool:
-                        list(pool.map(self._start, [path for path in self.paths if not path.exists()]))
+                        list(
+                            pool.map(
+                                self._start, [path for path in self.paths if not path.exists()]
+                            )
+                        )
                 except (OSError, subprocess.SubprocessError) as exc:
-                    self._error = RuntimeError("无法建立 Gerrit SSH 读取连接")
+                    self._error = GerritNetworkError("无法建立 Gerrit SSH 读取连接")
                     self.close()
                     logger.warning("Gerrit SSH 读取连接失败：%s", type(exc).__name__)
             if self._error is not None:
@@ -96,7 +118,8 @@ class _ReadOrigin:
             try:
                 subprocess.run(
                     ["ssh", "-S", str(path), *self.port_args, "-O", "exit", self.target],
-                    capture_output=True, timeout=GERRIT_FETCH_TIMEOUT_SECONDS,
+                    capture_output=True,
+                    timeout=GERRIT_FETCH_TIMEOUT_SECONDS,
                 )
             except (OSError, subprocess.TimeoutExpired):
                 logger.warning("关闭 Gerrit 读取连接失败")
@@ -104,6 +127,7 @@ class _ReadOrigin:
 
 class ReadConnections:
     """A request-owned SSH pool, isolated by host, port and SSH account."""
+
     def __init__(self):
         self._lock = threading.Lock()
         self._origins = {}
@@ -199,16 +223,20 @@ def _noninteractive_git_prefix(control_path: Path) -> list[str]:
     return ["git", "-c", f"core.sshCommand={ssh_command}"]
 
 
-def _ls_remote(git_prefix: list[str], remote_url: str, branch: str, project_root: str | Path) -> str:
+def _ls_remote(
+    git_prefix: list[str], remote_url: str, branch: str, project_root: str | Path
+) -> str:
     try:
         ref = _run_git([*git_prefix, "ls-remote", remote_url, branch], cwd=project_root)
         line = ref.stdout.decode("utf-8", errors="replace").splitlines()[0]
         return line.split()[0]
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, IndexError) as exc:
-        raise RuntimeError(f"无法获取 Gerrit commit id: {exc}") from exc
+        raise GerritNetworkError(f"无法获取 Gerrit commit id: {exc}") from exc
 
 
-def _archive_app_info(git_prefix: list[str], remote_url: str, commit_id: str, project_root: str | Path) -> str:
+def _archive_app_info(
+    git_prefix: list[str], remote_url: str, commit_id: str, project_root: str | Path
+) -> str:
     try:
         archive = _run_git(
             [*git_prefix, "archive", f"--remote={remote_url}", commit_id, "app_info.json"],
@@ -219,7 +247,7 @@ def _archive_app_info(git_prefix: list[str], remote_url: str, commit_id: str, pr
             member = tar.getmember("app_info.json")
             extracted = tar.extractfile(member)
             if not extracted:
-                raise RuntimeError("archive 中 app_info.json 为空")
+                raise GerritNetworkError("archive 中 app_info.json 为空")
             return extracted.read().decode("utf-8")
     except (
         subprocess.CalledProcessError,
@@ -228,7 +256,7 @@ def _archive_app_info(git_prefix: list[str], remote_url: str, commit_id: str, pr
         KeyError,
         UnicodeDecodeError,
     ) as exc:
-        raise RuntimeError(f"无法从 Gerrit 拉取 app_info.json: {exc}") from exc
+        raise GerritNetworkError(f"无法从 Gerrit 拉取 app_info.json: {exc}") from exc
 
 
 def head_commit(git_url: str, branch: str, *, project_root: str | Path) -> str:
@@ -236,9 +264,11 @@ def head_commit(git_url: str, branch: str, *, project_root: str | Path) -> str:
     if not git_url or not branch:
         raise RuntimeError("Gerrit URL 和 branch 不能为空")
     remote = gerrit_remote_url(git_url)
+
     def read():
         with _read_prefix(remote) as prefix:
             return _ls_remote(prefix, remote, branch, project_root)
+
     session = current_session()
     return session.memo(("gerrit-head", remote, branch), read) if session else read()
 
@@ -246,22 +276,31 @@ def head_commit(git_url: str, branch: str, *, project_root: str | Path) -> str:
 def fetch_app_info_at(git_url: str, commit_id: str, *, project_root: str | Path) -> str:
     """Return app_info.json at *commit_id*."""
     remote = gerrit_remote_url(git_url)
+
     def read():
         with _read_prefix(remote) as prefix:
             return _archive_app_info(prefix, remote, commit_id, project_root)
+
     session = current_session()
     return session.memo(("gerrit-app-info", remote, commit_id), read) if session else read()
 
 
-def fetch_files_at(git_url: str, revision: str, paths: list[str], *, project_root: str | Path) -> dict[str, bytes]:
+def fetch_files_at(
+    git_url: str, revision: str, paths: list[str], *, project_root: str | Path
+) -> dict[str, bytes]:
     """Read several paths from one repository/revision in a single archive RPC."""
-    if not paths or any(not path or path.startswith(("/", "-")) or any(
-        part in ("", ".", "..") for part in path.split("/")
-    ) for path in paths):
+    if not paths or any(
+        not path
+        or path.startswith(("/", "-"))
+        or any(part in ("", ".", "..") for part in path.split("/"))
+        for path in paths
+    ):
         raise ValueError("Gerrit 文件路径无效")
     remote = gerrit_remote_url(git_url)
     with _read_prefix(remote) as prefix:
-        archive = _run_git([*prefix, "archive", f"--remote={remote}", revision, *paths], cwd=project_root)
+        archive = _run_git(
+            [*prefix, "archive", f"--remote={remote}", revision, *paths], cwd=project_root
+        )
     with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:*") as tar:
         result = {}
         for path in paths:
@@ -282,7 +321,7 @@ def branch_heads(git_url: str, *, project_root: str | Path) -> dict[str, str]:
         with _read_prefix(remote) as prefix:
             result = _run_git([*prefix, "ls-remote", "--heads", remote], cwd=project_root)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("无法读取 Gerrit 分支引用，不能确定历史镜像的 git_branch") from exc
+        raise GerritNetworkError("无法读取 Gerrit 分支引用，不能确定历史镜像的 git_branch") from exc
     return {
         ref.removeprefix("refs/heads/"): commit
         for line in result.stdout.decode("utf-8").splitlines()
@@ -328,8 +367,10 @@ def latest_path_commit(
     if not git_url or not branch:
         raise RuntimeError("Gerrit URL 和 branch 不能为空")
     clean_path = (path or "").strip().strip("/")
-    if not clean_path or clean_path.startswith("-") or any(
-        part in ("", ".", "..") for part in clean_path.split("/")
+    if (
+        not clean_path
+        or clean_path.startswith("-")
+        or any(part in ("", ".", "..") for part in clean_path.split("/"))
     ):
         raise ValueError("Gerrit 监控目录路径无效")
 
@@ -356,7 +397,7 @@ def latest_path_commit(
                 "",
             )
             if not head_sha:
-                raise RuntimeError(f"无法获取 Gerrit 分支 {branch} 的 commit id")
+                raise GerritNetworkError(f"无法获取 Gerrit 分支 {branch} 的 commit id")
             if known_head and known_path_commit and head_sha == known_head:
                 return head_sha, known_path_commit
 
@@ -385,11 +426,15 @@ def latest_path_commit(
                 .strip()
             )
             if not path_sha:
-                raise RuntimeError(f"Gerrit 分支 {branch} 中未找到目录 {clean_path} 的提交记录")
+                raise GerritNetworkError(
+                    f"Gerrit 分支 {branch} 中未找到目录 {clean_path} 的提交记录"
+                )
             return fetched_head, path_sha
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"读取 Gerrit 目录 {clean_path} commit id 超时") from exc
+        raise GerritNetworkError(f"读取 Gerrit 目录 {clean_path} commit id 超时") from exc
     except subprocess.CalledProcessError as exc:
         lines = (exc.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
         summary = lines[-1][:200] if lines else f"exit {exc.returncode}"
-        raise RuntimeError(f"读取 Gerrit 目录 {clean_path} commit id 失败：{summary}") from exc
+        raise GerritNetworkError(
+            f"读取 Gerrit 目录 {clean_path} commit id 失败：{summary}"
+        ) from exc

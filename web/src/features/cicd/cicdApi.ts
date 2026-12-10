@@ -30,7 +30,7 @@ import type {
   CicdReDispatchResponse,
   CicdApplyReturnedResponse,
   CicdMarkVisitedResponse,
-} from "../../types";
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // GET

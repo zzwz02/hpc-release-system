@@ -1,9 +1,9 @@
 /** The manual sheet ↔ account table, the only source of the mapping (RM only). */
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { toast } from "../../lib/toast";
 import {
-  WEEKLY_CHECK_MEMBERS_KEY,
   getMembers,
   parseMemberRows,
   saveMembers,
@@ -14,9 +14,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function MembersDialog({ onClose }: { onClose: () => void }) {
+export function MembersDialog({ auth, onClose }: { auth?: AuthScope | null; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const membersQuery = useQuery({ queryKey: WEEKLY_CHECK_MEMBERS_KEY, queryFn: getMembers });
+  const membersKey = queryKeys.weeklyReport.members(auth);
+  const membersQuery = useQuery({ queryKey: membersKey, queryFn: getMembers });
   const loaded = membersQuery.data;
   const [rows, setRows] = useState<Member[] | null>(null);
   const [pasted, setPasted] = useState("");
@@ -47,7 +48,7 @@ export function MembersDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       const saved = await saveMembers(editing, loaded.version);
-      queryClient.setQueryData(WEEKLY_CHECK_MEMBERS_KEY, saved);
+      queryClient.setQueryData(membersKey, saved);
       toast.success("手工对应已保存，下一次分析生效");
       onClose();
     } catch (error) {

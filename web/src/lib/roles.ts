@@ -8,7 +8,8 @@
  * what they need.
  */
 
-import type { App, User } from "../types";
+import type { App } from "../features/appWorkbench/types";
+import type { User } from "../types/common";
 import { can, canAccessTab } from "./accessControl";
 
 /** True when the user's role is RM. */

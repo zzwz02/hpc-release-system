@@ -43,18 +43,18 @@ python3 deploy/jira-agent/build_skillhub_pack.py \
 ## 验证与发布
 
 ```bash
-python -m pytest -q tests/test_skillhub_pack.py tests/test_opencode_pack.py
-python3 tests/check_skillhub_runtime.py \
+python -m pytest -q tests/jira_agent/test_skillhub_pack.py tests/jira_agent/test_opencode_pack.py
+python3 tests/harnesses/check_skillhub_runtime.py \
   --package deploy/jira-agent/hpc/.agents/skills/hpc-jira-agent \
   --report-dir /path/to/full-source-records
-python3 tests/check_skillhub_website.py \
+python3 tests/harnesses/check_skillhub_website.py \
   --package /path/to/new-release/hpc-jira-agent \
   --report-dir /path/to/website-package-records
 ```
 
 完整源码检查复用原来的全部加载模式测试，验证独立客户端没有被破坏；公司 Jira 替换为回环服务。网站包检查从源码引用原始本地读取测试、针对最终包执行，核对字段、评论、附件、采集完整性和损坏输入，并验证缺少客户端时不访问网络。trace 入口实际执行 `--help` 以检查 CLI 与导入；这不等同于已进行 GPU trace 实验。
 
-开发边界与错误输出检查保留在 `tests/check_skillhub_boundaries.py` 和 `tests/check_jira_skill_error_output.py`，针对完整源码运行。`main@570768c` 的参考文档检查有 11 条文字锚点失败，之前已确认与路径边界修复后输出相同。这是既有未解决项，移出运行包不代表这些断言已修好。
+开发边界与错误输出检查保留在 `tests/harnesses/check_skillhub_boundaries.py` 和 `tests/harnesses/check_jira_skill_error_output.py`，针对完整源码运行。`main@570768c` 的参考文档检查有 11 条文字锚点失败，之前已确认与路径边界修复后输出相同。这是既有未解决项，移出运行包不代表这些断言已修好。
 
 上传本人私有 SkillHub 后记录上传、扫描、可安装列表和下载结果。HTTP 202 不等于发布成功。排除是明确减少运行包提供的能力，不通过改名、包装或运行时恢复文件隐藏功能，也不调整平台扫描规则。
 

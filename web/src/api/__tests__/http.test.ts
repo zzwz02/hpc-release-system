@@ -5,7 +5,16 @@
  * All tests mock global.fetch to avoid any real network calls.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { apiFetch, apiPost, apiPostNdjson, apiGet, register401Handler } from "../http";
+import {
+  ApiError,
+  apiFetch,
+  apiPost,
+  apiPostNdjson,
+  apiGet,
+  apiGetText,
+  apiGetBlob,
+  register401Handler,
+} from "../http";
 
 // Helper to create a mock Response
 function mockResponse(
@@ -134,14 +143,14 @@ describe("apiPostNdjson", () => {
     const events: Array<Record<string, unknown>> = [];
 
     await apiPostNdjson<Record<string, unknown>>(
-      "/api/app-info/fetch-all",
+      "/api/apps/app-info/fetch-all",
       { release_id: "rel-1" },
       (event) => events.push(event),
     );
 
     expect(events.map((event) => event.type)).toEqual(["start", "item", "complete"]);
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/app-info/fetch-all",
+      "/api/apps/app-info/fetch-all",
       expect.objectContaining({
         method: "POST",
         credentials: "include",
@@ -155,7 +164,7 @@ describe("apiPostNdjson", () => {
       "fetch",
       vi.fn().mockResolvedValue(mockResponse({ ok: false, error: "Release 已锁定" }, 400)),
     );
-    await expect(apiPostNdjson("/api/app-info/fetch-all", {}, vi.fn()))
+    await expect(apiPostNdjson("/api/apps/app-info/fetch-all", {}, vi.fn()))
       .rejects.toThrow("Release 已锁定");
   });
 });
@@ -170,5 +179,64 @@ describe("apiGet", () => {
       "/api/state",
       expect.objectContaining({ credentials: "include" }),
     );
+  });
+});
+
+describe("ApiError envelope handling", () => {
+  it("preserves error message, code, requestId, and status on normalized error envelope", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        mockResponse(
+          { ok: false, error: "无权限", code: "forbidden", request_id: "req-123" },
+          403,
+        ),
+      ),
+    );
+    await expect(apiFetch("/api/state")).rejects.toMatchObject({
+      name: "ApiError",
+      message: "无权限",
+      code: "forbidden",
+      requestId: "req-123",
+      status: 403,
+    });
+  });
+
+  it("throws ApiError when response has ok: false even with HTTP 200", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        mockResponse({ ok: false, error: "校验失败", code: "validation_error" }, 200),
+      ),
+    );
+    await expect(apiFetch("/api/state")).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("parses JSON error envelope in apiGetText and apiGetBlob", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        mockResponse({ ok: false, error: "不存在", code: "not_found", request_id: "req-404" }, 404),
+      ),
+    );
+    await expect(apiGetText("/api/artifacts/test-scope.csv")).rejects.toMatchObject({
+      message: "不存在",
+      code: "not_found",
+      requestId: "req-404",
+      status: 404,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        mockResponse({ ok: false, error: "导出失败", code: "bad_request", request_id: "req-400" }, 400),
+      ),
+    );
+    await expect(apiGetBlob("/api/qa/test-results/export")).rejects.toMatchObject({
+      message: "导出失败",
+      code: "bad_request",
+      requestId: "req-400",
+      status: 400,
+    });
   });
 });

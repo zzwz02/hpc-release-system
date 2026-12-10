@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 
 interface EnvironmentPreview {
   environment: string;
@@ -19,7 +20,7 @@ export function QaEnvironmentPreview({ reportId, environment }: { reportId: numb
   const id = useId();
   const open = anchor?.identity === identity;
   const preview = useQuery({
-    queryKey: ["qa-environment-preview", user?.username, user?.role, reportId, environment],
+    queryKey: queryKeys.qaReport.environmentPreview(user, reportId, environment),
     queryFn: () => apiGet<EnvironmentPreview>(`/api/qa/test-results/${reportId}/environment?${new URLSearchParams({ name: environment })}`),
     enabled: open,
     // Report IDs are immutable; repeated rows can share the same sheet preview.

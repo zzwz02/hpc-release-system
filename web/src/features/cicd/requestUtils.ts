@@ -1,5 +1,6 @@
 /** Shared display helpers for CICD requests (App 工作台 and CICD 工作台). */
-import type { App, CicdRequest } from "../../types";
+import type { App } from "../appWorkbench/types";
+import type { CicdRequest } from "./types";
 import { cicdPayloadConfigLabels, cicdStatusLabel } from "../../lib/domainMetadata";
 import { formatCicdRepoPath } from "../../lib/git";
 

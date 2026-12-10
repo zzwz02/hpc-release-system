@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { Markdown } from "../../components/Markdown";
 import { readLearningMaterial, type LearningSource, type LearningProposal } from "./jiraLearningApi";
 
@@ -36,7 +37,7 @@ function MaterialBody({ jobId, source }: { jobId: string; source: LearningSource
   const { user } = useAuth();
   const [offset, setOffset] = useState(0);
   const [history, setHistory] = useState<number[]>([]);
-  const body = useQuery({ queryKey: ["jira-learning", user?.username, "body", jobId, source.id, offset], queryFn: () => readLearningMaterial(jobId, source.id, offset), staleTime: Infinity });
+  const body = useQuery({ queryKey: queryKeys.jiraLearning.body(user, jobId, source.id, offset), queryFn: () => readLearningMaterial(jobId, source.id, offset), staleTime: Infinity });
   if (body.isError) return <p role="alert">读取失败：{String(body.error)}</p>;
   if (!body.data) return <p className="muted">正在读取正文…</p>;
   const content = body.data.contentItems.find((item) => item.type === "inputText")?.text || "{}";

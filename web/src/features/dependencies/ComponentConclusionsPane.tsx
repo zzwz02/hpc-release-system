@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet, apiPost } from "../../api/http";
+import { queryKeys } from "../../api/queryKeys";
 import { RefreshBar } from "../../components/RefreshBar";
 import { TestScopeTable } from "../../components/TestScopeTable";
 import { can } from "../../lib/accessControl";
@@ -21,7 +22,7 @@ interface AppResult {
 }
 interface Report extends ReportSummary { apps: AppResult[] }
 interface Draft { qa_status: string; qa_comment: string; revision: number }
-const BASE = "/api/component-compatibility";
+const BASE = "/api/qa/component-compatibility";
 const COLUMNS = [
   ["app_id", "app_id"], ["app_name", "App"], ["app_version", "app_version"],
   ["hpc_version", "hpc_version"], ["qa_status", "QA 结论"], ["qa_comment", "comment（选填）"],
@@ -41,8 +42,8 @@ function Workspace() {
   const { user } = useAuth();
   const editable = can(user?.role, "qa.edit");
   const queries = useQueryClient();
-  const listKey = ["component-compatibility", user?.username, user?.role, "reports"];
-  const detailKey = (id: number) => ["component-compatibility", user?.username, user?.role, "report", id];
+  const listKey = queryKeys.dependencies.conclusionsList(user);
+  const detailKey = (id: number) => queryKeys.dependencies.conclusionsDetail(user, id);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [creating, setCreating] = useState(false);
@@ -70,8 +71,8 @@ function Workspace() {
   const activeId = selectedId ?? reports[0]?.id;
   const detail = useQuery({ queryKey: detailKey(activeId ?? 0), queryFn: () => apiGet<Report>(`${BASE}/${activeId}`),
     enabled: !!activeId && !list.error, staleTime: 0, refetchOnMount: "always" });
-  const choices = useQuery({ queryKey: ["component-compatibility", user?.username, user?.role, "components"],
-    queryFn: () => apiGet<{ components: { component: string; app_count: number; all_apps?: boolean }[]; preview_id?: string }>(`${BASE}/components`),
+  const choices = useQuery({ queryKey: queryKeys.dependencies.components(user),
+    queryFn: () => apiGet<{ components: { component: string; app_count: number; all_apps?: boolean }[]; preview_id?: string }>("/api/component-compatibility/components"),
     enabled: creating && editable, refetchOnMount: "always", retry: false });
 
   async function discard() {

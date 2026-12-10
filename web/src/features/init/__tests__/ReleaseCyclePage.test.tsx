@@ -26,7 +26,7 @@ function mockApi(state: StatePayload) {
     if (url.startsWith("/api/releases/defaults")) {
       return { signup_deadline: "2027-01-01 23:59", qa_deadline: "2027-01-26 23:59", release_date: "2027-01-31" };
     }
-    if (url.startsWith("/api/app-info/sync-status")) {
+    if (url.startsWith("/api/apps/app-info/sync-status")) {
       return {
         apps: [
           { app_id: "a", name: "Alpha", cicd_status: "running", git_url: "hpc_a", git_branch: "maca",
@@ -181,7 +181,7 @@ describe("sub-panes", () => {
     fireEvent.click(await screen.findByTestId("subtab-sync"));
     await screen.findByText(/已取消 app_info 每日自动同步/);
     fireEvent.click(screen.getByRole("button", { name: "立即同步全部" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/app-info/sync-all", { release_id: "rel-1" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/apps/app-info/sync-all", { release_id: "rel-1" }));
   });
 
   it.each(["in_progress", "qa_closed", "released"] as const)("disables full sync during %s while retaining individual sync", async phase => {
@@ -194,7 +194,7 @@ describe("sub-panes", () => {
     fireEvent.click(screen.getByRole("button", { name: "立即同步全部" }));
     expect(apiPost).not.toHaveBeenCalled();
     fireEvent.click(within(pane).getByRole("button", { name: /^同步$/ }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/app-info/sync", { app_id: "a", force: true }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/apps/app-info/sync", { app_id: "a", force: true }));
   });
 
   it("lists failed app_info syncs first and filters to failures by default", async () => {

@@ -11,7 +11,7 @@ import type {
   ArtifactKind,
   ArtifactGenerateResponse,
   ArtifactManagerReviewResponse,
-} from "../../types";
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Query keys — single source of truth
@@ -55,12 +55,12 @@ export async function fetchArtifact(
 }
 
 // ---------------------------------------------------------------------------
-// GET /api/test-scope.csv?release_id=...
+// GET /api/artifacts/test-scope.csv?release_id=...
 // ---------------------------------------------------------------------------
 
 export async function fetchTestScopeCsv(releaseId: string): Promise<string> {
   const { text } = await apiGetText(
-    `/api/test-scope.csv?release_id=${encodeURIComponent(releaseId)}`,
+    `/api/artifacts/test-scope.csv?release_id=${encodeURIComponent(releaseId)}`,
   );
   return text;
 }

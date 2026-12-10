@@ -17,7 +17,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-
 SCHEMA = {
     "type": "object",
     "properties": {"value": {"type": "string"}},
@@ -28,7 +27,9 @@ FUNCTION = {
     "name": "read_probe",
     "description": "Read the verification value. It is unknown until this tool returns.",
     "parameters": {
-        "type": "object", "properties": {}, "required": [],
+        "type": "object",
+        "properties": {},
+        "required": [],
         "additionalProperties": False,
     },
     "strict": True,
@@ -43,7 +44,8 @@ PROMPT = (
 def make_request(model, endpoint, output_format, tool_choice, schema_only, effort):
     prompt = (
         "Return only a JSON object with the single key value, whose value is exactly control-ok."
-        if schema_only else PROMPT
+        if schema_only
+        else PROMPT
     )
     body = {"model": model, "stream": False}
     if endpoint == "responses":
@@ -53,9 +55,14 @@ def make_request(model, endpoint, output_format, tool_choice, schema_only, effor
         if not schema_only:
             body["tools"] = [{"type": "function", **FUNCTION}]
         if output_format == "schema":
-            body["text"] = {"format": {
-                "type": "json_schema", "name": "probe_result", "schema": SCHEMA, "strict": True,
-            }}
+            body["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": "probe_result",
+                    "schema": SCHEMA,
+                    "strict": True,
+                }
+            }
         elif output_format == "json":
             body["text"] = {"format": {"type": "json_object"}}
     else:
@@ -65,25 +72,34 @@ def make_request(model, endpoint, output_format, tool_choice, schema_only, effor
         if not schema_only:
             body["tools"] = [{"type": "function", "function": FUNCTION}]
         if output_format == "schema":
-            body["response_format"] = {"type": "json_schema", "json_schema": {
-                "name": "probe_result", "schema": SCHEMA, "strict": True,
-            }}
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "probe_result",
+                    "schema": SCHEMA,
+                    "strict": True,
+                },
+            }
         elif output_format == "json":
             body["response_format"] = {"type": "json_object"}
     if not schema_only:
         body["tool_choice"] = tool_choice
         if tool_choice == "named":
             body["tool_choice"] = (
-                {"type": "function", "name": "read_probe"} if endpoint == "responses"
+                {"type": "function", "name": "read_probe"}
+                if endpoint == "responses"
                 else {"type": "function", "function": {"name": "read_probe"}}
             )
         if output_format == "tool":
             result_tool = {
-                "name": "submit_result", "description": "Submit the exact value read from read_probe.",
-                "parameters": SCHEMA, "strict": True,
+                "name": "submit_result",
+                "description": "Submit the exact value read from read_probe.",
+                "parameters": SCHEMA,
+                "strict": True,
             }
             body["tools"].append(
-                {"type": "function", **result_tool} if endpoint == "responses"
+                {"type": "function", **result_tool}
+                if endpoint == "responses"
                 else {"type": "function", "function": result_tool}
             )
             prompt = (
@@ -100,20 +116,27 @@ def unpack(endpoint, response):
         output = response.get("output") or []
         calls = [item for item in output if item.get("type") == "function_call"]
         text = "".join(
-            part.get("text", "") for item in output if item.get("type") == "message"
-            for part in item.get("content", []) if part.get("type") == "output_text"
+            part.get("text", "")
+            for item in output
+            if item.get("type") == "message"
+            for part in item.get("content", [])
+            if part.get("type") == "output_text"
         )
         return calls, text, output
-    message = ((response.get("choices") or [{}])[0].get("message") or {})
+    message = (response.get("choices") or [{}])[0].get("message") or {}
     return message.get("tool_calls") or [], message.get("content") or "", message
 
 
 def probe(args, model, endpoint, output_format, schema_only=False):
     body = make_request(model, endpoint, output_format, args.tool_choice, schema_only, args.effort)
     row = {
-        "model": model, "endpoint": endpoint, "format": output_format,
+        "model": model,
+        "endpoint": endpoint,
+        "format": output_format,
         "tool_choice": None if schema_only else args.tool_choice,
-        "schema_only": schema_only, "tool_count": 0, "result_tool_count": 0,
+        "schema_only": schema_only,
+        "tool_count": 0,
+        "result_tool_count": 0,
         "value_verified": False,
     }
     if args.print_requests:
@@ -134,7 +157,8 @@ def probe(args, model, endpoint, output_format, schema_only=False):
             with opener.open(request, timeout=args.timeout) as response:
                 row["http_status"] = response.status
                 row["headers"] = {
-                    k: v for k, v in response.headers.items()
+                    k: v
+                    for k, v in response.headers.items()
                     if k.lower() in {"server", "x-litellm-version"}
                 }
                 result = json.load(response)
@@ -148,7 +172,9 @@ def probe(args, model, endpoint, output_format, schema_only=False):
                     parsed = json.loads(text)
                     row["json_valid"] = True
                     row["value_verified"] = (
-                        output_format != "tool" and expected is not None and parsed == {"value": expected}
+                        output_format != "tool"
+                        and expected is not None
+                        and parsed == {"value": expected}
                     )
                 except ValueError:
                     row["json_valid"] = False
@@ -161,11 +187,13 @@ def probe(args, model, endpoint, output_format, schema_only=False):
                 function = call if endpoint == "responses" else call["function"]
                 if output_format == "tool" and function["name"] == "submit_result":
                     row["result_tool_count"] += 1
-                    row["value_verified"] = (
-                        expected is not None and json.loads(function["arguments"]) == {"value": expected}
-                    )
+                    row["value_verified"] = expected is not None and json.loads(
+                        function["arguments"]
+                    ) == {"value": expected}
                     if not row["value_verified"]:
-                        raise ValueError("Result tool did not return the value read from read_probe")
+                        raise ValueError(
+                            "Result tool did not return the value read from read_probe"
+                        )
                     continue
                 if function["name"] != "read_probe" or json.loads(function["arguments"]) != {}:
                     raise ValueError("Unexpected function name or arguments")
@@ -176,14 +204,24 @@ def probe(args, model, endpoint, output_format, schema_only=False):
             tool_result = json.dumps({"value": expected})
             if endpoint == "responses":
                 body["input"].extend(output)
-                body["input"].extend({
-                    "type": "function_call_output", "call_id": call["call_id"], "output": tool_result,
-                } for call in calls)
+                body["input"].extend(
+                    {
+                        "type": "function_call_output",
+                        "call_id": call["call_id"],
+                        "output": tool_result,
+                    }
+                    for call in calls
+                )
             else:
                 body["messages"].append(output)
-                body["messages"].extend({
-                    "role": "tool", "tool_call_id": call["id"], "content": tool_result,
-                } for call in calls)
+                body["messages"].extend(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": tool_result,
+                    }
+                    for call in calls
+                )
             # Required/named are diagnostic controls for the first request only.
             body["tool_choice"] = "auto"
         row["passed"] = row["value_verified"] and (schema_only or row["tool_count"] > 0)
@@ -202,18 +240,33 @@ def main():
     parser.add_argument("--base-url", required=True, help="API prefix, including /v1 if needed")
     parser.add_argument("--model", required=True, action="append")
     parser.add_argument("--endpoint", action="append", choices=["responses", "chat"])
-    parser.add_argument("--format", dest="formats", action="append", choices=["none", "schema", "json", "tool"])
+    parser.add_argument(
+        "--format", dest="formats", action="append", choices=["none", "schema", "json", "tool"]
+    )
     parser.add_argument("--tool-choice", choices=["auto", "required", "named"], default="auto")
     parser.add_argument("--include-schema-only", action="store_true")
     parser.add_argument("--api-key-env", default="LLM_API_KEY")
     parser.add_argument("--effort", choices=["low", "medium", "high"], default=None)
     parser.add_argument("--timeout", type=float, default=90)
     parser.add_argument("--no-proxy", action="store_true")
-    parser.add_argument("--print-requests", action="store_true", help="Print request JSON without network or credentials")
+    parser.add_argument(
+        "--print-requests",
+        action="store_true",
+        help="Print request JSON without network or credentials",
+    )
     args = parser.parse_args()
     url = urllib.parse.urlsplit(args.base_url)
-    if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
-        parser.error("base-url must be an HTTP(S) API prefix without credentials, query, or fragment")
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+    ):
+        parser.error(
+            "base-url must be an HTTP(S) API prefix without credentials, query, or fragment"
+        )
     if args.timeout <= 0:
         parser.error("timeout must be positive")
     if not args.print_requests and not os.environ.get(args.api_key_env):

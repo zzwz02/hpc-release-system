@@ -16,7 +16,6 @@ describe("shared access control", () => {
     expect(rolesForTab("cicd")).toEqual(["RM", "Owner", "SPD"]);
     expect(rolesForTab("jenkins-failures")).toEqual(["RM", "Owner", "SPD", "QA"]);
     expect(rolesForTab("cicd-assistant")).toEqual(["RM", "Owner", "SPD"]);
-    expect(rolesForTab("cicd-assistant-v2")).toEqual(["RM", "Owner", "SPD"]);
     expect(rolesForTab("jira-agent")).toEqual(["RM", "Owner"]);
     expect(rolesForTab("weekly-report")).toEqual(["RM", "Owner"]);
     expect(rolesForTab("mcp")).toEqual(["RM", "Owner", "QA", "SPD", "Guest"]);
@@ -37,6 +36,7 @@ describe("shared access control", () => {
     expect(can("SPD", "cicd.delivery.return")).toBe(true);
     expect(rolesForCapability("app.app_info.sync")).toEqual(["RM", "Owner"]);
     expect(rolesForCapability("notification.manage")).toEqual(["RM"]);
+    expect(rolesForCapability("llm.manage")).toEqual(["RM"]);
     expect(rolesForCapability("app.app_info.expand_qa_scope")).toEqual(["QA"]);
   });
 });

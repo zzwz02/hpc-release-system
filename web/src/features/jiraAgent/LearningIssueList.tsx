@@ -4,6 +4,7 @@ import { LearningTaskList } from "./LearningTaskList";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { addLearningIssues, learningActive, LEARNING_JOB_LABELS, LEARNING_JOB_TONES, listLearningIssues, previewLearningIssues, type LearningIssue } from "./jiraLearningApi";
 
 export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSelect }: {
@@ -17,7 +18,7 @@ export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSe
   const [count, setCount] = useState(50);
   const [history, setHistory] = useState(false);
   const query = useQuery({
-    queryKey: ["jira-learning", user?.username, "issues"], queryFn: listLearningIssues, enabled: !tasks,
+    queryKey: queryKeys.jiraLearning.issues(user), queryFn: listLearningIssues, enabled: !tasks,
     refetchInterval: (q) => q.state.data?.issues.some((item) => item.learning && learningActive(item.learning.status)) ? 5000 : false,
   });
   const needle = filter.trim().toLowerCase();
@@ -73,6 +74,7 @@ export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSe
 }
 
 function HistoryDialog({ onClose }: { onClose: () => void }) {
+  const { user } = useAuth();
   const [query, setQuery] = useState("");
   const [issues, setIssues] = useState<LearningIssue[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -90,7 +92,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
     setBusy(true); setError("");
     try {
       const result = await addLearningIssues(selected);
-      await client.invalidateQueries({ queryKey: ["jira-learning"] });
+      await client.invalidateQueries({ queryKey: queryKeys.jiraLearning.root(user) });
       if (result.missing.length) { setSelected(result.missing); setError("未加入：" + result.missing.join("、")); }
       else onClose();
     } catch (failure) { setError(String(failure)); }

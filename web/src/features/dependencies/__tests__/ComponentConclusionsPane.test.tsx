@@ -31,11 +31,11 @@ beforeEach(() => {
   vi.mocked(confirmDialog).mockResolvedValue(true);
   vi.mocked(apiGet).mockImplementation(async path => {
     if (path.endsWith("/components")) return { components: [{ component: initial.component, app_count: 1 }] };
-    if (path === "/api/component-compatibility") return { reports: structuredClone(reports) };
+    if (path === "/api/qa/component-compatibility") return { reports: structuredClone(reports) };
     return structuredClone(reports.find(item => path.endsWith(`/${item.id}`)));
   });
   vi.mocked(apiPost).mockImplementation(async (path, raw) => {
-    if (path === "/api/component-compatibility") {
+    if (path === "/api/qa/component-compatibility") {
       const body = raw as { component: string; component_version: string };
       const report = { ...structuredClone(initial), ...body, id: 2 };
       reports.unshift(report); return structuredClone(report);
@@ -71,7 +71,7 @@ it("creates a component version before filling its App conclusions", async () =>
   fireEvent.change(within(form).getByLabelText("组件版本（MACA 版本）"), { target: { value: "3.10.1" } });
   fireEvent.submit(form);
   await waitFor(() => expect(screen.getByLabelText("查看已有记录")).toHaveValue("2"));
-  expect(vi.mocked(apiPost)).toHaveBeenCalledWith("/api/component-compatibility", { component: initial.component, component_version: "3.10.1" });
+  expect(vi.mocked(apiPost)).toHaveBeenCalledWith("/api/qa/component-compatibility", { component: initial.component, component_version: "3.10.1" });
   expect(await screen.findByLabelText("PyG 的结论")).toHaveValue("");
 });
 
@@ -87,7 +87,7 @@ it("offers one combined driver/SDK choice for all Apps and submits the prepared 
   fireEvent.change(within(form).getByLabelText("组件"), { target: { value: "driver-sdk" } });
   fireEvent.change(within(form).getByLabelText("组件版本（MACA 版本）"), { target: { value: "3.10.1" } });
   fireEvent.submit(form);
-  await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/component-compatibility", {
+  await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/qa/component-compatibility", {
     component: "driver-sdk", component_version: "3.10.1", preview_id: "prepared-for-qa",
   }));
   await waitFor(() => expect(screen.getByLabelText("查看已有记录")).toHaveValue("2"));
@@ -137,7 +137,7 @@ it("saves optional comments with the displayed row revision and reads the update
   expect(useUiStore.getState().componentCompatibilityDirty).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "保存 PyG 的兼容性结论" }));
   await screen.findByText(/模拟保存成功|已创建|qa · 2026-11-16 11:00:00/);
-  expect(vi.mocked(apiPost)).toHaveBeenCalledWith("/api/component-compatibility/1/apps/pyg", { qa_status: "fail", qa_comment: "", revision: 0 });
+  expect(vi.mocked(apiPost)).toHaveBeenCalledWith("/api/qa/component-compatibility/1/apps/pyg", { qa_status: "fail", qa_comment: "", revision: 0 });
   await waitFor(() => expect(screen.getByRole("button", { name: "保存 PyG 的兼容性结论" })).toBeDisabled());
   expect(screen.getByText("fail 1")).toBeVisible();
 });

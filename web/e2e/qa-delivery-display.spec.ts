@@ -15,7 +15,7 @@ test("QA report displays a real tag while comment saves preserve the original de
   const reads: string[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (["/api/state", "/api/qa/report", "/api/qa/failure-summary", "/api/qa/delivery-images", "/api/app-audit"].includes(path)) reads.push(path);
+    if (["/api/state", "/api/qa/report", "/api/qa/failure-summary", "/api/qa/delivery-images", "/api/apps/audit"].includes(path)) reads.push(path);
   });
   await page.goto(base + "/qa");
   await expect(page.getByTestId("qa-failure-summary")).toBeVisible();

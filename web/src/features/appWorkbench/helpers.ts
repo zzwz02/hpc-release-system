@@ -2,7 +2,9 @@
  * Pure helpers shared by App 工作台, 总览 and QA: entry lookup, status
  * filters, sorting and labels.  No React, no side effects.
  */
-import type { App, Entry, ReleaseDetail, User } from "../../types";
+import type { App } from "./types";
+import type { Entry, ReleaseDetail } from "../init/types";
+import type { User } from "../../types/common";
 import { qaStatusLabels } from "../../lib/labels";
 import { normalizeCicdTestTimeout } from "../../lib/domainMetadata";
 import { appSortName, displayName } from "../../lib/identity";

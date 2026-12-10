@@ -126,7 +126,7 @@ describe("TabNav", () => {
     renderTabNav("RM");
     const labels = linkLabels("nav.tabs a");
     expect(labels.filter((label) => label === "AI助手")).toHaveLength(1);
-    for (const label of ["Jenkins失败查询", "CICD助手", "CICD助手V1", "JIRA agent", "周报"]) {
+    for (const label of ["Jenkins失败查询", "CICD助手", "JIRA agent", "周报"]) {
       expect(labels).not.toContain(label);
     }
     expect(screen.getByRole("link", { name: "AI助手" })).toHaveAttribute(
@@ -143,12 +143,12 @@ describe("TabNav", () => {
     expect(screen.getByRole("link", { name: "CICD助手" })).not.toHaveClass("active");
     expect(screen.getByRole("link", { name: "CICD助手" })).toHaveAttribute(
       "href",
-      routeForView("cicd-assistant-v2").path,
+      routeForView("cicd-assistant").path,
     );
   });
 
   it.each(ALL_ROLES)("limits AI助手 sub-tabs to the routes %s may open", (role) => {
-    const allowed = (["jenkins-failures", "cicd-assistant-v2", "jira-agent", "weekly-report", "mcp"] as const)
+    const allowed = (["jenkins-failures", "cicd-assistant", "jira-agent", "weekly-report", "mcp"] as const)
       .map(routeForView)
       .filter((route) => route.roles.includes(role));
     renderTabNav(role, routeForView("weekly-report").path);
@@ -156,10 +156,10 @@ describe("TabNav", () => {
     expect(screen.queryByRole("link", { name: "AI助手" }) !== null).toBe(allowed.length > 0);
   });
 
-  it("keeps AI助手 active on the nav-hidden CICD助手V1 route", () => {
+  it("keeps AI助手 and CICD助手 active on /cicd-assistant", () => {
     renderTabNav("RM", routeForView("cicd-assistant").path);
     expect(screen.getByRole("link", { name: "AI助手" })).toHaveClass("active");
-    expect(document.querySelector(".tab-subnav a.active")).toBeNull();
+    expect(screen.getByRole("link", { name: "CICD助手" })).toHaveClass("active");
   });
 
   // ── Badge: count > 0 → dot renders ────────────────────────────────────────

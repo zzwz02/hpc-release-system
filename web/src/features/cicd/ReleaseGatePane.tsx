@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { apiFetch, apiGet, apiPost } from "../../api/http";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { confirmDialog, promptDialog } from "../../lib/confirm";
 import { formatServerTime } from "../../lib/time";
 
@@ -15,8 +16,8 @@ interface Response {
 }
 const endpoint = "/api/cicd/release-gate/versions";
 
-export function ReleaseGatePane({ canManage }: { canManage: boolean }) {
-  const query = useQuery({ queryKey: ["cicd", "release-gate"], queryFn: () => apiGet<Response>(endpoint) });
+export function ReleaseGatePane({ canManage, auth }: { canManage: boolean; auth?: AuthScope | null }) {
+  const query = useQuery({ queryKey: queryKeys.releaseGate.root(auth), queryFn: () => apiGet<Response>(endpoint) });
   const [editing, setEditing] = useState<Version | null>(null);
   const [version, setVersion] = useState("");
   const [release, setRelease] = useState("");

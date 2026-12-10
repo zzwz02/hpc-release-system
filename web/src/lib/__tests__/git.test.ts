@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import gerritPathContract from "../../../../tests/contracts/gerrit_paths.json";
 import {
   GERRIT_HPC_BASE,
@@ -8,7 +8,14 @@ import {
   GERRIT_MANIFEST_REPO_URL,
   formatCicdRepoPath,
   formatGerritUrl,
+  getGerritConfig,
+  resetGerritConfig,
+  setGerritConfig,
 } from "../git";
+
+afterEach(() => {
+  resetGerritConfig();
+});
 
 function expandContractValue(value: string): string {
   const replacements: Record<string, string> = {
@@ -26,6 +33,27 @@ function expandContractValue(value: string): string {
 describe("shared Gerrit configuration", () => {
   it("exports the configured manifest branch", () => {
     expect(GERRIT_MANIFEST_BRANCH).toBe("master");
+  });
+
+  it("updates formatting dynamically when runtime config arrives from backend", () => {
+    setGerritConfig({
+      ssh_base_url: "ssh://custom.example.test:29418/",
+      hpc_project: "ORG/HPC",
+      manifest_project: "manifests",
+      manifest_branch: "main",
+    });
+    expect(getGerritConfig()).toMatchObject({
+      ssh_base_url: "ssh://custom.example.test:29418",
+      hpc_project: "ORG/HPC",
+      manifest_project: "manifests",
+      manifest_branch: "main",
+      hpc_base: "ssh://custom.example.test:29418/ORG/HPC",
+      manifest_repo_url: "ssh://custom.example.test:29418/ORG/HPC/manifests",
+    });
+    expect(formatGerritUrl("ssh://custom.example.test:29418/ORG/HPC/app_a")).toBe("app_a");
+    expect(
+      formatCicdRepoPath("ssh://custom.example.test:29418/ORG/HPC/manifests/APP/a.xml", "repo"),
+    ).toBe("APP/a.xml");
   });
 });
 

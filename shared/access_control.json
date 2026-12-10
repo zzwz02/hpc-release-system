@@ -11,7 +11,6 @@
     "cicd": ["RM", "Owner", "SPD"],
     "jenkins-failures": ["RM", "Owner", "SPD", "QA"],
     "cicd-assistant": ["RM", "Owner", "SPD"],
-    "cicd-assistant-v2": ["RM", "Owner", "SPD"],
     "jira-agent": ["RM", "Owner"],
     "weekly-report": ["RM", "Owner"],
     "mcp": ["RM", "Owner", "QA", "SPD", "Guest"],
@@ -60,7 +59,8 @@
     "cicd.delivery.redispatch": ["RM"],
     "cicd.delivery.apply_returned": ["RM"],
     "cicd.delivery.reject_returned": ["RM"],
-    "notification.manage": ["RM"]
+    "notification.manage": ["RM"],
+    "llm.manage": ["RM"]
   },
   "ldap_group_grants": {
     "mcp.jenkins.pde": ["dl.pde_*"],

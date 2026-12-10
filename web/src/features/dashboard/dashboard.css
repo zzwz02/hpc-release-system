@@ -1,0 +1,48 @@
+/* ============================ stat tiles (dashboard) ============================ */
+.stats {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  margin-bottom: 14px;
+}
+.stat {
+  position: relative; overflow: hidden;
+  padding: 12px 14px 11px;
+  background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm);
+  border-left: 3px solid var(--accent);
+}
+.stat .num { font-size: 26px; font-weight: 760; letter-spacing: -.02em; line-height: 1.1; }
+.stat .lbl { margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.stat .sub { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.stat.accent { border-left-color: var(--accent); }
+.stat.accent .num { color: var(--accent-ink); }
+.stat.ok { border-left-color: var(--ok-fg); }
+.stat.ok .num { color: var(--ok-fg); }
+.stat.warn { border-left-color: var(--warn-fg); }
+.stat.warn .num { color: var(--warn-fg); }
+.stat.qa-split { border-left-color: var(--accent); }
+.stat.qa-split .num { font-size: 22px; display: flex; gap: 5px; align-items: baseline; }
+.seg-todo { color: var(--muted); } .seg-ok { color: var(--ok-fg); }
+.seg-warn { color: var(--warn-fg); } .seg-bad { color: var(--bad-fg); }
+.sep { color: var(--border-2); font-weight: 500; }
+
+/* dashboard: stats + schedule side by side to use width */
+.dashboard-top { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.6fr); gap: 14px; align-items: start; margin-bottom: 14px; }
+.dashboard-top .stats { grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 0; align-content: start; }
+.dashboard-top .panel { margin-top: 0 !important; }
+@media (max-width: 1080px) { .dashboard-top { grid-template-columns: 1fr; } }
+
+
+/* ============================ app overview table (dashboard) ============================ */
+.app-overview-table tbody tr { cursor: pointer; }
+.app-overview-table .ov-name { font-weight: 700; color: var(--text); }
+.app-overview-table .ov-jump { color: var(--muted); font-weight: 700; }
+.app-overview-table tbody tr:hover .ov-jump { color: var(--accent); }
+.app-overview-table .bar { min-width: 70px; }
+
+/* schedule box: flush table inside panel */
+.schedule-box { border: 0; box-shadow: none; border-radius: 0; }
+.schedule-box table { border-radius: 0; }
+.schedule-box tr.past td { color: var(--muted); }
+.schedule-box td.soon { color: var(--warn-fg); font-weight: 700; }

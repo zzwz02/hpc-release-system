@@ -74,14 +74,14 @@ test("bulk lock controls change only the selected cycle and reject stale snapsho
   await expect(unlockAll).toBeDisabled();
   await page.getByRole("button", { name: "取消编辑", exact: true }).first().click();
 
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("app_owner");
   await page.reload();
   await page.getByLabel("选择 release").selectOption(first.id);
   await expect(lockAll).toHaveCount(0);
   await expect(unlockAll).toHaveCount(0);
   expect((await page.request.post(base + "/api/qa/build-lock-batch", { data: body })).status()).toBe(403);
-  await page.request.post(base + "/api/logout");
+  await page.request.post(base + "/api/platform/auth/logout");
   await login("app_rm");
   expect((await page.request.post(base + "/api/releases/update", { data: { release_id: first.id, name: first.name,
     signup_deadline: "2000-01-01 23:59", qa_deadline: "2000-01-26 23:59", release_date: "2000-01-31" } })).ok()).toBeTruthy();

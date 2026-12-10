@@ -478,14 +478,6 @@ export function sendFailureChat(
   });
 }
 
-export function sendCicdAssistant(payload: {
-  message: string;
-  conversation_id: string;
-  history: CicdAssistantMessage[];
-}): Promise<CicdAssistantResponse> {
-  return apiPost<CicdAssistantResponse>("/api/cicd-agent/cicd-assistant", payload);
-}
-
 export function fetchAssistantConversations(
   query = "",
 ): Promise<AssistantConversationListResponse> {

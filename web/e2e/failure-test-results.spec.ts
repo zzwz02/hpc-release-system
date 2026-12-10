@@ -24,7 +24,7 @@ for (const width of [1366, 1920]) {
       const path = new URL(route.request().url()).pathname;
       if (route.request().method() !== "GET") writes.push(path);
       let data: unknown = {};
-      if (path === "/api/me") data = {user: {username: "alice", role: "RM"}};
+      if (path === "/api/platform/auth/me") data = {user: {username: "alice", role: "RM"}};
       else if (path === "/api/state") data = {apps: [], releases: [], user_display_names: {alice: "Alice"}};
       else if (path.endsWith("/preferences")) data = {enabled: true};
       else if (path.endsWith("/filter-options")) data = {owners: [], owner_accounts: []};

@@ -33,7 +33,7 @@ function ChannelRow({ channel, onSaved }: { channel: ChannelSetting; onSaved: ()
   async function save() {
     setBusy(true);
     try {
-      await apiPost("/api/notifications/channels/save", {
+      await apiPost("/api/platform/notifications/channels/save", {
         kind: channel.kind,
         enabled,
         access_token: token.trim() ? token.trim() : null,
@@ -52,7 +52,7 @@ function ChannelRow({ channel, onSaved }: { channel: ChannelSetting; onSaved: ()
   async function test() {
     setBusy(true);
     try {
-      await apiPost("/api/notifications/channels/test", { kind: channel.kind });
+      await apiPost("/api/platform/notifications/channels/test", { kind: channel.kind });
       toast.success("测试消息已发送");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -92,7 +92,7 @@ export function NotificationSettings() {
     setBusy(true);
     setError("");
     try {
-      const data = await apiGet<{ channels: ChannelSetting[] }>("/api/notifications/channels");
+      const data = await apiGet<{ channels: ChannelSetting[] }>("/api/platform/notifications/channels");
       setChannels(data.channels);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -105,7 +105,7 @@ export function NotificationSettings() {
     let active = true;
     setBusy(true);
     setError("");
-    apiGet<{ channels: ChannelSetting[] }>("/api/notifications/channels")
+    apiGet<{ channels: ChannelSetting[] }>("/api/platform/notifications/channels")
       .then((data) => {
         if (active) setChannels(data.channels);
       })

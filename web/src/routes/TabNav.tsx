@@ -15,13 +15,11 @@
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../api/AuthContext";
+import { queryKeys } from "../api/queryKeys";
 import { useUiStore } from "../store/uiStore";
 import { confirmDialog } from "../lib/confirm";
 import { navEntriesForRole, pathMatches, type Role } from "./routeConfig";
-import {
-  CICD_NOTIFICATIONS_KEY,
-  fetchCicdNotifications,
-} from "../features/cicd/cicdApi";
+import { fetchCicdNotifications } from "../features/cicd/cicdApi";
 
 export function TabNav() {
   const { user } = useAuth();
@@ -33,7 +31,7 @@ export function TabNav() {
   // R2: staleTime:Infinity, no focus-refetch.  Badge refreshes via
   // invalidateQueries called by CicdPage on mount (after mark-visited).
   const { data: notifData } = useQuery({
-    queryKey: CICD_NOTIFICATIONS_KEY,
+    queryKey: queryKeys.notifications.cicd(user),
     queryFn: fetchCicdNotifications,
     enabled: !!user,
     staleTime: Infinity,
@@ -59,30 +57,32 @@ export function TabNav() {
   function refreshRoute(view: string) {
     if (view === "artifacts") return;
     if (["dashboard", "init", "apps", "admin"].includes(view)) {
-      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.state.root(user) });
     }
     if (view === "qa") {
-      void queryClient.invalidateQueries({ queryKey: ["state"], refetchType: "none" });
-      void queryClient.invalidateQueries({ queryKey: ["qa-report"], refetchType: "none" });
-      void queryClient.invalidateQueries({ queryKey: ["qa-reports"], refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.state.root(user), refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.qaReport.root(user), refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.qaReports.root(user), refetchType: "none" });
     }
     if (view === "cicd") {
-      void queryClient.invalidateQueries({ queryKey: ["cicd"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.releaseGate.root(user) });
     }
-    if (["jenkins-failures", "cicd-assistant", "cicd-assistant-v2"].includes(view)) {
-      void queryClient.invalidateQueries({ queryKey: ["cicd-agent"] });
+    if (["jenkins-failures", "cicd-assistant"].includes(view)) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cicdAgent.root(user) });
     }
     if (view === "jira-agent") {
-      void queryClient.invalidateQueries({ queryKey: ["jira-agent"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jiraAgent.root(user) });
     }
     if (view === "weekly-report") {
-      void queryClient.invalidateQueries({ queryKey: ["weekly-report"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.weeklyReport.root(user) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.root(user) });
     }
     if (view === "mcp") {
-      void queryClient.invalidateQueries({ queryKey: ["mcp"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.root(user) });
     }
     if (view === "wiki") {
-      void queryClient.invalidateQueries({ queryKey: ["wiki"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wiki.root(user) });
     }
   }
 

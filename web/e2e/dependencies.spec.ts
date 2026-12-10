@@ -171,7 +171,7 @@ test("refresh failure hides the previous inventory and disables export", async (
   const category = pane.getByTestId("compatibility-group-driver-sdk");
   await category.locator("summary").click();
   await expect(category.getByTestId("compat-app-runtime-published")).toBeVisible();
-  await page.route("**/api/lookup/latest-running", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "读取发布清单失败" }) }));
+  await page.route("**/api/qa/lookup/latest-running", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "读取发布清单失败" }) }));
   await pane.getByRole("button", { name: "刷新当前页" }).click();
   await expect(pane.getByRole("alert")).toBeVisible();
   await expect(pane.getByTestId("compat-app-runtime-published")).toHaveCount(0);

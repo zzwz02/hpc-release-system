@@ -1,6 +1,7 @@
 /** Small status pills and read-only field renderers shared by the release pages. */
 import React from "react";
-import type { App, AppAuditEntry, Entry } from "../../types";
+import type { App, AppAuditEntry } from "./types";
+import type { Entry } from "../init/types";
 import { Markdown } from "../../components/Markdown";
 import { cicdStatusLabel, entryResultLabel } from "../../lib/domainMetadata";
 import { qaStatusLabels } from "../../lib/labels";

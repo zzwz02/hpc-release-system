@@ -1,10 +1,10 @@
 /** System machine list: RM maintains it, everyone can look. */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { confirmDialog } from "../../lib/confirm";
 import { toast } from "../../lib/toast";
 import {
-  JIRA_AGENT_MACHINES_KEY,
   SSH_TARGET_RE,
   createMachine,
   deleteMachine,
@@ -17,9 +17,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function MachinesDialog({ onClose }: { onClose: () => void }) {
+export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: AuthScope | null }) {
   const queryClient = useQueryClient();
-  const machinesQuery = useQuery({ queryKey: JIRA_AGENT_MACHINES_KEY, queryFn: listMachines });
+  const machinesKey = queryKeys.jiraAgent.machines(auth);
+  const machinesQuery = useQuery({ queryKey: machinesKey, queryFn: listMachines });
   const data = machinesQuery.data;
   const canManage = Boolean(data?.can_manage);
   const groups = data?.groups ?? [];
@@ -32,7 +33,7 @@ export function MachinesDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
 
   const newGroup = group || groups[0]?.name || "";
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: JIRA_AGENT_MACHINES_KEY });
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: machinesKey });
 
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true);

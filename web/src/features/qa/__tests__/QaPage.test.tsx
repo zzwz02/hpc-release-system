@@ -52,23 +52,6 @@ vi.mock("../../../store/uiStore", () => {
     setQaEditMode: (v: boolean) => { _state = { ..._state, qaEditMode: v }; },
     qaEditReleaseId: "",
     setQaEditReleaseId: (id: string) => { _state = { ..._state, qaEditReleaseId: id }; },
-    qaAiJob: null as null | { job_id: string; status: string; release_id: string; started_at: string; finished_at: null; summary: string; error: null; progress: null },
-    setQaAiJob: (job: unknown) => { _state = { ..._state, qaAiJob: job as null }; },
-    qaAiSuggestions: {} as Record<string, unknown>,
-    setQaAiSuggestions: (v: Record<string, unknown>) => { _state = { ..._state, qaAiSuggestions: v }; },
-    clearQaAiSuggestions: () => { _state = { ..._state, qaAiSuggestions: {} }; },
-    // Report state (used in ReportPane)
-    qaReportFilters: { release: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 as const } }, test: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 as const } }, manager: { filter: "", colFilters: {}, sort: { col: -1, dir: 1 as const } } },
-    setQaReportFilter: (_k: string, _v: string) => {},
-    setQaReportColFilter: (_k: string, _col: string, _v: string) => {},
-    setQaReportSort: (_k: string, _col: number, _dir: 1 | -1) => {},
-    resetQaReportState: (_k: string) => {},
-    qaReportVisibleColumns: { release: null as Set<string> | null, test: null as Set<string> | null, manager: null as Set<string> | null },
-    setQaReportVisibleColumns: (_k: string, _v: Set<string> | null) => {},
-    qaReportsReleaseId: "",
-    setQaReportsReleaseId: (_id: string) => {},
-    qaReportCompareId: "",
-    setQaReportCompareId: (_id: string) => {},
   };
 
   // useUiStore(selector) — returns selected slice; useUiStore() — returns full store
@@ -161,13 +144,11 @@ beforeEach(() => {
     selectedReleaseId: "rel-1",
     qaEditMode: false,
     qaEditReleaseId: "",
-    qaAiJob: null,
-    qaAiSuggestions: {},
   });
 
-  // Default apiGet mock for /api/app-audit (change log)
+  // Default apiGet mock for /api/apps/audit (change log)
   (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-    if (path.includes("/api/app-audit")) {
+    if (path.includes("/api/apps/audit")) {
       return Promise.resolve({ entries: [] });
     }
     return Promise.resolve(makePayload());
@@ -240,7 +221,7 @@ describe("QaPage structure", () => {
 describe("QaPage mark pane", () => {
   it("shows app cards for release-decision=release apps", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload());
     });
     const qc = makeQClient();
@@ -256,7 +237,7 @@ describe("QaPage mark pane", () => {
       release: makeRelease([makeEntry("app1"), makeEntry("app2", { id: 2, status: "withdrawn" })]),
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(payload);
     });
     renderQaPage(makeQClient());
@@ -267,10 +248,10 @@ describe("QaPage mark pane", () => {
 
   it("saves the verdict together with the delivered image digest", async () => {
     uiStoreMod.__setState({
-      selectedReleaseId: "rel-1", qaEditMode: true, qaEditReleaseId: "rel-1", qaAiJob: null, qaAiSuggestions: {},
+      selectedReleaseId: "rel-1", qaEditMode: true, qaEditReleaseId: "rel-1",
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload());
     });
     (apiPost as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true });
@@ -296,7 +277,7 @@ describe("QaPage mark pane", () => {
       additions: ["新增测试 hpc.x.t3"], status: "pending", created_at: "", decided_by: "", decided_at: "", decision_note: "",
     }];
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(payload);
     });
     (apiPost as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true });
@@ -305,14 +286,14 @@ describe("QaPage mark pane", () => {
     const row = await screen.findByTestId("scope-request-7");
     expect(row).toHaveTextContent("新增测试 hpc.x.t3");
     fireEvent.click(within(row).getByText("同意"));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/scope-requests/decide", {
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/entries/scope-requests/decide", {
       request_id: 7, approve: true, note: "",
     }));
   });
 
   it("shows 编辑 button for QA/RM (writable roles)", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload());
     });
     const qc = makeQClient();
@@ -328,7 +309,7 @@ describe("QaPage mark pane", () => {
       user: { username: "guest", role: "Guest", display_name: "Guest" },
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(
         makePayload({ user: { username: "guest", role: "Guest", display_name: "Guest" } }),
       );
@@ -341,7 +322,7 @@ describe("QaPage mark pane", () => {
 
   it("shows the missing-report message when there is no QA log", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload({ qa_log: null }));
     });
     const qc = makeQClient();
@@ -364,7 +345,7 @@ describe("QaPage mark pane", () => {
       },
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(payload);
     });
     const qc = makeQClient();
@@ -383,7 +364,7 @@ describe("QaPage mark pane", () => {
       release: makeRelease([makeEntry("app1", { qa_status: "cannot_release" })]),
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(payload);
     });
     const qc = makeQClient();
@@ -400,14 +381,12 @@ describe("QaPage mark pane", () => {
       selectedReleaseId: "rel-1",
       qaEditMode: true,
       qaEditReleaseId: "rel-1",
-      qaAiJob: null,
-      qaAiSuggestions: {},
     });
     const payload = makePayload({
       release: makeRelease([makeEntry("app1", { qa_status: "cannot_release" })]),
     });
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(payload);
     });
     const qc = makeQClient();
@@ -722,7 +701,7 @@ describe("QaPage build locks", () => {
 describe("QaPage subtab navigation", () => {
   it("switches to 本期发布app subtab", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload());
     });
     const qc = makeQClient();
@@ -737,7 +716,7 @@ describe("QaPage subtab navigation", () => {
 
   it("switches to 测试命令 subtab", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       return Promise.resolve(makePayload());
     });
     const qc = makeQClient();
@@ -751,7 +730,7 @@ describe("QaPage subtab navigation", () => {
 
   it("shows perf_golden and perf_unit from each 测试命令 row", async () => {
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
       if (path.includes("/api/qa/test-commands")) {
         return Promise.resolve({
           hpc_version: "3.10.0.7", errors: [],
@@ -783,8 +762,8 @@ describe("QaPage subtab navigation", () => {
   it("does not include the current release in the compare selector", async () => {
     const previousRelease = { ...makeRelease([]), id: "rel-0", name: "2.9" };
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path.includes("/api/app-audit")) return Promise.resolve({ entries: [] });
-      if (path.includes("/api/qa-reports")) {
+      if (path.includes("/api/apps/audit")) return Promise.resolve({ entries: [] });
+      if (path.includes("/api/qa/release-report")) {
         return Promise.resolve({
           release_name: "3.0",
           compare_release_id: "",

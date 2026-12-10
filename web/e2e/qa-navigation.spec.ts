@@ -65,7 +65,7 @@ for (const username of ["app_guest", "app_spd"]) {
       await expect(page.getByRole("link", { name: "兼容性验证", exact: true })).toHaveCount(0);
       await expect(page.getByTestId(path === "/lookup" ? "lookup-page" : "dependencies-page")).toHaveCount(0);
     }
-    for (const path of ["/api/lookup/releases", "/api/lookup/release?release_id=unknown", "/api/lookup/latest-running", "/api/dependencies", "/api/dependencies/compat.csv"]) {
+    for (const path of ["/api/qa/lookup/releases", "/api/qa/lookup/release?release_id=unknown", "/api/qa/lookup/latest-running", "/api/apps/dependencies", "/api/lookup/latest-running/export"]) {
       expect((await page.request.get(base + path)).status()).toBe(403);
     }
   });

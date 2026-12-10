@@ -70,7 +70,7 @@ async function mockReport(page: Page, task = historicalTask, role = "RM", record
       Object.assign(record, { final_owner_account: payload.final_owner_account, final_owner_role: payload.final_owner_role,
         responsibility_status: "corrected", repro_review_state: "reviewed", responsibility_updated_by: "hajiang" });
       data = { record };
-    } else if (path === "/api/me") data = { user: { username: "hajiang", display_name: "Haiyang", role } };
+    } else if (path === "/api/platform/auth/me") data = { user: { username: "hajiang", display_name: "Haiyang", role } };
     else if (path === "/api/state") data = { user_display_names: { m00859: "Jiazhen Gong" }, releases: [], apps: [] };
     else if (path.endsWith("/summary")) data = { total_records: 1, groups: [] };
     else if (path.endsWith("/repro-tasks")) data = { tasks: [currentTask], enabled: true, worker_online: true, evidence_archive: { status: "complete" } };

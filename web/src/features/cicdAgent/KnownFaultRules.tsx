@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, History, Pencil, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
 import { apiFetch, apiGet, apiPost } from "../../api/http";
+import { queryKeys, type AuthScope } from "../../api/queryKeys";
 import { confirmDialog, getActiveConfirm } from "../../lib/confirm";
 import { formatServerTime } from "../../lib/time";
 import { todayString, type FailureRecordListItem } from "./cicdAgentApi";
@@ -22,7 +23,6 @@ type Preview = { preview_id: string; rule_id: number; revision: number; rule_act
 type RuleHistory = { rule?: Rule; hit_count: number; versions: { revision: number; config: Config; actor: string; created_at: string; action?: string }[];
   hits: { failure_id: number; revision: number; actor: string; created_at: string }[] };
 const endpoint = "/api/cicd-agent/known-fault-rules";
-const queryKey = ["cicd", "known-fault-rules"];
 const stateLabel: Record<string, string> = { active: "生效中", disabled: "已停用", expired: "已到期", scheduled: "待生效", deleted: "已删除" };
 const split = (value: string) => value.split(/[\n,，]/).map(s => s.trim()).filter(Boolean);
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -61,13 +61,16 @@ function ScopeSelect({ label, values, options, onChange, allowAll = true }: {
   </fieldset>;
 }
 
-export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading = true, manager = true, viewer = "" }: {
-  selectedRecords?: FailureRecordListItem[]; onApplied?: () => void; showHeading?: boolean; manager?: boolean; viewer?: string;
+export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading = true, manager = true, viewer = "", auth }: {
+  selectedRecords?: FailureRecordListItem[]; onApplied?: () => void; showHeading?: boolean; manager?: boolean; viewer?: string; auth?: AuthScope | null;
 }) {
   const client = useQueryClient();
+  const [viewerUsername, viewerRole] = viewer.split(":");
+  const authScope: AuthScope | undefined = auth ?? (viewer ? { username: viewerUsername, role: viewerRole } : undefined);
   const [filter, setFilter] = useState("");
   const includeDeleted = filter === "deleted";
-  const query = useQuery({ queryKey: [...queryKey, manager, viewer, includeDeleted], queryFn: () => apiGet<{ items: Rule[] }>(`${endpoint}${includeDeleted ? "?include_deleted=true" : ""}`) });
+  const queryKey = queryKeys.cicdAgent.knownFaultRules(authScope, "list", manager, includeDeleted);
+  const query = useQuery({ queryKey, queryFn: () => apiGet<{ items: Rule[] }>(`${endpoint}${includeDeleted ? "?include_deleted=true" : ""}`) });
   const [editor, setEditor] = useState<{ rule?: Rule; config: Config } | null>(() => selectedRecords.length ? { config: initialConfig(selectedRecords) } : null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -165,7 +168,7 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
         preview_id: preview.preview_id, record_ids: checked, confirm_manual: confirmation,
       });
       clearPreview(); setMessage(`已应用到 ${result.count} 条记录`);
-      await client.invalidateQueries({ predicate: q => q.queryKey[0] === "cicd-agent" });
+      await client.invalidateQueries({ queryKey: queryKeys.cicdAgent.root(authScope) });
       onApplied?.();
     });
   }
@@ -260,7 +263,7 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
   </section>;
 }
 
-export function KnownFaultDialog({ records, onClose, onApplied, manager = true, viewer = "" }: { manager?: boolean; viewer?: string; records: FailureRecordListItem[]; onClose: () => void; onApplied: () => void }) {
+export function KnownFaultDialog({ records, onClose, onApplied, manager = true, viewer = "", auth }: { manager?: boolean; viewer?: string; auth?: AuthScope | null; records: FailureRecordListItem[]; onClose: () => void; onApplied: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -288,7 +291,7 @@ export function KnownFaultDialog({ records, onClose, onApplied, manager = true, 
         <button className="btn known-fault-close" type="button" title="关闭规则管理" aria-label="关闭规则管理" onClick={onClose}><X size={20} aria-hidden="true" /></button>
       </div>
       <div className="known-fault-dialog-body">
-        <KnownFaultRules selectedRecords={records} onApplied={onApplied} showHeading={false} manager={manager} viewer={viewer} />
+        <KnownFaultRules selectedRecords={records} onApplied={onApplied} showHeading={false} manager={manager} viewer={viewer} auth={auth} />
       </div>
     </div>
   </div>;

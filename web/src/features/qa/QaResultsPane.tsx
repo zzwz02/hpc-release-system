@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiGetBlob, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { can } from "../../lib/accessControl";
 import { FlatCommandTable, type CommandRow, type CommandTableFilters } from "../../components/FlatCommandTable";
 import { formatServerTime } from "../../lib/time";
@@ -63,7 +64,7 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
     return () => window.clearTimeout(timer);
   }, [filters]);
   const query = useQuery({
-    queryKey: ["qa-test-results", user?.username, user?.role, releaseId, search, appliedFilters, "all"],
+    queryKey: queryKeys.qaTestResults.list(user, releaseId, search, appliedFilters, "all"),
     queryFn: () => {
       const params = resultParams(releaseId, search, appliedFilters);
       params.set("all_rows", "true");
@@ -71,7 +72,7 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
     },
     enabled: !!releaseId && !filterPending,
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === user?.username && previousQuery?.queryKey[2] === user?.role && previousQuery?.queryKey[3] === releaseId ? previous : undefined,
+      previousQuery?.queryKey[1] === (user?.username ?? "") && previousQuery?.queryKey[2] === (user?.role ?? "") && previousQuery?.queryKey[3] === releaseId ? previous : undefined,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
     refetchOnMount: 'always',
   });
@@ -104,8 +105,8 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
         filename: file.name, content_base64, release_id: releaseId,
         ...(query.data?.revision ? { revision: query.data.revision } : {}),
       });
-      void queryClient.invalidateQueries({ queryKey: ["qa-test-results", user?.username, user?.role, releaseId] });
-      void queryClient.invalidateQueries({ queryKey: ["qa-report", user?.username, user?.role, releaseId] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.qaTestResults.root(user, releaseId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.qaReport.detail(user, releaseId) });
       if (id !== generation.value) return;
       setMessage(`已保存 ${releaseName} 的 ${data.rows} 行，清除旧结果 ${data.replaced} 行。${data.duplicate_rows ? `合并 ${data.duplicate_rows} 个重复测试行。` : ""}`);
       setUploadSummary(data);

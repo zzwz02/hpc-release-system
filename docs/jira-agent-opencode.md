@@ -17,7 +17,7 @@
 
 `--worktree` 与 `--commit` 二选一。输出目录和同名 ZIP 必须不存在，不能覆盖知识源。包只收录 AGENTS.md 和 .agents 下的版本化/未忽略文件，排除 Git 登录信息；拒绝符号链接、已知凭据文件名和私钥正文。此检查不是任意机密内容识别器，发布到共享平台前仍需按实际来源审阅内容。
 
-网站当前 RESULT_SCHEMA、状态组合和评论写作规则直接从 `app/domain/jira_agent.py` 导出，随包固定，不手工另写一份业务协议。
+网站当前 RESULT_SCHEMA、状态组合和评论写作规则直接从 `app/integrations/agent_runtime/contracts.py` 与 `app/modules/jira_agent/conversations/domain/` 导出，随包固定，不手工另写一份业务协议。
 
 ## 部署与运行
 
@@ -29,7 +29,7 @@
 
 ## 验证与下一步
 
-本地打包和结果校验测试：`.venv/bin/python -m pytest -q tests/test_opencode_pack.py`。
+本地打包和结果校验测试：`.venv/bin/python -m pytest -q tests/jira_agent/test_opencode_pack.py`。
 
 原生实测至少记录：实例与版本、知识快照、会话、选择的模型、实际工具输出、前后测试和退出码、文件哈希、结果 schema 校验及原测试复跑。区分模板验证、模型自报、外部回读和外部复跑，不混写为成功。
 
@@ -82,6 +82,6 @@ WORKSPACE_ROOT 应是已准备好的持久工作目录。网站在创建任务�
 
 原生 JSON schema 校验与网站业务校验是两层检查。例如，无需协助时 `assistance` 三个字段必须为空字符串；模型填入“无”等文字仍会被业务规则拒绝。实测中保留这类失败并通过原会话反馈给模型续办，不放宽规则。测试等待期限也应覆盖模型实际执行时间；任务期限跨网站重启不会重置。
 
-导出包的 `tools/validate_result.py` 与网站共用 `app/domain/jira_result.py` 中的协助字段校验规则；更新已有项目时需一起更新 `tools/validate_result.py`、`tools/jira_result.py` 和 `tools/result_schema.py`，无需修改技能内容。测试“继续执行”会附上对应失败轮次的具体错误；响应校验失败时，提示模型复用已有证据、修正结论及必要的产物引用，不重复已完成的实验，也不能为了通过校验删掉真实协助请求。该修复不新增自动重试，也不改写历史结果。
+导出包的 `tools/validate_result.py` 与网站共用 `app/modules/jira_agent/shared/domain/result.py`（及 `app/integrations/agent_runtime/jira_result.py`）中的协助字段校验规则；更新已有项目时需一起更新 `tools/validate_result.py`、`tools/jira_result.py` 和 `tools/result_schema.py`，无需修改技能内容。测试“继续执行”会附上对应失败轮次的具体错误；响应校验失败时，提示模型复用已有证据、修正结论及必要的产物引用，不重复已完成的实验，也不能为了通过校验删掉真实协助请求。该修复不新增自动重试，也不改写历史结果。
 
 需要跳板连接执行机时，使用独立 SSH 密钥，私钥保存在 OpenCode 持久卷中，公钥按明确授权安装到跳板和目标账号。跳板公钥应限定可转发的目标并禁止远程命令；目标公钥关闭不需要的转发。固定已验证的主机公钥，不关闭主机身份验证。OpenSSH 读取的用户目录来自系统账号信息，可能与 `HOME` 不同；该镜像曾出现 `HOME=/home/opencode`、系统账号目录为 `/root` 的情况，应为实际 SSH 用户配置入口。容器重建后须恢复 SSH 配置入口并重新验证 Python、SSH、主机公钥、文件传输和任务恢复，不能只因工作区文件仍在就视为恢复完成。

@@ -99,7 +99,7 @@ OPENCODE_CA_FILE = /etc/company-ca.pem
 
 ```bash
 # 后端：使用安装了仓库依赖的 Python
-python -m tests.run_jira_testing_site --port 18791 --executors
+python -m tests.harnesses.run_jira_testing_site --port 18791 --executors
 # web 目录：
 API_TARGET=http://127.0.0.1:18791 npm run dev -- --host 127.0.0.1 --port 18792 --strictPort
 JIRA_EXECUTOR_E2E_URL=http://127.0.0.1:18792 npm run test:e2e -- e2e/jira-executor-switch.spec.ts
