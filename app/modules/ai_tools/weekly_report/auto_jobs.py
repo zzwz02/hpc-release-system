@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import logging
 import secrets
+import sqlite3
 import threading
 import time
 import traceback
 from typing import Any
 
 from app.core.api.errors import ApiError, DomainValidationError
+from app.core.config import settings
 from app.core.db.registries import open_main_db
 from app.core.db.sqlite import transaction
 from app.core.timeutil import beijing_timestamp, elapsed_seconds
@@ -23,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 JOB_TTL_SECONDS = 3600
 MAX_RUNNING_JOBS = 2
+SCHEDULE_POLL_SECONDS = 30
+SCHEDULER_USER = {"username": "scheduler", "role": "RM"}
 
 
 class AutoWeeklyReportRegistry:
@@ -31,48 +37,31 @@ class AutoWeeklyReportRegistry:
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.jobs: dict[str, dict[str, Any]] = {}
+        self._scheduler_task: asyncio.Task[None] | None = None
 
     async def start_component(self) -> None:
-        return None
+        if self._scheduler_task is None or self._scheduler_task.done():
+            self._scheduler_task = asyncio.create_task(self._schedule_loop())
 
     async def start(
         self, opts: dict | None = None, user: dict | None = None, db_path: Any = None
     ) -> Any:
         # BackgroundComponent compatibility: when called with no args from AppContext.start().
         if opts is None:
+            await self.start_component()
             return None
         assert user is not None
-        try:
-            jira._require_config()
-            llm.require_config()
-        except RuntimeError as exc:
-            raise DomainValidationError(str(exc)) from exc
-        with self.lock:
-            self.cleanup()
-            running = [j for j in self.jobs.values() if j["status"] == "running"]
-            if any(j["options"]["report_date"] == opts["report_date"] for j in running):
-                raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
-            if len(running) >= MAX_RUNNING_JOBS:
-                raise ApiError(409, "自动周报生成任务已满，请稍后重试")
-            job: dict[str, Any] = {
-                "id": secrets.token_urlsafe(12),
-                "status": "running",
-                "message": "任务已提交",
-                "error": "",
-                "options": opts,
-                "user": user["username"],
-                "started_at": time.time(),
-                "finished_at": 0,
-                "report_id": "",
-                "cancel": llm.CancelToken(),
-                "meter": llm.LlmMeter(),
-            }
-            self.jobs[job["id"]] = job
-            view = self.view(job)
-        threading.Thread(target=self.run, args=(job, user, db_path), daemon=True).start()
-        return view
+        return self.start_job(opts, user, db_path)
 
     async def stop(self) -> None:
+        task = self._scheduler_task
+        self._scheduler_task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         with self.lock:
             for job in self.jobs.values():
                 if job["status"] == "running":
@@ -80,14 +69,114 @@ class AutoWeeklyReportRegistry:
             self.jobs.clear()
 
     def health(self) -> dict[str, Any]:
-        return {"ok": True, "running": len(self.running())}
+        return {
+            "ok": True,
+            "running": len(self.running()),
+            "scheduler_running": self._scheduler_task is not None
+            and not self._scheduler_task.done(),
+        }
 
-    def start_job(self, opts: dict, user: dict, db_path: Any) -> dict[str, Any]:
+    async def _schedule_loop(self) -> None:
+        while True:
+            await asyncio.sleep(SCHEDULE_POLL_SECONDS)
+            try:
+                await asyncio.to_thread(self.schedule_tick)
+            except Exception:
+                logger.exception("Auto weekly report schedule tick failed")
+
+    def schedule_tick(
+        self, *, now: dt.datetime | None = None, db_path: Any = None
+    ) -> dict[str, Any] | None:
+        target_db = settings.db_path if db_path is None else db_path
+        conn = open_main_db(target_db)
+        try:
+            schedule = service.get_schedule(conn, now=now)
+            due = rules.due_scheduled_run(schedule, now=now)
+            if due is None:
+                return None
+            try:
+                view = self.start_job(due, SCHEDULER_USER, target_db, scheduled=True)
+            except ApiError as exc:
+                with transaction(conn, immediate=True):
+                    repo.record_schedule_trigger(
+                        conn,
+                        report_date=due["report_date"],
+                        triggered_at=beijing_timestamp(),
+                        job_id="",
+                        status="skipped",
+                        error=rules.mask(str(exc)),
+                    )
+                return None
+            except (DomainValidationError, ValueError) as exc:
+                with transaction(conn, immediate=True):
+                    repo.record_schedule_trigger(
+                        conn,
+                        report_date=due["report_date"],
+                        triggered_at=beijing_timestamp(),
+                        job_id="",
+                        status="failed",
+                        error=rules.mask(str(exc)),
+                    )
+                return None
+            with transaction(conn, immediate=True):
+                repo.record_schedule_trigger(
+                    conn,
+                    report_date=due["report_date"],
+                    triggered_at=beijing_timestamp(),
+                    job_id=view["id"],
+                    status="running",
+                    error="",
+                )
+            return view
+        finally:
+            conn.close()
+
+    def _require_integrations(self) -> None:
         try:
             jira._require_config()
             llm.require_config()
         except RuntimeError as exc:
             raise DomainValidationError(str(exc)) from exc
+
+    def _launch_job(
+        self,
+        opts: dict[str, Any],
+        user: dict[str, Any],
+        db_path: Any,
+        *,
+        checkpoint: dict[str, Any] | None = None,
+        scheduled: bool = False,
+    ) -> dict[str, Any]:
+        resumed = checkpoint is not None
+        prior_elapsed = int(checkpoint.get("elapsed_seconds") or 0) if checkpoint else 0
+        initial_llm = checkpoint.get("llm") if checkpoint else None
+        job: dict[str, Any] = {
+            "id": secrets.token_urlsafe(12),
+            "status": "running",
+            "message": "恢复上次进度，检查模型服务连接" if resumed else "任务已提交",
+            "error": "",
+            "options": opts,
+            "user": user["username"],
+            "started_at": time.time(),
+            "finished_at": 0,
+            "prior_elapsed_seconds": prior_elapsed,
+            "resumed": resumed,
+            "scheduled": scheduled,
+            "has_checkpoint": resumed,
+            "checkpoint_state": checkpoint.get("state") if checkpoint else None,
+            "report_id": "",
+            "cancel": llm.CancelToken(),
+            "meter": llm.LlmMeter(initial=initial_llm),
+        }
+        self.jobs[job["id"]] = job
+        view = self.view(job)
+        threading.Thread(target=self.run, args=(job, user, db_path), daemon=True).start()
+        return view
+
+    def start_job(
+        self, opts: dict, user: dict, db_path: Any, *, scheduled: bool = False
+    ) -> dict[str, Any]:
+        self._require_integrations()
         with self.lock:
             self.cleanup()
             running = [j for j in self.jobs.values() if j["status"] == "running"]
@@ -95,23 +184,76 @@ class AutoWeeklyReportRegistry:
                 raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
             if len(running) >= MAX_RUNNING_JOBS:
                 raise ApiError(409, "自动周报生成任务已满，请稍后重试")
-            job: dict[str, Any] = {
-                "id": secrets.token_urlsafe(12),
-                "status": "running",
-                "message": "任务已提交",
-                "error": "",
-                "options": opts,
-                "user": user["username"],
-                "started_at": time.time(),
-                "finished_at": 0,
-                "report_id": "",
-                "cancel": llm.CancelToken(),
-                "meter": llm.LlmMeter(),
+            conn = open_main_db(db_path)
+            try:
+                with transaction(conn, immediate=True):
+                    repo.delete_checkpoint(conn, opts["report_date"])
+            finally:
+                conn.close()
+            return self._launch_job(opts, user, db_path, scheduled=scheduled)
+
+    def resume_job(self, report_date: str, user: dict, db_path: Any) -> dict[str, Any]:
+        try:
+            friday = dt.date.fromisoformat(report_date)
+        except ValueError as exc:
+            raise DomainValidationError("周报日期无效") from exc
+        if friday.weekday() != 4:
+            raise DomainValidationError("周报日期必须是周五")
+        self._require_integrations()
+        with self.lock:
+            self.cleanup()
+            running = [j for j in self.jobs.values() if j["status"] == "running"]
+            if any(j["options"]["report_date"] == report_date for j in running):
+                raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
+            if len(running) >= MAX_RUNNING_JOBS:
+                raise ApiError(409, "自动周报生成任务已满，请稍后重试")
+            conn = open_main_db(db_path)
+            try:
+                cp = repo.get_checkpoint(conn, report_date)
+                if cp is None:
+                    raise ApiError(404, "未找到该周的未完成进度")
+                if not (cp.get("state") or {}).get("evidence_ready"):
+                    raise DomainValidationError("该周的断点数据不完整，请清除后重新生成")
+                with transaction(conn, immediate=True):
+                    repo.update_checkpoint_status(
+                        conn,
+                        report_date,
+                        status="running",
+                        stage="恢复上次进度，检查模型服务连接",
+                        error="",
+                        updated_by=user["username"],
+                        updated_at=beijing_timestamp(),
+                        elapsed_seconds=int(cp.get("elapsed_seconds") or 0),
+                        llm=cp.get("llm") or {},
+                    )
+            finally:
+                conn.close()
+            opts = {
+                "group": cp["jira_group"],
+                "since": cp["since"],
+                "until": cp["until"],
+                "report_date": cp["report_date"],
             }
-            self.jobs[job["id"]] = job
-            view = self.view(job)
-        threading.Thread(target=self.run, args=(job, user, db_path), daemon=True).start()
-        return view
+            return self._launch_job(opts, user, db_path, checkpoint=cp)
+
+    def list_checkpoints(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        with self.lock:
+            running_dates = {
+                j["options"]["report_date"] for j in self.jobs.values() if j["status"] == "running"
+            }
+        return service.list_checkpoints(conn, running_dates)
+
+    def clear_checkpoint(
+        self, conn: sqlite3.Connection, report_date: str, user: dict
+    ) -> dict[str, Any]:
+        with self.lock:
+            if any(
+                j["status"] == "running" and j["options"]["report_date"] == report_date
+                for j in self.jobs.values()
+            ):
+                raise ApiError(409, "本周的自动周报正在生成，请先中止后再清除进度")
+        service.clear_checkpoint(conn, report_date, user)
+        return {"deleted": True, "report_date": report_date}
 
     def view(self, job: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -120,7 +262,9 @@ class AutoWeeklyReportRegistry:
                 for k in ("id", "status", "message", "error", "options", "user", "report_id")
             },
             "stopping": job["cancel"].cancelled and job["status"] == "running",
-            "elapsed_seconds": elapsed_seconds(job["started_at"], job["finished_at"]),
+            "resumed": bool(job.get("resumed", False)),
+            "elapsed_seconds": elapsed_seconds(job["started_at"], job["finished_at"])
+            + int(job.get("prior_elapsed_seconds", 0)),
             "llm": job["meter"].snapshot(),
         }
 
@@ -147,16 +291,72 @@ class AutoWeeklyReportRegistry:
             if job["status"] != "running":
                 raise ApiError(409, "生成任务已结束")
             job["cancel"].cancel()
-            job["message"] = "正在中止，等待当前 JIRA 读取结束"
+            job["message"] = "正在中止，等待当前步骤结束"
             return self.view(job)
 
     def run(self, job: dict[str, Any], user: dict, db_path: Any) -> None:
         conn = None
+        has_checkpoint = bool(job.get("has_checkpoint", False))
+        prior_elapsed = int(job.get("prior_elapsed_seconds", 0))
+        last_stage = job["message"]
 
         def progress(message: str) -> None:
+            nonlocal last_stage
             with self.lock:
                 if not job["cancel"].cancelled:
+                    last_stage = message
                     job["message"] = message
+
+        def save_checkpoint(state: dict[str, Any]) -> None:
+            nonlocal has_checkpoint
+            assert conn is not None
+            now = beijing_timestamp()
+            total_elapsed = elapsed_seconds(job["started_at"]) + prior_elapsed
+            with transaction(conn, immediate=True):
+                repo.save_checkpoint(
+                    conn,
+                    {
+                        **job["options"],
+                        "status": "running",
+                        "stage": last_stage,
+                        "error": "",
+                        "created_by": user["username"],
+                        "updated_by": user["username"],
+                        "created_at": now,
+                        "updated_at": now,
+                        "elapsed_seconds": total_elapsed,
+                        "llm": job["meter"].snapshot(),
+                        "state": state,
+                    },
+                )
+            has_checkpoint = True
+
+        def update_terminal_checkpoint(
+            status: str, stage: str, error: str, finished_at: float
+        ) -> None:
+            if not has_checkpoint or conn is None:
+                return
+            total_elapsed = elapsed_seconds(job["started_at"], finished_at) + prior_elapsed
+            with transaction(conn, immediate=True):
+                repo.update_checkpoint_status(
+                    conn,
+                    job["options"]["report_date"],
+                    status=status,
+                    stage=stage,
+                    error=error,
+                    updated_by=user["username"],
+                    updated_at=beijing_timestamp(),
+                    elapsed_seconds=total_elapsed,
+                    llm=job["meter"].snapshot(),
+                )
+
+        def update_terminal_schedule(status: str, error: str) -> None:
+            if not job.get("scheduled") or conn is None:
+                return
+            with transaction(conn, immediate=True):
+                repo.update_schedule_job_outcome(
+                    conn, job_id=job["id"], status=status, error=error
+                )
 
         try:
             conn = open_main_db(db_path)
@@ -166,6 +366,8 @@ class AutoWeeklyReportRegistry:
                 cancel=job["cancel"],
                 meter=job["meter"],
                 progress=progress,
+                checkpoint=job.get("checkpoint_state"),
+                on_checkpoint=save_checkpoint,
             )
             with self.lock:
                 if job["cancel"].cancelled:
@@ -180,6 +382,11 @@ class AutoWeeklyReportRegistry:
                 }
                 with transaction(conn, immediate=True):
                     report["id"] = repo.replace(conn, report)
+                    repo.delete_checkpoint(conn, report["report_date"])
+                    if job.get("scheduled"):
+                        repo.update_schedule_job_outcome(
+                            conn, job_id=job["id"], status="completed", error=""
+                        )
                     log_audit(
                         conn,
                         f"生成自动周报 {report['report_date']}",
@@ -189,46 +396,92 @@ class AutoWeeklyReportRegistry:
                         event="auto_weekly_report_generate",
                         detail={"id": report["id"], **job["options"]},
                     )
+                validation_warnings = (
+                    (result.get("evidence") or {}).get("validation_warnings") or []
+                )
                 job.update(
                     status="completed",
                     report_id=report["id"],
-                    message="自动周报已生成",
+                    message=(
+                        f"自动周报已生成（含 {len(validation_warnings)} 项校验提示，请核对修改）"
+                        if validation_warnings
+                        else "自动周报已生成"
+                    ),
                     finished_at=time.time(),
                 )
         except llm.LLMCancelled:
+            finished_at = time.time()
+            try:
+                update_terminal_checkpoint("cancelled", last_stage, "", finished_at)
+                update_terminal_schedule("cancelled", "自动周报已中止")
+            except Exception:
+                logger.exception("Failed to update cancelled checkpoint for %s", job["id"])
             with self.lock:
                 job.update(
                     status="cancelled",
-                    message="自动周报已中止，已有周报保留",
-                    finished_at=time.time(),
+                    message=(
+                        "自动周报已中止，已保留进度（可继续或清除），已有周报不受影响"
+                        if has_checkpoint
+                        else "自动周报已中止，已有周报保留"
+                    ),
+                    finished_at=finished_at,
                 )
         except Exception as exc:
+            finished_at = time.time()
             with self.lock:
-                if job["cancel"].cancelled:
+                cancelled = job["cancel"].cancelled
+            if cancelled:
+                try:
+                    update_terminal_checkpoint("cancelled", last_stage, "", finished_at)
+                    update_terminal_schedule("cancelled", "自动周报已中止")
+                except Exception:
+                    logger.exception("Failed to update cancelled checkpoint for %s", job["id"])
+                with self.lock:
                     job.update(
                         status="cancelled",
-                        message="自动周报已中止，已有周报保留",
-                        finished_at=time.time(),
+                        message=(
+                            "自动周报已中止，已保留进度（可继续或清除），已有周报不受影响"
+                            if has_checkpoint
+                            else "自动周报已中止，已有周报保留"
+                        ),
+                        finished_at=finished_at,
+                    )
+            else:
+                stage = last_stage
+                if isinstance(exc, (ValueError, RuntimeError)):
+                    detail = rules.mask(str(exc))
+                    if (
+                        stage
+                        and stage not in {"任务已提交", "恢复上次进度，检查模型服务连接"}
+                        and not detail.startswith(f"在「{stage}」")
+                    ):
+                        message = f"在「{stage}」阶段失败：{detail}"
+                    else:
+                        message = detail
+                    logger.warning(
+                        "Auto weekly report job %s failed at %r: %s", job["id"], stage, detail
                     )
                 else:
-                    if isinstance(exc, (ValueError, RuntimeError)):
-                        message = rules.mask(str(exc))
-                    else:
-                        error_type = type(exc).__name__
-                        stage = job["message"]
-                        logger.error(
-                            "Auto weekly report job %s failed at %r (%s)\n%s",
-                            job["id"],
-                            stage,
-                            error_type,
-                            rules.mask("".join(traceback.format_exception(exc)).rstrip()),
-                        )
-                        message = f"在「{stage}」阶段失败（{error_type}），任务编号 {job['id']}"
+                    error_type = type(exc).__name__
+                    logger.error(
+                        "Auto weekly report job %s failed at %r (%s)\n%s",
+                        job["id"],
+                        stage,
+                        error_type,
+                        rules.mask("".join(traceback.format_exception(exc)).rstrip()),
+                    )
+                    message = f"在「{stage}」阶段失败（{error_type}），任务编号 {job['id']}"
+                try:
+                    update_terminal_checkpoint("failed", stage, message, finished_at)
+                    update_terminal_schedule("failed", message)
+                except Exception:
+                    logger.exception("Failed to update failed checkpoint for %s", job["id"])
+                with self.lock:
                     job.update(
                         status="failed",
                         error=message,
                         message=message,
-                        finished_at=time.time(),
+                        finished_at=finished_at,
                     )
         finally:
             if conn is not None:

@@ -114,13 +114,29 @@
 .platform-preview-form { margin: 4px 0 18px; }
 .platform-form-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
 .platform-form-fields { padding: 0; border: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.platform-card-body.platform-form-fields { padding: 24px; }
+.platform-form-fields.platform-form-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .platform-form-fields label { display: grid; gap: 8px; min-width: 0; font-size: 13px; }
+.platform-form-fields .repro-form-field > label { font-weight: 500; color: var(--ink-2); }
 .platform-form-fields input { width: 100%; min-width: 0; }
+.platform-form-fields input:not([type="checkbox"]):not([type="radio"]),
+.platform-form-fields select { min-height: 38px; }
 .platform-form-fields input:disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
+.platform-toggle-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); margin-bottom: 20px; }
+.platform-checkbox, .platform-form-fields label.platform-checkbox { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.platform-toggle-bar .platform-checkbox { font-size: 14px; font-weight: 600; color: var(--text); }
+.platform-checkbox input[type="checkbox"], .platform-form-fields input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
+.platform-inline-status { padding: 12px 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; border: 1px solid transparent; margin: 0; overflow-wrap: anywhere; }
+.platform-inline-status.ok { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-bd); }
+.platform-inline-status.failed { background: var(--bad-bg); color: var(--bad-fg); border-color: var(--bad-bd); }
+.platform-schedule-box { margin: 20px 0 0; }
+.platform-schedule-lines { display: grid; gap: 4px; min-width: 0; }
+.platform-schedule-lines p { margin: 0; }
 @media (max-width: 900px) {
   .platform-config { padding: 20px; }
   .platform-config-layout { grid-template-columns: 180px minmax(0, 1fr); gap: 18px; }
   .platform-option-grid { grid-template-columns: 1fr; }
+  .platform-form-fields.platform-form-cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .platform-config { padding: 16px 12px 28px; }
@@ -133,11 +149,11 @@
   .platform-config-nav a { margin: 0; padding: 10px 6px; gap: 6px; justify-content: center; min-width: 0; font-size: 13px; }
   .platform-config-nav a > span { min-width: 0; }
   .platform-config-nav strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .platform-card-header, .platform-card-body, .platform-card-footer { padding: 18px 16px; }
+  .platform-card-header, .platform-card-body, .platform-card-footer, .platform-card-body.platform-form-fields { padding: 18px 16px; }
   .platform-card-title { align-items: flex-start; gap: 10px; }
   .platform-state-grid > div { padding: 0 10px; }
   .platform-state-grid strong { font-size: 14px; }
-  .platform-form-fields { grid-template-columns: 1fr; gap: 14px; }
+  .platform-form-fields, .platform-form-fields.platform-form-cols-3 { grid-template-columns: 1fr; gap: 14px; }
   .jira-defaults .jira-agent-model-choice { grid-template-columns: 1fr; }
   .platform-card-footer { flex-wrap: wrap; gap: 12px; }
 }

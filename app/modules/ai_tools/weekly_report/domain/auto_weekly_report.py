@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Any
 
@@ -10,6 +11,13 @@ from app.core.timeutil import BEIJING_TZ, beijing_now
 
 DEFAULT_GROUP = "pde_hpc"
 MAX_WINDOW_DAYS = 31
+WINDOW_END_HOUR = 3
+WINDOW_END_MINUTE = 0
+DEFAULT_SCHEDULE_WEEKDAY = 6
+DEFAULT_SCHEDULE_HOUR = 3
+DEFAULT_SCHEDULE_MINUTE = 0
+SCHEDULE_CATCHUP_MINUTES = 60
+WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 TAGS = {"风险", "客户进展", "研发进展", "卡点", "需支持"}
 TRIVIAL_FIELDS = {
     "Sprint",
@@ -34,41 +42,142 @@ def mask(text: str) -> str:
     return text
 
 
-def defaults(now: dt.datetime | None = None) -> dict:
-    now = now or beijing_now()
-    saturday = (now - dt.timedelta(days=now.weekday() - 5)).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    return {
-        "group": DEFAULT_GROUP,
-        "since": (saturday - dt.timedelta(days=7, hours=12)).strftime("%Y-%m-%dT%H:%M"),
-        "until": min(saturday, now).strftime("%Y-%m-%dT%H:%M"),
-        "report_date": (now.date() + dt.timedelta(days=4 - now.weekday())).isoformat(),
-    }
-
-
-def options(group: str, since: str, until: str, report_date: str) -> dict:
-    group = group.strip()
-    if not re.fullmatch(r"[\w.@ -]{1,100}", group):
+def validate_group(group: str) -> str:
+    cleaned = group.strip()
+    if not re.fullmatch(r"[\w.@ -]{1,100}", cleaned):
         raise ValueError("JIRA 组名无效")
+    return cleaned
+
+
+def window_for_report_date(
+    report_date: str, now: dt.datetime | None = None
+) -> tuple[str, str, str]:
+    """Derive [last Sunday 00:00, min(this Sunday 03:00, now)] for a Friday report_date."""
     try:
-        start = dt.datetime.strptime(since.replace("T", " "), "%Y-%m-%d %H:%M")
-        end = dt.datetime.strptime(until.replace("T", " "), "%Y-%m-%d %H:%M")
         friday = dt.date.fromisoformat(report_date)
     except ValueError as exc:
-        raise ValueError("请填写有效的统计起止时间和周报日期") from exc
-    if not start < end <= beijing_now():
-        raise ValueError("统计起点须早于终点，终点不能晚于当前北京时间")
-    if end - start > dt.timedelta(days=MAX_WINDOW_DAYS):
-        raise ValueError(f"一次最多统计 {MAX_WINDOW_DAYS} 天")
+        raise ValueError("请填写有效的周报日期") from exc
     if friday.weekday() != 4:
         raise ValueError("周报日期必须是周五")
+    current = (now or beijing_now()).replace(second=0, microsecond=0)
+    start = dt.datetime.combine(friday - dt.timedelta(days=5), dt.time(0, 0))
+    nominal_end = dt.datetime.combine(
+        friday + dt.timedelta(days=2), dt.time(WINDOW_END_HOUR, WINDOW_END_MINUTE)
+    )
+    end = min(nominal_end, current)
+    if end <= start:
+        raise ValueError("该周统计窗口尚未开始，请选择本周或历史周五")
+    return start.strftime("%Y-%m-%d %H:%M"), end.strftime("%Y-%m-%d %H:%M"), friday.isoformat()
+
+
+def defaults(now: dt.datetime | None = None, *, group: str = DEFAULT_GROUP) -> dict[str, str]:
+    current = (now or beijing_now()).replace(second=0, microsecond=0)
+    friday = current.date() + dt.timedelta(days=4 - current.weekday())
+    since, until, report_date = window_for_report_date(friday.isoformat(), now=current)
     return {
-        "group": group,
-        "since": start.strftime("%Y-%m-%d %H:%M"),
-        "until": end.strftime("%Y-%m-%d %H:%M"),
-        "report_date": friday.isoformat(),
+        "group": validate_group(group),
+        "since": since,
+        "until": until,
+        "report_date": report_date,
     }
+
+
+def options(
+    group: str,
+    report_date: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, str]:
+    del since, until  # Manual and scheduled runs always derive the window from report_date.
+    cleaned_group = validate_group(group)
+    derived_since, derived_until, friday = window_for_report_date(report_date, now=now)
+    return {
+        "group": cleaned_group,
+        "since": derived_since,
+        "until": derived_until,
+        "report_date": friday,
+    }
+
+
+def validate_schedule(
+    *, enabled: bool, jira_group: str, weekday: int, hour: int, minute: int
+) -> dict[str, Any]:
+    if not isinstance(enabled, bool):
+        raise ValueError("定时开关参数无效")
+    if isinstance(weekday, bool) or not 0 <= weekday <= 6:
+        raise ValueError("执行星期必须是周一至周日")
+    if isinstance(hour, bool) or not 0 <= hour <= 23:
+        raise ValueError("执行小时必须在 0 到 23 之间")
+    if isinstance(minute, bool) or not 0 <= minute <= 59:
+        raise ValueError("执行分钟必须在 0 到 59 之间")
+    return {
+        "enabled": enabled,
+        "jira_group": validate_group(jira_group),
+        "weekday": weekday,
+        "hour": hour,
+        "minute": minute,
+    }
+
+
+def scheduled_slot_for_week(
+    reference_date: dt.date, weekday: int, hour: int, minute: int
+) -> tuple[dt.datetime, str]:
+    """Return (scheduled Beijing datetime, Friday report_date) for reference_date's week."""
+    monday = reference_date - dt.timedelta(days=reference_date.weekday())
+    friday = monday + dt.timedelta(days=4)
+    scheduled_at = dt.datetime.combine(monday + dt.timedelta(days=weekday), dt.time(hour, minute))
+    return scheduled_at, friday.isoformat()
+
+
+def next_scheduled_run(
+    schedule: dict[str, Any], now: dt.datetime | None = None
+) -> dict[str, str]:
+    if not schedule.get("enabled"):
+        return {
+            "next_run_at": "",
+            "next_report_date": "",
+            "next_window_since": "",
+            "next_window_until": "",
+        }
+    current = (now or beijing_now()).replace(second=0, microsecond=0)
+    weekday = int(schedule["weekday"])
+    hour = int(schedule["hour"])
+    minute = int(schedule["minute"])
+    slot_at, report_date = scheduled_slot_for_week(current.date(), weekday, hour, minute)
+    last_date = str(schedule.get("last_scheduled_report_date") or "")
+    if slot_at <= current or last_date >= report_date:
+        slot_at, report_date = scheduled_slot_for_week(
+            current.date() + dt.timedelta(days=7), weekday, hour, minute
+        )
+    since, until, report_date = window_for_report_date(report_date, now=slot_at)
+    return {
+        "next_run_at": slot_at.strftime("%Y-%m-%d %H:%M"),
+        "next_report_date": report_date,
+        "next_window_since": since,
+        "next_window_until": until,
+    }
+
+
+def due_scheduled_run(
+    schedule: dict[str, Any], now: dt.datetime | None = None
+) -> dict[str, str] | None:
+    if not schedule.get("enabled"):
+        return None
+    current = (now or beijing_now()).replace(second=0, microsecond=0)
+    slot_at, report_date = scheduled_slot_for_week(
+        current.date(),
+        int(schedule["weekday"]),
+        int(schedule["hour"]),
+        int(schedule["minute"]),
+    )
+    last_date = str(schedule.get("last_scheduled_report_date") or "")
+    if not (slot_at <= current < slot_at + dt.timedelta(minutes=SCHEDULE_CATCHUP_MINUTES)):
+        return None
+    if last_date >= report_date:
+        return None
+    return options(group=str(schedule["jira_group"]), report_date=report_date, now=current)
 
 
 def local_time(value: str) -> dt.datetime:
@@ -102,8 +211,12 @@ def width(text: str) -> float:
     return sum(0.5 if ord(c) < 128 else 1 for c in text)
 
 
-def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> tuple[str, str]:
-    """Reject invented IDs, duplicate ownership, uncovered sources and malformed output."""
+def _render_core(
+    payload: dict, opts: dict, issues: list[dict], epics: list[dict]
+) -> tuple[str, str, list[str]]:
+    """Build Markdown/notes and collect all validation errors without raising on rule issues."""
+    if not isinstance(payload, dict):
+        raise TypeError("周报输出不是 JSON 对象")
     known = {i["key"] for i in issues}
     epic_names = {e["key"]: e["name"] for e in epics}
     errors: list[str] = []
@@ -122,22 +235,48 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
             return []
         return list(dict.fromkeys(value))
 
-    def sentence(text: Any) -> str:
-        if not isinstance(text, str) or not text.strip() or "\n" in text or width(text) > 60:
-            errors.append("条目必须为一行且不超过 60 字")
+    def preview(value: str) -> str:
+        collapsed = " ".join(mask(value).split())
+        return collapsed if len(collapsed) <= 40 else collapsed[:40] + "…"
+
+    def sentence(text: Any, label: str = "条目") -> str:
+        if not isinstance(text, str) or not text.strip():
+            errors.append(f"{label} 内容为空")
             return ""
-        if re.search(r"\b(?:PHS|CCPM|MC3|SPD)-\d+\b", text):
-            errors.append("正文条目不应包含工单号，来源写入交付说明")
-        if re.search(r"\d{4}-\d{2}-\d{2}", text):
-            errors.append("正文条目不写日期")
+        if "\n" in text:
+            errors.append(f"{label} 必须为单行（当前含换行）：「{preview(text)}」")
+        current_w = width(text)
+        if current_w > 60:
+            excess = math.ceil(current_w - 60)
+            errors.append(
+                f"{label} 超过 60 字上限（当前 {current_w:g} 字，请精简至少 {excess} 字）："
+                f"「{preview(text)}」"
+            )
+        found_keys = list(dict.fromkeys(re.findall(r"\b(?:PHS|CCPM|MC3|SPD)-\d+\b", text)))
+        if found_keys:
+            errors.append(
+                f"{label} 正文不应包含工单号（{'、'.join(found_keys)}），"
+                f"请从 text 删除并保留在 keys 中：「{preview(text)}」"
+            )
+        found_dates = list(dict.fromkeys(re.findall(r"\d{4}-\d{2}-\d{2}", text)))
+        if found_dates:
+            errors.append(
+                f"{label} 正文不应包含日期（{'、'.join(found_dates)}）：「{preview(text)}」"
+            )
         return mask(text.strip())
 
-    def items(rows: list, owner: str) -> list[str]:
-        out = []
+    def items(rows: Any, owner: str) -> list[str]:
+        out: list[str] = []
+        if not isinstance(rows, list):
+            errors.append(f"{owner} 条目列表格式无效")
+            return out
         if not rows:
             errors.append(f"{owner} 为空")
-        for row in rows:
-            text = sentence(row.get("text"))
+        for idx, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                errors.append(f"{owner} 第 {idx} 条格式无效")
+                continue
+            text = sentence(row.get("text"), f"{owner} 第 {idx} 条")
             ks = keys(row.get("keys"), owner)
             sources.extend(ks)
             for key in ks:
@@ -148,24 +287,41 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
             notes.append(f"- {owner} / {text} → {' / '.join(ks)}")
         return out
 
-    highlights = payload.get("highlights", [])
+    raw_highlights = payload.get("highlights", [])
+    if not isinstance(raw_highlights, list):
+        errors.append("本周要点格式无效")
+        highlights: list[Any] = []
+    else:
+        highlights = raw_highlights
     if not 3 <= len(highlights) <= 5:
         errors.append("本周要点必须有 3～5 条")
     seen_tags = set()
     head = [f"# 周报 {opts['report_date']}（简洁版）", "", "## 本周要点", ""]
     highlighted = []
-    for row in highlights:
+    for idx, row in enumerate(highlights, 1):
+        if not isinstance(row, dict):
+            errors.append(f"本周要点第 {idx} 条格式无效")
+            continue
         tag = row.get("tag")
         if tag not in TAGS or tag in seen_tags:
             errors.append("本周要点标签无效或重复")
         seen_tags.add(tag)
         highlighted.extend(keys(row.get("keys"), "本周要点"))
-        head.append(f"- {tag}：{sentence(row.get('text'))}")
-        if width(f"{tag}：{row.get('text', '')}") > 60:
-            errors.append("本周要点含标签后超过 60 字")
+        label = f"本周要点第 {idx} 条（{tag}）"
+        head.append(f"- {tag}：{sentence(row.get('text'), label)}")
+        total_w = width(f"{tag}：{row.get('text', '')}")
+        if total_w > 60:
+            excess_h = math.ceil(total_w - 60)
+            errors.append(
+                f"{label} 含标签后超过 60 字（当前 {total_w:g} 字，请精简至少 {excess_h} 字）："
+                f"「{preview(str(row.get('text', '')))}」"
+            )
     head += ["", "## 第一部分：客户项目", ""]
 
-    def project(block: dict, level: str) -> None:
+    def project(block: Any, level: str) -> None:
+        if not isinstance(block, dict):
+            errors.append("项目块格式无效")
+            return
         title = block.get("name", "")
         if (
             not isinstance(title, str)
@@ -175,7 +331,10 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
         ):
             errors.append("项目名称无效")
             title = "项目"
-        rows = block.get("items", [])
+        raw_rows = block.get("items", [])
+        rows = raw_rows if isinstance(raw_rows, list) else []
+        if not isinstance(raw_rows, list):
+            errors.append(f"{title} 条目列表格式无效")
         if title in project_names:
             errors.append(f"{title} 重复成块")
         project_names.add(title)
@@ -184,7 +343,13 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
         ks = keys(block.get("keys"), title)
         if any(not k.startswith(("PHS-", "CCPM-")) for k in ks):
             errors.append("项目标题只能引用 PHS/CCPM 工单")
-        row_keys = {k for row in rows for k in row.get("keys", [])}
+        row_keys = {
+            k
+            for row in rows
+            if isinstance(row, dict) and isinstance(row.get("keys"), list)
+            for k in row["keys"]
+            if isinstance(k, str)
+        }
         if not set(ks) <= row_keys:
             errors.append(f"{title} 标题工单缺少对应正文")
         head.extend([f"{level} {mask(title)}（{' / '.join(ks)}）", ""])
@@ -193,32 +358,63 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
         head.extend(items(rows, title))
         head.append("")
 
-    for block in payload.get("customers", []):
-        project(block, "###")
+    customers = payload.get("customers", [])
+    if isinstance(customers, list):
+        for block in customers:
+            project(block, "###")
+    else:
+        errors.append("客户项目列表格式无效")
     support = payload.get("customer_support", [])
     if support:
-        if len(support) > 6:
-            errors.append("其他客户支持最多 6 条")
-        head.extend(
-            ["### 其他客户支持", "", opts["report_date"], "", *items(support, "其他客户支持"), ""]
-        )
+        if not isinstance(support, list):
+            errors.append("其他客户支持格式无效")
+        else:
+            if len(support) > 6:
+                errors.append("其他客户支持最多 6 条")
+            head.extend(
+                [
+                    "### 其他客户支持",
+                    "",
+                    opts["report_date"],
+                    "",
+                    *items(support, "其他客户支持"),
+                    "",
+                ]
+            )
     head.extend(["---", "", "## 第二部分：其他项目 Weekly Update", "", opts["report_date"], ""])
-    for epic in payload.get("epics", []):
-        key = epic.get("key", "")
-        if key not in epic_names:
-            errors.append(f"Epic {key} 不在 PHS Epic 列表")
-        head.extend([f"### {epic_names.get(key, key)}（{key}）", ""])
-        for block in epic.get("projects", []):
-            project(block, "####")
+    epics_list = payload.get("epics", [])
+    if isinstance(epics_list, list):
+        for epic in epics_list:
+            if not isinstance(epic, dict):
+                errors.append("Epic 块格式无效")
+                continue
+            key = epic.get("key", "")
+            if key not in epic_names:
+                errors.append(f"Epic {key} 不在 PHS Epic 列表")
+            head.extend([f"### {epic_names.get(key, key)}（{key}）", ""])
+            projects = epic.get("projects", [])
+            if isinstance(projects, list):
+                for block in projects:
+                    project(block, "####")
+            else:
+                errors.append(f"Epic {key} 项目列表格式无效")
+    else:
+        errors.append("Epic 列表格式无效")
     other = payload.get("other", [])
     if other:
         head.extend(["### 其他", "", *items(other, "其他"), ""])
     if not set(highlighted) <= set(sources):
         errors.append("本周要点缺少正文对应内容")
-    omitted = payload.get("omitted", [])
+    raw_omitted = payload.get("omitted", [])
+    omitted = raw_omitted if isinstance(raw_omitted, list) else []
+    if not isinstance(raw_omitted, list):
+        errors.append("未写进周报的工单列表格式无效")
     omitted_keys = set()
     notes += ["", "## 未写进周报的工单", ""]
     for row in omitted:
+        if not isinstance(row, dict):
+            errors.append("未写入说明条目格式无效")
+            continue
         ks = keys([row.get("key")], "未写入说明")
         reason = row.get("reason", "")
         if not isinstance(reason, str) or not reason.strip():
@@ -230,8 +426,42 @@ def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> 
         errors.append("工单未覆盖：" + "、".join(sorted(missing)))
     if set(sources) & omitted_keys:
         errors.append("同一工单同时被写入和列为未写入")
+    raw_notes = payload.get("notes", [])
+    notes_list = raw_notes if isinstance(raw_notes, list) else []
+    notes += ["", "## 归属、附件与待确认事项", ""]
+    notes += [f"- {mask(str(note))}" for note in notes_list]
+    return "\n".join(head).strip() + "\n", "## 条目 → 工单\n\n" + "\n".join(notes) + "\n", errors
+
+
+def render(payload: dict, opts: dict, issues: list[dict], epics: list[dict]) -> tuple[str, str]:
+    """Reject invented IDs, duplicate ownership, uncovered sources and malformed output."""
+    markdown, notes, errors = _render_core(payload, opts, issues, epics)
     if errors:
         raise ValueError("；".join(errors[:12]))
-    notes += ["", "## 归属、附件与待确认事项", ""]
-    notes += [f"- {mask(str(note))}" for note in payload.get("notes", [])]
-    return "\n".join(head).strip() + "\n", "## 条目 → 工单\n\n" + "\n".join(notes) + "\n"
+    return markdown, notes
+
+
+def render_lenient(
+    payload: dict, opts: dict, issues: list[dict], epics: list[dict]
+) -> tuple[str, str, list[str]]:
+    """Render Markdown/notes even when validation issues remain, returning all issue messages."""
+    return _render_core(payload, opts, issues, epics)
+
+
+def annotate_validation_warnings(markdown: str, warnings: list[str]) -> str:
+    """Prepend a visible warning blockquote under the title when final validation had issues."""
+    cleaned = [mask(w.strip()) for w in warnings if isinstance(w, str) and w.strip()]
+    if not cleaned:
+        return markdown
+    lines = [
+        f"> **自动校验提示（共 {len(cleaned)} 项未通过，请人工核对修改后删除本提示）：**",
+        *(f"> - {w}" for w in cleaned),
+    ]
+    banner = "\n".join(lines)
+    stripped = markdown.lstrip("\n")
+    first_nl = stripped.find("\n")
+    if stripped.startswith("# ") and first_nl != -1:
+        title = stripped[:first_nl]
+        rest = stripped[first_nl + 1 :].lstrip("\n")
+        return f"{title}\n\n{banner}\n\n{rest}" if rest else f"{title}\n\n{banner}\n"
+    return f"{banner}\n\n{stripped}" if stripped else f"{banner}\n"

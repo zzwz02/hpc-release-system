@@ -27,7 +27,52 @@ def reconcile_baseline(conn: sqlite3.Connection) -> None:
     ensure_column(conn, "mcp_sessions", "verified_at", "TEXT NOT NULL DEFAULT ''")
 
 
+_V3_AUTO_WEEKLY_REPORT_CHECKPOINTS_DDL = """
+CREATE TABLE IF NOT EXISTS auto_weekly_report_checkpoints (
+    report_date TEXT PRIMARY KEY,
+    jira_group TEXT NOT NULL,
+    since TEXT NOT NULL,
+    until TEXT NOT NULL,
+    status TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+    llm_json TEXT NOT NULL DEFAULT '{}',
+    state_json TEXT NOT NULL DEFAULT '{}'
+);
+"""
+
+
+_V3_AUTO_WEEKLY_REPORT_SCHEDULE_DDL = """
+CREATE TABLE IF NOT EXISTS auto_weekly_report_schedule (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    jira_group TEXT NOT NULL DEFAULT 'pde_hpc',
+    weekday INTEGER NOT NULL DEFAULT 6 CHECK (weekday BETWEEN 0 AND 6),
+    hour INTEGER NOT NULL DEFAULT 3 CHECK (hour BETWEEN 0 AND 23),
+    minute INTEGER NOT NULL DEFAULT 0 CHECK (minute BETWEEN 0 AND 59),
+    last_scheduled_report_date TEXT NOT NULL DEFAULT '',
+    last_triggered_at TEXT NOT NULL DEFAULT '',
+    last_job_id TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
 def apply_baseline(conn: sqlite3.Connection) -> None:
     """Execute ai_tools baseline DDL and reconcile legacy tables."""
     conn.executescript(load_baseline_sql())
     reconcile_baseline(conn)
+
+
+def apply_v3_auto_weekly_report_state(conn: sqlite3.Connection) -> None:
+    """Migration v3: store automatic weekly report checkpoints and schedule settings."""
+    conn.execute(_V3_AUTO_WEEKLY_REPORT_CHECKPOINTS_DDL)
+    conn.execute(_V3_AUTO_WEEKLY_REPORT_SCHEDULE_DDL)

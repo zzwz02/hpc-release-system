@@ -4,6 +4,33 @@ import type { LlmTotals } from "../../lib/llmProgress";
 
 const BASE = "/api/weekly-report/auto";
 export interface AutoOptions { group: string; since: string; until: string; report_date: string }
+export interface AutoGenerateInput { group: string; report_date: string }
+export interface AutoWeeklySchedule {
+  enabled: boolean;
+  jira_group: string;
+  weekday: number;
+  weekday_label: string;
+  hour: number;
+  minute: number;
+  last_scheduled_report_date: string;
+  last_triggered_at: string;
+  last_job_id: string;
+  last_status: string;
+  last_error: string;
+  updated_at: string;
+  updated_by: string;
+  next_run_at: string;
+  next_report_date: string;
+  next_window_since: string;
+  next_window_until: string;
+}
+export interface AutoWeeklyScheduleSaveInput {
+  enabled: boolean;
+  jira_group: string;
+  weekday: number;
+  hour: number;
+  minute: number;
+}
 export interface AutoReportSummary {
   id: string; jira_group: string; since: string; until: string; report_date: string;
   created_by: string; created_at: string; revision: number;
@@ -15,14 +42,68 @@ export interface AutoReport extends AutoReportSummary {
 }
 export interface AutoJob {
   id: string; status: "running" | "completed" | "failed" | "cancelled";
-  stopping: boolean; message: string; error: string; user: string; options: AutoOptions;
+  stopping: boolean; resumed?: boolean; message: string; error: string; user: string; options: AutoOptions;
   report_id: string; elapsed_seconds: number; llm: LlmTotals;
 }
+export interface AutoCheckpointProgress {
+  evidence_ready: boolean; total_chunks: number; facts_done: number;
+  draft_ready: boolean; draft_generated: boolean; reviews_done: number; revision_generated: boolean;
+}
+export interface AutoCheckpoint {
+  report_date: string; options: AutoOptions; running: boolean;
+  status: "running" | "failed" | "cancelled" | "interrupted";
+  stage: string; error: string; created_by: string; updated_by: string;
+  created_at: string; updated_at: string; elapsed_seconds: number; llm: LlmTotals;
+  progress: AutoCheckpointProgress;
+}
+
+function formatBeijingUtcMs(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+export function previewWindowForReportDate(
+  reportDate: string,
+  now: Date = new Date(),
+): { since: string; until: string; error?: undefined } | { error: string; since?: undefined; until?: undefined } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(reportDate.trim());
+  if (!match) return { error: "请选择有效的周五周报日期" };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const fridayUtc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    fridayUtc.getUTCFullYear() !== year
+    || fridayUtc.getUTCMonth() !== month - 1
+    || fridayUtc.getUTCDate() !== day
+  ) {
+    return { error: "请选择有效的周五周报日期" };
+  }
+  if (fridayUtc.getUTCDay() !== 5) return { error: "周报日期必须是周五" };
+  const startDay = new Date(fridayUtc.getTime() - 5 * 86_400_000);
+  const nominalEndDay = new Date(fridayUtc.getTime() + 2 * 86_400_000);
+  const startMs = Date.UTC(startDay.getUTCFullYear(), startDay.getUTCMonth(), startDay.getUTCDate(), 0, 0, 0);
+  const nominalEndMs = Date.UTC(nominalEndDay.getUTCFullYear(), nominalEndDay.getUTCMonth(), nominalEndDay.getUTCDate(), 3, 0, 0);
+  const currentBeijingMinuteMs = Math.floor((now.getTime() + 8 * 3600_000) / 60_000) * 60_000;
+  const endMs = Math.min(nominalEndMs, currentBeijingMinuteMs);
+  if (endMs <= startMs) return { error: "该周统计窗口尚未开始，请选择本周或历史周五" };
+  return { since: formatBeijingUtcMs(startMs), until: formatBeijingUtcMs(endMs) };
+}
+
 export const autoDefaults = () => apiGet<AutoOptions>(`${BASE}/defaults`);
+export const autoWeeklySchedule = () => apiGet<AutoWeeklySchedule>(`${BASE}/schedule`);
+export const saveAutoWeeklySchedule = (payload: AutoWeeklyScheduleSaveInput) =>
+  apiPost<AutoWeeklySchedule>(`${BASE}/schedule/save`, payload);
 export const autoReports = async () => (await apiGet<{ reports: AutoReportSummary[] }>(`${BASE}/reports`)).reports;
 export const autoReport = (id: string) => apiGet<AutoReport>(`${BASE}/reports/${encodeURIComponent(id)}`);
-export const generateReport = (options: AutoOptions) => apiPost<AutoJob>(`${BASE}/generate`, options);
+export const generateReport = (options: AutoGenerateInput) => apiPost<AutoJob>(`${BASE}/generate`, options);
 export const autoJobs = async () => (await apiGet<{ jobs: AutoJob[] }>(`${BASE}/jobs`)).jobs;
+export const autoCheckpoints = async () => (await apiGet<{ checkpoints: AutoCheckpoint[] }>(`${BASE}/checkpoints`)).checkpoints;
+export const resumeAutoCheckpoint = (reportDate: string) =>
+  apiPost<AutoJob>(`${BASE}/checkpoints/${encodeURIComponent(reportDate)}/resume`, {});
+export const clearAutoCheckpoint = (reportDate: string) =>
+  apiFetch<{ deleted: boolean; report_date: string }>(`${BASE}/checkpoints/${encodeURIComponent(reportDate)}`, { method: "DELETE" });
 export const cancelAutoJob = (id: string) => apiPost<AutoJob>(`${BASE}/jobs/${encodeURIComponent(id)}/cancel`, {});
 export const watchAutoJob = (id: string, onItem: (job: AutoJob) => void, signal: AbortSignal) =>
   apiPostNdjson<AutoJob>(`${BASE}/jobs/${encodeURIComponent(id)}/watch`, {}, onItem, { signal });

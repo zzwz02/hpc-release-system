@@ -34,16 +34,27 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
         try:
             tables = _table_names(conn)
             assert "_schema_migrations" in tables
-            assert {"users", "apps", "releases", "entries", "audit", "llm_settings"} <= tables
+            assert {
+                "users",
+                "apps",
+                "releases",
+                "entries",
+                "audit",
+                "llm_settings",
+                "auto_weekly_report_checkpoints",
+                "auto_weekly_report_schedule",
+            } <= tables
             applied = conn.execute(
                 "SELECT version, name, checksum FROM _schema_migrations ORDER BY version"
             ).fetchall()
             assert [(r["version"], r["name"]) for r in applied] == [
                 (1, "baseline_schema"),
                 (2, "platform_llm_settings"),
+                (3, "auto_weekly_report_state"),
             ]
             assert applied[0]["checksum"] == reg.MAIN_MIGRATIONS[0].checksum
             assert applied[1]["checksum"] == reg.MAIN_MIGRATIONS[1].checksum
+            assert applied[2]["checksum"] == reg.MAIN_MIGRATIONS[2].checksum
         finally:
             conn.close()
 
@@ -102,8 +113,10 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2]
+            assert versions == [1, 2, 3]
             assert "llm_settings" in tables
+            assert "auto_weekly_report_checkpoints" in tables
+            assert "auto_weekly_report_schedule" in tables
         finally:
             migrated.close()
 
@@ -515,12 +528,14 @@ def test_interrupted_mid_baseline_still_runs_case_b(tmp_path: Path) -> None:
         try:
             assert "display_name" in _column_names(migrated, "users")
             assert "llm_settings" in _table_names(migrated)
+            assert "auto_weekly_report_checkpoints" in _table_names(migrated)
+            assert "auto_weekly_report_schedule" in _table_names(migrated)
             assert [
                 r["version"]
                 for r in migrated.execute(
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
-            ] == [1, 2]
+            ] == [1, 2, 3]
         finally:
             migrated.close()
     finally:
@@ -553,6 +568,8 @@ def test_main_db_upgrades_v1_to_v2_llm_settings(tmp_path: Path) -> None:
         upgraded = reg.connect(db_path)
         try:
             assert "llm_settings" in _table_names(upgraded)
+            assert "auto_weekly_report_checkpoints" in _table_names(upgraded)
+            assert "auto_weekly_report_schedule" in _table_names(upgraded)
             assert (
                 upgraded.execute(
                     "SELECT role FROM users WHERE username = 'existing_v1'"
@@ -565,7 +582,54 @@ def test_main_db_upgrades_v1_to_v2_llm_settings(tmp_path: Path) -> None:
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2]
+            assert versions == [1, 2, 3]
+        finally:
+            upgraded.close()
+    finally:
+        reg.reset_init_state()
+
+
+def test_main_db_upgrades_v2_to_v3_auto_weekly_report_state(tmp_path: Path) -> None:
+    """An existing v2 migrated DB upgrades cleanly to v3 without losing existing rows."""
+    db_path = tmp_path / "main_v2.db"
+    raw = sqlite3.connect(db_path)
+    raw.row_factory = sqlite3.Row
+    try:
+        run_migrations(
+            raw,
+            "main",
+            reg.MAIN_MIGRATIONS[:2],
+            has_existing_tables=default_has_existing_tables,
+            verify_tables=("users", "apps", "releases", "entries", "audit"),
+        )
+        raw.execute(
+            "INSERT INTO users(username, password_hash, role) VALUES ('existing_v2', 'h', 'RM')"
+        )
+        raw.commit()
+        assert "auto_weekly_report_checkpoints" not in _table_names(raw)
+        assert "auto_weekly_report_schedule" not in _table_names(raw)
+    finally:
+        raw.close()
+
+    reg.reset_init_state()
+    try:
+        upgraded = reg.connect(db_path)
+        try:
+            assert "auto_weekly_report_checkpoints" in _table_names(upgraded)
+            assert "auto_weekly_report_schedule" in _table_names(upgraded)
+            assert (
+                upgraded.execute(
+                    "SELECT role FROM users WHERE username = 'existing_v2'"
+                ).fetchone()["role"]
+                == "RM"
+            )
+            versions = [
+                r["version"]
+                for r in upgraded.execute(
+                    "SELECT version FROM _schema_migrations ORDER BY version"
+                ).fetchall()
+            ]
+            assert versions == [1, 2, 3]
         finally:
             upgraded.close()
     finally:

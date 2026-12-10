@@ -33,8 +33,8 @@ from app.modules.platform.public import (
 
 OPTS = {
     "group": "pde_hpc",
-    "since": "2026-10-09 12:00",
-    "until": "2026-10-17 00:00",
+    "since": "2026-10-11 00:00",
+    "until": "2026-10-18 03:00",
     "report_date": "2026-10-16",
 }
 EPICS = [{"key": "PHS-10", "name": "平台研发"}]
@@ -136,21 +136,25 @@ def test_beijing_default_window_and_options(monkeypatch):
     expected = rules.defaults(dt.datetime(2026, 10, 25, 16))
     assert expected == {
         "group": "pde_hpc",
-        "since": "2026-10-16T12:00",
-        "until": "2026-10-24T00:00",
+        "since": "2026-10-18 00:00",
+        "until": "2026-10-25 03:00",
         "report_date": "2026-10-23",
     }
-    assert rules.defaults(dt.datetime(2026, 10, 23, 15))["until"] == "2026-10-23T15:00"
+    assert rules.defaults(dt.datetime(2026, 10, 23, 15))["until"] == "2026-10-23 15:00"
     monkeypatch.setattr(rules, "beijing_now", lambda: dt.datetime(2026, 10, 25, 16))
-    assert rules.options(**OPTS) == OPTS
+    assert rules.options(
+        group="pde_hpc",
+        report_date="2026-10-16",
+        since="2026-01-01 00:00",
+        until="2026-10-30 00:00",
+    ) == OPTS
     for changes in [
         {"group": 'x") OR status=Done'},
-        {"until": "2026-10-30 00:00"},
         {"report_date": "2026-10-17"},
-        {"since": "2026-01-01 00:00"},
+        {"report_date": "2026-11-06"},
     ]:
         with pytest.raises(ValueError):
-            rules.options(**{**OPTS, **changes})
+            rules.options(**{"group": OPTS["group"], "report_date": OPTS["report_date"], **changes})
 
 
 def test_render_enforces_real_sources_and_covers_all_issues():
@@ -337,6 +341,29 @@ def test_permissions(site, role):
         404 if view else 403
     )
     assert client.get("/api/weekly-report/auto/jobs").status_code == (200 if run else 403)
+    assert client.get("/api/weekly-report/auto/schedule").status_code == (200 if run else 403)
+    if not run:
+        assert (
+            client.post(
+                "/api/weekly-report/auto/schedule/save",
+                json={
+                    "enabled": True,
+                    "jira_group": "pde_hpc",
+                    "weekday": 6,
+                    "hour": 3,
+                    "minute": 0,
+                },
+            ).status_code
+            == 403
+        )
+    assert client.get("/api/weekly-report/auto/checkpoints").status_code == (200 if run else 403)
+    assert client.post(
+        f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}/resume", json={}
+    ).status_code == (404 if run else 403)
+    assert (
+        client.delete(f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}").status_code
+        == (404 if run else 403)
+    )
     assert client.post("/api/weekly-report/auto/jobs/missing/watch", json={}).status_code == (
         404 if run else 403
     )
@@ -502,7 +529,7 @@ def test_regeneration_replaces_only_its_week_and_invalidates_old_editor(site, mo
         == 200
     )
     current["username"] = "another-rm"
-    changed = {**OPTS, "group": "another_group", "since": "2026-10-10 12:00"}
+    changed = {"group": "another_group", "report_date": OPTS["report_date"]}
     job_id = client.post("/api/weekly-report/auto/generate", json=changed).json()["id"]
     second = wait(registry, job_id)
     assert second["status"] == "completed" and second["report_id"] == report_id
@@ -511,8 +538,8 @@ def test_regeneration_replaces_only_its_week_and_invalidates_old_editor(site, mo
     detail = client.get(f"/api/weekly-report/auto/reports/{report_id}").json()
     assert detail["revision"] == 3
     assert detail["created_by"] == "another-rm" and detail["jira_group"] == "another_group"
-    assert detail["since"] == changed["since"] and detail["markdown"] == "# another_group 新周报"
-    assert detail["notes"] == "2026-10-10 12:00 交付说明"
+    assert detail["since"] == OPTS["since"] and detail["markdown"] == "# another_group 新周报"
+    assert detail["notes"] == f"{OPTS['since']} 交付说明"
     assert detail["evidence"] == {"group": "another_group"} and detail["llm"] == {"calls": 5}
     assert (
         client.get("/api/weekly-report/auto/reports/previous-week").json()["markdown"]
@@ -772,3 +799,388 @@ def test_unexpected_exception_reports_stage_and_logs_masked_traceback(site, monk
     assert "正在查询 JIRA 工单" in records[0]
     assert "TypeError: unexpected header Bearer [已打码]" in records[0]
     assert "secret-token-value-12345" not in records[0]
+
+
+def test_checkpoint_resume_skips_completed_stages_and_clears_on_completion(site, monkeypatch):
+    client, current, registry = site
+    conn = connect(settings.db_path)
+    saved(conn, markdown="已有本周周报")
+    conn.close()
+
+    issue_a = issue("PHS-1")
+    issue_b = issue("PHS-2")
+    issue_b["fields"]["summary"] = "编译器优化"
+    reader_calls = 0
+
+    def collect(self, opts, progress):
+        nonlocal reader_calls
+        reader_calls += 1
+        progress("正在查询 JIRA 工单")
+        return [issue_a, issue_b], EPICS, []
+
+    monkeypatch.setattr(Reader, "collect", collect)
+    fail_second_extract = True
+    extract_calls = []
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            if "PHS-2" in prompt and fail_second_extract:
+                raise llm.LLMTimeoutError("LLM 调用超过 480 秒，已断开连接")
+            key = "PHS-2" if "PHS-2" in prompt else "PHS-1"
+            extract_calls.append(key)
+            return {"facts": f"{key}：18 个用例通过，耗时为 A100 的 1.5 倍"}
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            return {"findings": []}
+        result = payload()
+        result["epics"][0]["projects"][0]["keys"] = ["PHS-1", "PHS-2"]
+        result["epics"][0]["projects"][0]["items"][0]["keys"] = ["PHS-1", "PHS-2"]
+        result["highlights"][0]["keys"] = ["PHS-1", "PHS-2"]
+        return result
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+    with monkeypatch.context():
+        job_id = client.post("/api/weekly-report/auto/generate", json=OPTS).json()["id"]
+        failed = wait(registry, job_id)
+    assert failed["status"] == "failed"
+    assert "在「提炼 JIRA 结论" in failed["error"]
+    assert "LLM 调用超过 480 秒，已断开连接" in failed["error"]
+    assert reader_calls == 1
+    assert extract_calls == ["PHS-1"]
+    # Existing report is untouched on failure.
+    assert client.get("/api/weekly-report/auto/reports/older").json()["markdown"] == "已有本周周报"
+
+    checkpoints = client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"]
+    assert len(checkpoints) == 1
+    cp = checkpoints[0]
+    assert cp["report_date"] == OPTS["report_date"]
+    assert cp["status"] == "failed"
+    assert cp["progress"] == {
+        "evidence_ready": True,
+        "total_chunks": 2,
+        "facts_done": 1,
+        "draft_ready": False,
+        "draft_generated": False,
+        "reviews_done": 0,
+        "revision_generated": False,
+    }
+
+    fail_second_extract = False
+    current["username"] = "another-rm"
+    resumed = client.post(
+        f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}/resume", json={}
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["resumed"] is True
+    finished = wait(registry, resumed.json()["id"])
+    assert finished["status"] == "completed"
+    # JIRA was NOT re-queried and PHS-1 was NOT re-extracted.
+    assert reader_calls == 1
+    assert extract_calls == ["PHS-1", "PHS-2"]
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+    report = client.get(f"/api/weekly-report/auto/reports/{finished['report_id']}").json()
+    assert report["id"] == "older" and report["revision"] == 2
+    assert "已有本周周报" not in report["markdown"]
+
+
+def test_checkpoint_cancel_clear_restart_and_interrupted_recovery(site, monkeypatch):
+    client, _, registry = site
+    monkeypatch.setattr(Reader, "collect", lambda *_a, **_kw: ([issue("PHS-1")], EPICS, []))
+    entered_extract = threading.Event()
+    release_extract = threading.Event()
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            entered_extract.set()
+            assert release_extract.wait(3)
+            raise llm.LLMCancelled("cancelled")
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            return {"findings": []}
+        return payload()
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+    job_id = client.post("/api/weekly-report/auto/generate", json=OPTS).json()["id"]
+    try:
+        assert entered_extract.wait(3)
+        assert (
+            client.delete(f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}").status_code
+            == 409
+        )
+        assert (
+            client.post(f"/api/weekly-report/auto/jobs/{job_id}/cancel", json={}).status_code == 200
+        )
+    finally:
+        release_extract.set()
+    cancelled = wait(registry, job_id)
+    assert cancelled["status"] == "cancelled"
+    assert "已保留进度" in cancelled["message"]
+    checkpoints = client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"]
+    assert len(checkpoints) == 1 and checkpoints[0]["status"] == "cancelled"
+
+    # Simulate an ungraceful process restart while checkpoint was marked 'running'.
+    conn = connect(settings.db_path)
+    with transaction(conn):
+        repo.update_checkpoint_status(
+            conn,
+            OPTS["report_date"],
+            status="running",
+            stage="正在按客户和 Epic 编写初稿",
+            error="",
+            updated_by="rm",
+            updated_at="2026-10-16 19:00:00",
+            elapsed_seconds=12,
+            llm={"calls": 2},
+        )
+    conn.close()
+    interrupted = client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"]
+    assert interrupted[0]["status"] == "interrupted" and interrupted[0]["running"] is False
+
+    # DELETE clears the checkpoint and records audit.
+    assert (
+        client.delete(f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}").status_code
+        == 200
+    )
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+    assert (
+        client.delete(f"/api/weekly-report/auto/checkpoints/{OPTS['report_date']}").status_code
+        == 404
+    )
+
+    # Fresh POST /generate replaces any leftover checkpoint from scratch.
+    conn = connect(settings.db_path)
+    with transaction(conn):
+        repo.save_checkpoint(
+            conn,
+            {
+                **OPTS,
+                "status": "failed",
+                "stage": "提炼 JIRA 结论",
+                "error": "old error",
+                "created_by": "rm",
+                "updated_by": "rm",
+                "created_at": "2026-10-16 18:00:00",
+                "updated_at": "2026-10-16 18:05:00",
+                "elapsed_seconds": 30,
+                "llm": {"calls": 3},
+                "state": {"evidence_ready": True, "evidence": []},
+            },
+        )
+    conn.close()
+    monkeypatch.setattr(
+        service,
+        "generate",
+        lambda *_a, **kw: (
+            assert_no_checkpoint(kw.get("checkpoint")),
+            {"markdown": "# 全新生成", "notes": "新说明", "evidence": {}, "llm": {}},
+        )[1],
+    )
+    fresh_id = client.post("/api/weekly-report/auto/generate", json=OPTS).json()["id"]
+    assert wait(registry, fresh_id)["status"] == "completed"
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+
+
+def assert_no_checkpoint(checkpoint):
+    assert checkpoint is None
+
+
+def test_llm_timeout_preserves_stage_and_logs_warning(site, monkeypatch, caplog):
+    client, _, registry = site
+
+    def timeout_on_draft(_conn, _opts, *, progress, **_kwargs):
+        progress("正在按客户和 Epic 编写初稿")
+        raise llm.LLMTimeoutError("LLM 连续 180 秒无输出，已断开连接")
+
+    monkeypatch.setattr(service, "generate", timeout_on_draft)
+    with caplog.at_level("WARNING", logger="app.modules.ai_tools.weekly_report.auto_jobs"):
+        job_id = client.post("/api/weekly-report/auto/generate", json=OPTS).json()["id"]
+        finished = wait(registry, job_id)
+
+    assert finished["status"] == "failed"
+    assert (
+        finished["error"]
+        == "在「正在按客户和 Epic 编写初稿」阶段失败：LLM 连续 180 秒无输出，已断开连接"
+    )
+    assert finished["message"] == finished["error"]
+    assert any(
+        job_id in r.getMessage() and "正在按客户和 Epic 编写初稿" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_schedule_config_save_and_sunday_0300_tick(site, monkeypatch):
+    client, _, registry = site
+
+    # Default schedule is enabled every Sunday 03:00 for pde_hpc.
+    initial = client.get("/api/weekly-report/auto/schedule")
+    assert initial.status_code == 200
+    data = initial.json()
+    assert data["enabled"] is True
+    assert data["jira_group"] == "pde_hpc"
+    assert data["weekday"] == 6 and data["weekday_label"] == "周日"
+    assert data["hour"] == 3 and data["minute"] == 0
+    assert data["next_run_at"]
+
+    # Manual POST /generate ignores arbitrary since/until and derives [Sun 00:00, Sun 03:00].
+    seen_opts = []
+    monkeypatch.setattr(
+        service,
+        "generate",
+        lambda _conn, opts, **_kw: (
+            seen_opts.append(opts),
+            {"markdown": "# 周报", "notes": "说明", "evidence": {}, "llm": {}},
+        )[1],
+    )
+    manual_id = client.post(
+        "/api/weekly-report/auto/generate",
+        json={"group": "pde_hpc", "report_date": OPTS["report_date"], "since": "2020-01-01 00:00"},
+    ).json()["id"]
+    assert wait(registry, manual_id)["status"] == "completed"
+    assert seen_opts[-1] == OPTS
+
+    # Before Sunday 03:00 or outside the 60m catchup window: does not trigger.
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 2, 59)) is None
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 4, 1)) is None
+
+    # Sunday 2026-12-13 03:00 triggers Friday 2026-12-11, [2026-12-06 00:00, 2026-12-13 03:00).
+    triggered = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 0))
+    assert triggered is not None
+    assert triggered["options"] == {
+        "group": "pde_hpc",
+        "since": "2026-12-06 00:00",
+        "until": "2026-12-13 03:00",
+        "report_date": "2026-12-11",
+    }
+    assert wait(registry, triggered["id"])["status"] == "completed"
+    # Second tick in the same week does not re-trigger.
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 5)) is None
+
+    after = client.get("/api/weekly-report/auto/schedule").json()
+    assert after["last_scheduled_report_date"] == "2026-12-11"
+    assert after["last_status"] == "completed"
+    assert after["last_job_id"] == triggered["id"]
+
+    # Saving custom schedule updates defaults group and respects enabled=False.
+    saved_sched = client.post(
+        "/api/weekly-report/auto/schedule/save",
+        json={"enabled": False, "jira_group": "custom_group", "weekday": 6, "hour": 3, "minute": 0},
+    )
+    assert saved_sched.status_code == 200
+    assert saved_sched.json()["enabled"] is False
+    assert saved_sched.json()["next_run_at"] == ""
+    assert client.get("/api/weekly-report/auto/defaults").json()["group"] == "custom_group"
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 20, 3, 0)) is None
+
+    # Re-enable and verify missing LLM config records a visible failure without crashing.
+    assert (
+        client.post(
+            "/api/weekly-report/auto/schedule/save",
+            json={
+                "enabled": True,
+                "jira_group": "custom_group",
+                "weekday": 6,
+                "hour": 3,
+                "minute": 0,
+            },
+        ).status_code
+        == 200
+    )
+    conn = connect(settings.db_path)
+    with transaction(conn):
+        conn.execute("DELETE FROM llm_settings")
+    conn.close()
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 20, 3, 0)) is None
+    failed_sched = client.get("/api/weekly-report/auto/schedule").json()
+    assert failed_sched["last_scheduled_report_date"] == "2026-12-18"
+    assert failed_sched["last_status"] == "failed"
+    assert "平台配置 → 通用大模型" in failed_sched["last_error"]
+
+
+def test_render_validation_reports_item_location_width_and_issue_key():
+    bad = payload()
+    bad["customer_support"] = [
+        {"text": "正常条目", "keys": ["PHS-1"]},
+        {"text": "超长条目" * 16, "keys": ["PHS-1"]},
+    ]
+    bad["epics"][0]["projects"][0]["items"][0]["text"] = "发现问题已报 MC3-18181 待修复"
+    with pytest.raises(ValueError) as exc_info:
+        rules.render(bad, OPTS, [issue()], EPICS)
+    msg = str(exc_info.value)
+    assert "其他客户支持 第 2 条 超过 60 字上限（当前 64 字，请精简至少 4 字）" in msg
+    assert "求解器 第 1 条 正文不应包含工单号（MC3-18181）" in msg
+
+
+def test_review_and_extract_normalize_variants_and_retry_invalid_shapes(temp_db, monkeypatch):
+    assert service.normalize_review_findings({"findings": None}) == []
+    assert service.normalize_review_findings({"findings": "无问题"}) == []
+    assert service.normalize_review_findings(
+        {"findings": [{"严重程度": "高", "单号": "PHS-1", "问题": "说过头"}]}
+    ) == ["严重程度：高；单号：PHS-1；问题：说过头"]
+    assert service.normalize_review_findings({"wrong": []}) is None
+    assert service.normalize_extracted_facts({"facts": ["第一点", "第二点"]}) == "第一点\n第二点"
+
+    monkeypatch.setattr(Reader, "collect", lambda *_a, **_kw: ([issue("PHS-1")], EPICS, []))
+    extract_attempts = 0
+    review_attempts = 0
+
+    def ask(system, prompt, **kwargs):
+        nonlocal extract_attempts, review_attempts
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            extract_attempts += 1
+            if extract_attempts == 1:
+                return {"unexpected": "shape"}
+            return {"facts": ["18 个用例通过，耗时为 A100 的 1.5 倍"]}
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            review_attempts += 1
+            if review_attempts == 1:
+                return {"findings": 123}
+            return {"findings": [{"严重程度": "中", "单号": "PHS-1", "建议": "保持一致"}]}
+        return payload()
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+    res = service.generate(
+        temp_db, OPTS, cancel=llm.CancelToken(), meter=llm.LlmMeter(), progress=lambda _: None
+    )
+    assert extract_attempts == 2
+    assert review_attempts == 2
+    assert res["evidence"]["reviews"] == ["严重程度：中；单号：PHS-1；建议：保持一致"]
+
+
+def test_final_validation_still_saves_annotated_report_when_issues_persist(site, monkeypatch):
+    client, _, registry = site
+    monkeypatch.setattr(
+        Reader, "collect", lambda *_a, **_kw: ([issue("PHS-1"), issue("PHS-2")], EPICS, [])
+    )
+    stubborn = payload()
+    stubborn["customer_support"] = [{"text": "超长说明" * 17, "keys": ["PHS-2"]}]
+    stubborn["epics"][0]["projects"][0]["items"][0]["text"] = "发现问题已报 MC3-18181 待修复"
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            return {"facts": "18 个用例通过，耗时为 A100 的 1.5 倍"}
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            return {"findings": ["中 PHS-1：补充说明"]}
+        return deepcopy(stubborn)
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+    job_id = client.post(
+        "/api/weekly-report/auto/generate",
+        json={"group": OPTS["group"], "report_date": OPTS["report_date"]},
+    ).json()["id"]
+    finished = wait(registry, job_id)
+    assert finished["status"] == "completed"
+    assert "项校验提示，请核对修改" in finished["message"]
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+
+    detail = client.get(f"/api/weekly-report/auto/reports/{finished['report_id']}").json()
+    assert "自动校验提示" in detail["markdown"]
+    assert "其他客户支持 第 1 条 超过 60 字上限" in detail["markdown"]
+    assert "求解器 第 1 条 正文不应包含工单号（MC3-18181）" in detail["markdown"]
+    assert "## 最终校验提示（未通过项）" in detail["notes"]
+    assert len(detail["evidence"]["validation_warnings"]) == 2

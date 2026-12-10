@@ -528,3 +528,86 @@ def test_chat_json_uses_openai_timeout_for_sdk_v3_httpx2_compatibility() -> None
         assert llm.chat_json("s", "u", timeout=20) == "{}"
     assert len(seen) == 1
     assert seen[0].connect == 10  # type: ignore[attr-defined]
+
+
+def test_idle_timeout_cuts_stream_without_output_even_with_heartbeats() -> None:
+    import threading
+
+    closed = threading.Event()
+
+    class StalledWithHeartbeats:
+        def __iter__(self):
+            yield _chunk(reasoning="start")
+            while not closed.wait(0.005):
+                yield _chunk(choices=False)
+            raise OSError("socket closed")
+
+        def close(self) -> None:
+            closed.set()
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.chat = types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda **_: StalledWithHeartbeats())
+            )
+
+        def close(self) -> None:
+            pass
+
+    parent = llm.CancelToken()
+    with mock.patch.dict(sys.modules, {"openai": _openai_module(FakeOpenAI)}):
+        with pytest.raises(llm.LLMTimeoutError, match=r"连续 .* 秒无输出"):
+            llm.chat_json("s", "u", timeout=2, idle_timeout=0.06, cancel=parent)
+    assert closed.is_set() and not parent.cancelled
+
+
+def test_active_chunks_extend_idle_timeout_under_total_timeout() -> None:
+    import time
+
+    class SlowActiveStream:
+        def __iter__(self):
+            for part in ["{", '"ok":', " true", "}"]:
+                time.sleep(0.025)
+                yield _chunk(content=part)
+
+        def close(self) -> None:
+            pass
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.chat = types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda **_: SlowActiveStream())
+            )
+
+        def close(self) -> None:
+            pass
+
+    with mock.patch.dict(sys.modules, {"openai": _openai_module(FakeOpenAI)}):
+        result = llm.ask_json("s", "u", timeout=1.0, idle_timeout=0.05, attempts=1)
+    assert result == {"ok": True}
+
+
+def test_llm_meter_can_be_seeded_with_prior_totals() -> None:
+    meter = llm.LlmMeter(
+        initial={
+            "calls": 10,
+            "finished": 10,
+            "sent_chars": 3000,
+            "received": 400,
+            "reasoning": 120,
+            "prompt_tokens": 1000,
+            "completion_tokens": 200,
+            "usage_calls": 10,
+            "sent_tokens_est": 999999,
+            "bogus": "ignored",
+        }
+    )
+    wrapped = meter.wrap(lambda _s, _u: '{"ok": true}', streaming=False)
+    assert wrapped("sys", "usr") == '{"ok": true}'
+    snap = meter.snapshot()
+    assert snap["calls"] == 11
+    assert snap["finished"] == 11
+    assert snap["sent_chars"] == 3006
+    assert snap["sent_tokens_est"] == 1002
+    assert snap["received"] == 400
+    assert snap["prompt_tokens"] == 1000

@@ -337,6 +337,10 @@ export const queryKeys = {
       ["auto-weekly", ...scopeTuple(auth), "reports"] as const,
     jobs: (auth?: AuthScope | null) =>
       ["auto-weekly", ...scopeTuple(auth), "jobs"] as const,
+    checkpoints: (auth?: AuthScope | null) =>
+      ["auto-weekly", ...scopeTuple(auth), "checkpoints"] as const,
+    schedule: (auth?: AuthScope | null) =>
+      ["auto-weekly", ...scopeTuple(auth), "schedule"] as const,
     report: (auth: AuthScope | null | undefined, selected: string) =>
       ["auto-weekly", ...scopeTuple(auth), "report", selected] as const,
   },

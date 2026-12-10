@@ -186,7 +186,8 @@ def chat_json(
     system: str,
     user: str,
     *,
-    timeout: int = 180,
+    timeout: int | float = 180,
+    idle_timeout: int | float | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
     cancel: CancelToken | None = None,
     images: list[str] | None = None,
@@ -196,8 +197,10 @@ def chat_json(
 
     ``progress`` receives a stats dict after each chunk: ``content_chunks``,
     ``reasoning_chunks`` and, once the server reports it, ``usage``
-    ({prompt_tokens, completion_tokens}).  Cancelling *cancel* cuts the
-    connection and raises LLMCancelled."""
+    ({prompt_tokens, completion_tokens}).  ``timeout`` enforces the total
+    wall-clock deadline; when ``idle_timeout`` is set, it also cuts the stream
+    if no content, reasoning, or usage arrives within that window.  Cancelling
+    *cancel* cuts the connection and raises LLMCancelled."""
     if cancel is not None and cancel.cancelled:
         raise LLMCancelled("LLM 调用已中止")
     settings = require_config(config)
@@ -216,8 +219,10 @@ def chat_json(
 
     # Route explicitly like DingTalk: the [proxy] URL or direct, never environment proxies.
     # Use openai.Timeout when available so both openai 2.x (httpx) and 3.x (httpx2) accept it.
+    has_idle = idle_timeout is not None and idle_timeout > 0
+    read_timeout = min(idle_timeout, timeout) if has_idle and idle_timeout is not None else timeout
     timeout_cls = getattr(openai, "Timeout", httpx.Timeout)
-    network_timeout = timeout_cls(timeout, connect=min(10, timeout))
+    network_timeout = timeout_cls(read_timeout, connect=min(10, timeout))
     http_client = DefaultHttpxClient(proxy=proxy, trust_env=False, timeout=network_timeout)
     # ask_json owns retries. SDK retries would multiply each visible attempt,
     # leaving optional attachment calls blocked for many minutes.
@@ -230,6 +235,7 @@ def chat_json(
     )
     active_cancel = CancelToken()
     timed_out = threading.Event()
+    idle_timed_out = threading.Event()
     releases: list[Callable[[], None]] = []
     if cancel is not None:
         releases.append(cancel.on_cancel(active_cancel.cancel))
@@ -239,14 +245,54 @@ def chat_json(
         timed_out.set()
         active_cancel.cancel()
 
-    # A read timeout restarts with every heartbeat; enforce the wall-clock
-    # deadline as well and cut the actual stream socket on expiry.
+    idle_lock = threading.Lock()
+    last_activity = [time.monotonic()]
+    idle_timer: list[threading.Timer | None] = [None]
+    closed_flag = [False]
+
+    def on_activity() -> None:
+        with idle_lock:
+            last_activity[0] = time.monotonic()
+
+    def check_idle() -> None:
+        assert idle_timeout is not None
+        with idle_lock:
+            if closed_flag[0] or active_cancel.cancelled:
+                return
+            remaining = idle_timeout - (time.monotonic() - last_activity[0])
+            if remaining <= 0:
+                idle_timed_out.set()
+                active_cancel.cancel()
+                return
+            nxt = threading.Timer(remaining, check_idle)
+            nxt.daemon = True
+            idle_timer[0] = nxt
+            nxt.start()
+
+    # A read timeout restarts with every heartbeat; enforce both the wall-clock
+    # deadline and (when enabled) a meaningful-chunk idle timeout, cutting the
+    # actual stream socket on expiry.
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
     timer.start()
+    if has_idle:
+        assert idle_timeout is not None
+        with idle_lock:
+            first = threading.Timer(idle_timeout, check_idle)
+            first.daemon = True
+            idle_timer[0] = first
+            first.start()
     try:
         reply = _stream_reply(
-            client, model, system, user, progress, active_cancel, releases, images
+            client,
+            model,
+            system,
+            user,
+            progress,
+            active_cancel,
+            releases,
+            images,
+            on_activity=on_activity if has_idle else None,
         )
         if active_cancel.cancelled:
             raise LLMCancelled("LLM 调用已中止")
@@ -254,11 +300,19 @@ def chat_json(
     except LLMCancelled as exc:
         if cancel is not None and cancel.cancelled:
             raise
+        if idle_timed_out.is_set() and idle_timeout is not None:
+            raise LLMTimeoutError(f"LLM 连续 {idle_timeout:g} 秒无输出，已断开连接") from exc
         if timed_out.is_set():
             raise LLMTimeoutError(f"LLM 调用超过 {timeout:g} 秒，已断开连接") from exc
         raise
     finally:
         timer.cancel()
+        if has_idle:
+            with idle_lock:
+                closed_flag[0] = True
+                if idle_timer[0] is not None:
+                    idle_timer[0].cancel()
+                    idle_timer[0] = None
         for release in releases:
             release()
         _quietly(lambda: client.close())
@@ -298,6 +352,7 @@ def _stream_reply(
     cancel: CancelToken | None,
     releases: list[Callable[[], None]],
     images: list[str] | None = None,
+    on_activity: Callable[[], None] | None = None,
 ) -> str:
     def stopped(exc: Exception) -> bool:
         return cancel is not None and cancel.cancelled
@@ -356,8 +411,11 @@ def _stream_reply(
                 stats["content_chunks"] += 1
             if reasoning:
                 stats["reasoning_chunks"] += 1
-            if progress and (content or reasoning or usage):
-                progress(dict(stats))
+            if content or reasoning or usage:
+                if on_activity is not None:
+                    on_activity()
+                if progress:
+                    progress(dict(stats))
         content = "".join(chunks)
         if not content:
             raise ValueError("empty content")
@@ -380,7 +438,7 @@ class LlmMeter:
     each) as they arrive, so it moves while calls are still under way.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, initial: dict[str, Any] | None = None) -> None:
         self._lock = threading.Lock()
         self._values = {
             "calls": 0,
@@ -392,6 +450,11 @@ class LlmMeter:
             "completion_tokens": 0,
             "usage_calls": 0,
         }
+        if initial:
+            for key in self._values:
+                val = initial.get(key)
+                if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+                    self._values[key] = val
 
     def snapshot(self) -> dict[str, int]:
         """The totals, plus ``sent_tokens_est``: tokens sent, guessed from characters
@@ -477,7 +540,8 @@ def ask_json(
     user: str,
     *,
     attempts: int = 2,
-    timeout: int = 180,
+    timeout: int | float = 180,
+    idle_timeout: int | float | None = None,
     meter: LlmMeter | None = None,
     progress: Callable[[dict[str, int]], None] | None = None,
     on_attempt: Callable[[int, int], None] | None = None,
@@ -504,22 +568,16 @@ def ask_json(
         def _invoke_chat(
             system_text: str, user_text: str, progress: Callable[[dict[str, Any]], None]
         ) -> str:
+            kwargs: dict[str, Any] = {
+                "timeout": timeout,
+                "progress": progress,
+                "cancel": cancel,
+            }
+            if idle_timeout is not None:
+                kwargs["idle_timeout"] = idle_timeout
             if images:
-                return chat_json(
-                    system_text,
-                    user_text,
-                    timeout=timeout,
-                    progress=progress,
-                    cancel=cancel,
-                    images=images,
-                )
-            return chat_json(
-                system_text,
-                user_text,
-                timeout=timeout,
-                progress=progress,
-                cancel=cancel,
-            )
+                kwargs["images"] = images
+            return chat_json(system_text, user_text, **kwargs)
 
         call = meter.wrap(
             _invoke_chat,

@@ -153,9 +153,9 @@ export function LlmSettings() {
         </p>
       </div>
       {error && (
-        <p role="alert" className="repro-config-error">
+        <div role="alert" className="platform-error">
           {error}
-        </p>
+        </div>
       )}
       <form
         className="platform-card"
@@ -181,7 +181,8 @@ export function LlmSettings() {
           </div>
         </header>
 
-        <fieldset className="platform-card-body platform-form-fields" disabled={!!busy}>
+        <div className="platform-card-body">
+          <fieldset className="platform-form-fields" disabled={!!busy}>
           <div className="repro-form-field repro-form-wide">
             <label htmlFor="llm-base-url">BASE_URL</label>
             <input
@@ -254,10 +255,9 @@ export function LlmSettings() {
                   : "可选，仅在服务端需要 Bearer Token 时填写。"}
             </small>
             {canReuseStoredKey && (
-              <label className="platform-help" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <label className="platform-checkbox">
                 <input
                   type="checkbox"
-                  style={{ width: "auto" }}
                   checked={clearApiKey}
                   onChange={(event) => {
                     setClearApiKey(event.target.checked);
@@ -272,13 +272,14 @@ export function LlmSettings() {
 
           {testResult && (
             <p
-              className={`repro-form-wide repro-node-check ${testResult.ok ? "ok" : "failed"}`}
+              className={`repro-form-wide platform-inline-status ${testResult.ok ? "ok" : "failed"}`}
               role={testResult.ok ? "status" : "alert"}
             >
               {testResult.ok ? `✓ ${testResult.message}` : `连接测试失败：${testResult.message}`}
             </p>
           )}
-        </fieldset>
+          </fieldset>
+        </div>
 
         <footer className="platform-card-footer">
           <span className="platform-help">

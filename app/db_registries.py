@@ -58,6 +58,12 @@ MAIN_MIGRATIONS = (
         apply=platform_schema.apply_v2_llm_settings,
         checksum_source="main_db_platform_llm_settings_v2",
     ),
+    MigrationStep(
+        version=3,
+        name="auto_weekly_report_state",
+        apply=ai_tools_schema.apply_v3_auto_weekly_report_state,
+        checksum_source="main_db_auto_weekly_report_state_v3",
+    ),
 )
 
 JIRA_AGENT_MIGRATIONS = (

@@ -24,9 +24,15 @@ router = APIRouter(prefix="/api/weekly-report/auto", tags=["weekly-report"])
 
 class GenerateBody(BaseModel):
     group: str = Field(max_length=100)
-    since: str = Field(max_length=30)
-    until: str = Field(max_length=30)
     report_date: str = Field(max_length=10)
+
+
+class ScheduleBody(BaseModel):
+    enabled: bool
+    jira_group: str = Field(max_length=100)
+    weekday: int = Field(ge=0, le=6)
+    hour: int = Field(ge=0, le=23)
+    minute: int = Field(ge=0, le=59)
 
 
 class EditBody(BaseModel):
@@ -43,8 +49,36 @@ def _registry(ctx: AppContext) -> AutoWeeklyReportRegistry:
 
 
 @router.get("/defaults")
-def defaults(_user: dict = Depends(require_view)) -> dict:
-    return rules.defaults()
+def defaults(
+    _user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.get_defaults(conn)
+
+
+@router.get("/schedule")
+def get_schedule(
+    _user: dict = Depends(require_run),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.get_schedule(conn)
+
+
+@router.post("/schedule/save")
+def save_schedule(
+    body: ScheduleBody,
+    user: dict = Depends(require_run),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.save_schedule(
+        conn,
+        enabled=body.enabled,
+        jira_group=body.jira_group,
+        weekday=body.weekday,
+        hour=body.hour,
+        minute=body.minute,
+        user=user,
+    )
 
 
 @router.post("/generate")
@@ -53,7 +87,11 @@ def generate(
     user: dict = Depends(require_run),
     ctx: AppContext = Depends(get_app_context),
 ) -> dict:
-    return _registry(ctx).start_job(rules.options(**body.model_dump()), user, ctx.settings.db_path)
+    return _registry(ctx).start_job(
+        rules.options(group=body.group, report_date=body.report_date),
+        user,
+        ctx.settings.db_path,
+    )
 
 
 @router.get("/jobs")
@@ -105,6 +143,34 @@ def cancel(
     ctx: AppContext = Depends(get_app_context),
 ) -> dict:
     return _registry(ctx).cancel(job_id)
+
+
+@router.get("/checkpoints")
+def list_checkpoints(
+    _user: dict = Depends(require_run),
+    conn: sqlite3.Connection = Depends(get_db),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return {"checkpoints": _registry(ctx).list_checkpoints(conn)}
+
+
+@router.post("/checkpoints/{report_date}/resume")
+def resume_checkpoint(
+    report_date: str,
+    user: dict = Depends(require_run),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).resume_job(report_date, user, ctx.settings.db_path)
+
+
+@router.delete("/checkpoints/{report_date}")
+def clear_checkpoint(
+    report_date: str,
+    user: dict = Depends(require_run),
+    conn: sqlite3.Connection = Depends(get_db),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).clear_checkpoint(conn, report_date, user)
 
 
 @router.get("/reports")
