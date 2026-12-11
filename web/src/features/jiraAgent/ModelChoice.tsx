@@ -3,6 +3,7 @@ import "./jiraAgent.css";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { errorMessage } from "../../lib/errorMessage";
 import { isRM } from "../../lib/roles";
 import { getAgentDefaultModel, listAgentExecutors, listAgentModels, listReviewModels } from "./jiraAgentApi";
 
@@ -80,8 +81,8 @@ export function ModelChoice({ group, value, onChange, disabled = false, lockProv
       </select></label>
       <span className="muted">{hint ?? (legacy ? "旧对话的服务商将在续办时确认" : lockProvider ? "切换执行后端或服务商需新建对话" : "执行后端和服务商在本对话内固定")}</span>
       <button type="button" className="btn" disabled={query.isFetching} onClick={() => { void query.refetch(); if (!lockProvider && !executorControl) void executors.refetch(); }}>刷新模型</button>
-      {executors.isError && <span className="error">执行后端列表加载失败：{String(executors.error)}</span>}
-      {query.isError && <span className="error">模型列表加载失败：{String(query.error)}</span>}
+      {executors.isError && <span className="error">执行后端列表加载失败：{errorMessage(executors.error)}</span>}
+      {query.isError && <span className="error">模型列表加载失败：{errorMessage(query.error)}</span>}
       {query.data?.errors.map((error) => <span className="error" key={error.provider}>{error.provider}：{error.message}</span>)}
     </div>
   );
@@ -93,6 +94,6 @@ function DefaultModel({ group }: { group: string }) {
     queryFn: () => getAgentDefaultModel(group), enabled: Boolean(group), staleTime: 0, refetchOnMount: "always" });
   return <span className={query.isError ? "error" : "muted"}>
     {query.data ? `默认模型：${query.data.model} · ${query.data.effort}`
-      : query.isError ? `默认模型读取失败：${String(query.error)}` : "正在读取默认模型…"}
+      : query.isError ? `默认模型读取失败：${errorMessage(query.error)}` : "正在读取默认模型…"}
   </span>;
 }

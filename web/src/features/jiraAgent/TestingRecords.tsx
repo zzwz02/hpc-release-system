@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { scoreLabel, retryAction } from "./testingScoringUtils";
 import { durationLabel, tokensLabel } from "./testingMetrics";
 import { currentResult, resultLabel, suiteSummary, SUITE_LABELS, type TestBatch, type TestRun, type TestSuite } from "./jiraTestingApi";
@@ -31,9 +33,9 @@ export function TestingRecords({ records, caseId, suite, selected, selectSuite, 
       {suite.active && <p className="test-progress">分析结束 {suite.finished}/{suite.total} · 初评结束 {suite.evaluated}/{suite.total}</p>}
       {suite.phase === "preparing" && <p role="status">正在准备本批测试。</p>}
       {suite.status === "stopped" && <p className="hint">后续测试已停止，已启动的任务继续执行。</p>}
-      {suite.error && <p role="alert" className="jira-agent-warning">{suite.error}</p>}
+      {suite.error && <Notice tone="error" className="mt-8 mb-0">{suite.error}</Notice>}
     </div>}
-    {!entries.length ? <p className="empty">尚无测试记录。勾选左侧用例后开始测试。</p> : <div className="test-table-wrap"><table className="test-runs-table test-case-runs" aria-label="测试记录">
+    {!entries.length ? <EmptyState title="尚无测试记录" description="勾选左侧用例后开始测试。" /> : <div className="table-wrap test-table-wrap"><table className="test-runs-table test-case-runs" aria-label="测试记录">
       <thead><tr><th>{caseId ? "测试时间" : "用例"}</th><th>执行后端</th>{caseId && <th>测试配置</th>}<th>执行</th><th>执行耗时</th><th>Token</th><th>AI 得分</th><th>评价</th><th>详情</th></tr></thead>
       <tbody>{entries.flatMap((item) => item.batch ? item.batch.runs.map((run) => {
         const active = ["queued", "running"].includes(run.status) || run.delivery_status === "collecting";
@@ -54,8 +56,8 @@ export function TestingRecords({ records, caseId, suite, selected, selectSuite, 
     {children}
   </section>;
 
-  if (!records.length) return <p className="empty">尚无测试记录。勾选左侧用例后开始测试。</p>;
-  return <div className="test-table-wrap"><table className="test-runs-table test-suite-table" aria-label="批次记录">
+  if (!records.length) return <EmptyState title="尚无测试记录" description="勾选左侧用例后开始测试。" />;
+  return <div className="table-wrap test-table-wrap"><table className="test-runs-table test-suite-table" aria-label="批次记录">
     <thead><tr><th>测试时间</th><th>用例</th><th>执行后端</th><th>测试配置</th><th>状态</th><th>结果汇总</th><th>详情</th></tr></thead>
     <tbody>{records.map((item) => <tr key={item.id}>
       <td>{item.created_at}</td><td className="test-run-name">{item.entries.length === 1 ? item.entries[0].title : `${item.total} 个用例`}</td>

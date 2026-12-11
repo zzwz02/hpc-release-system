@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
 import { toast } from "../../lib/toast";
 import { ArtifactLink } from "./ArtifactPreview";
@@ -395,7 +396,7 @@ export function DeliveryEvent({
       {turn.result && files.length > 0 && (
         <ResultFiles result={turn.result} files={files} showDownload={false} />
       )}
-      {!incomplete && !collecting && files.length === 0 && <p className="muted">本轮没有产物。</p>}
+      {!incomplete && !collecting && files.length === 0 && <EmptyState compact title="本轮没有产物" />}
       {incomplete && <p>文件收齐后可手动发送 JIRA 评论。重试只回收文件，不重新运行分析。</p>}
       {(turn.delivery_errors ?? []).length > 0 && (
         <ul>

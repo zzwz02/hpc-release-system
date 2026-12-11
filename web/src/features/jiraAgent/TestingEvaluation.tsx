@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { scoreLabel, levelLabel } from "./testingScoringUtils";
 import { toast } from "../../lib/toast";
 import { currentResult, CURRENT_LABELS, getTestEvidence, getTestEvaluations, retryTestEvaluation, type TestRun } from "./jiraTestingApi";
@@ -36,18 +38,18 @@ export function TestingEvaluation({ run, refresh, auth }: { run: TestRun; refres
   async function retry() {
     setBusy(true);
     try { await retryTestEvaluation(run.conversation_id); refresh(); }
-    catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    catch (error) { toast.error(errorMessage(error)); }
     finally { setBusy(false); }
   }
   return <details className="test-evaluation test-disclosure" aria-label="通过标准核对">
     <summary>通过标准核对 <span className="muted">{summary}</span></summary>
     <div className="test-disclosure-body">
     {["awaiting", "queued", "running"].includes(evaluation.status) && <p className="hint">{evaluation.status === "awaiting" ? "分析和文件回收结束后自动初评。" : evaluation.status === "queued" ? "等待 AI 初评。" : "AI 正在逐项核对。"}</p>}
-    {evaluation.error && <p className="jira-agent-warning">{evaluation.error}</p>}
+    {evaluation.error && <Notice tone="error" className="mt-6 mb-6">{evaluation.error}</Notice>}
     {result.source === "human" && evaluation.result.decision && <p className="hint">AI 初评：{CURRENT_LABELS[evaluation.result.decision]}{evaluation.result.score && ` · ${scoreLabel(evaluation.result.score)}`}。当前采用人工评价。{evaluation.result.summary}</p>}
-    {scored && <p className="hint">每条原标准满分 100 分，总分按各条等权平均；待判定项不折算为满分。</p>}
-    {evaluation.result.critical_error && <p className="jira-agent-warning">关键结论错误：{evaluation.result.critical_error}</p>}
-    {!!criteria.length && <div className="test-table-wrap"><table className="test-criteria-table"><thead><tr><th>标准</th><th>AI 核对</th><th>依据</th></tr></thead>
+    {scored && <p className="hint">每条满分 100 分，总分等权平均；待判定项不计满分。</p>}
+    {evaluation.result.critical_error && <Notice tone="warn" className="mt-6 mb-6">关键结论错误：{evaluation.result.critical_error}</Notice>}
+    {!!criteria.length && <div className="table-wrap test-table-wrap"><table className="test-criteria-table"><thead><tr><th>标准</th><th>AI 核对</th><th>依据</th></tr></thead>
       <tbody>{criteria.map((criterion) => {
         const item = evaluation.result.criteria?.find((item) => item.id === criterion.id);
         return <tr key={criterion.id}><td>{criterion.text}</td><td>{item ? scored ? item.level == null ? "待判定" : `${item.level} 分 · ${levelLabel(item.level)}` : CRITERION_LABELS[item.status] : "待核对"}</td>

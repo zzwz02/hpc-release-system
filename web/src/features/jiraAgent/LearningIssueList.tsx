@@ -5,6 +5,9 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { addLearningIssues, learningActive, LEARNING_JOB_LABELS, LEARNING_JOB_TONES, listLearningIssues, previewLearningIssues, type LearningIssue } from "./jiraLearningApi";
 
 export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSelect }: {
@@ -51,7 +54,7 @@ export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSe
     </div>
     <LearningStart keys={selectedKeys} onCreated={() => onSelection([])} />
     <p className="muted">共 {issues.length} 张 Jira</p>
-    {query.isError && <p role="alert" className="jira-agent-warning">{String(query.error)}</p>}
+    {query.isError && <Notice tone="error" className="mb-0">{errorMessage(query.error)}</Notice>}
     {!!query.data?.missing.length && <p className="muted">未找到或无权访问：{query.data.missing.join("、")}</p>}
     <div className="jira-agent-issue-results" data-testid="jira-learning-issues">
       {issues.slice(0, count).map((item) => <div key={item.key} className={`jira-agent-list-item jira-agent-selectable${selectedKey === item.key ? " active" : ""}${selectedKeys.includes(item.key) ? " checked" : ""}`}>
@@ -66,7 +69,7 @@ export function LearningIssueList({ selectedKey, selectedKeys, onSelection, onSe
         </button>
       </div>)}
       {issues.length > count && <button className="btn sm" onClick={() => setCount(count + 50)}>显示更多工单</button>}
-      {!query.isLoading && !issues.length && <p className="muted">没有匹配的 Jira</p>}
+      {!query.isLoading && !issues.length && <EmptyState compact title="没有匹配的 Jira" />}
     </div>
     </>}
     {history && <HistoryDialog onClose={() => setHistory(false)} />}
@@ -85,7 +88,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
   async function search() {
     setBusy(true); setError("");
     try { const result = await previewLearningIssues(query); setIssues(result.issues); setSelected([]); setSearched(true); }
-    catch (failure) { setError(String(failure)); }
+    catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   async function add() {
@@ -95,15 +98,15 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
       await client.invalidateQueries({ queryKey: queryKeys.jiraLearning.root(user) });
       if (result.missing.length) { setSelected(result.missing); setError("未加入：" + result.missing.join("、")); }
       else onClose();
-    } catch (failure) { setError(String(failure)); }
+    } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   return <div className="dialog-backdrop" onClick={onClose}><section role="dialog" aria-modal="true" aria-labelledby="learning-history-title" className="panel jira-learning-dialog" onClick={(e) => e.stopPropagation()}>
-    <div className="panel-body"><h3 id="learning-history-title">添加历史 Jira</h3><p className="muted">查询后加入学习列表，不启动问题分析或发送 Jira 评论。</p>
+    <div className="panel-body"><h3 id="learning-history-title">添加历史 Jira</h3><p className="muted">查询后加入学习列表，不启动问题分析或发送评论。</p>
       <div className="row"><input autoFocus aria-label="历史 Jira 编号或 JQL" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Jira 编号或 JQL" /><button className="btn" disabled={busy || !query.trim()} onClick={() => void search()}>查询</button></div>
-      {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+      {error && <Notice tone="error" className="mt-8 mb-0">{error}</Notice>}
       <div className="jira-learning-history-results">{issues.map((item) => <label key={item.key}><input type="checkbox" aria-label={`加入 ${item.key}`} checked={selected.includes(item.key)} onChange={(e) => setSelected(e.target.checked ? [...selected, item.key] : selected.filter((key) => key !== item.key))} /><strong>{item.key}</strong> {item.summary}</label>)}</div>
-      {searched && !issues.length && <p className="muted">没有匹配的 Jira，或当前连接无权访问。</p>}
+      {searched && !issues.length && <EmptyState compact title="没有匹配的 Jira，或当前连接无权访问" />}
       <div className="actions"><button className="btn" onClick={onClose}>关闭</button><button className="btn primary" disabled={busy || !selected.length} onClick={() => void add()}>加入列表（{selected.length}）</button></div>
     </div>
   </section></div>;

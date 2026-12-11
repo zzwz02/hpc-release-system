@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { SSH_TARGET_RE, defaultExecution, listMachines, type ExecutionConfig } from "./jiraAgentApi";
 
 export function MachineChoice({ agentGroup, disabled, onChange, initialValue, auth }: {
@@ -23,8 +25,8 @@ export function MachineChoice({ agentGroup, disabled, onChange, initialValue, au
   return <fieldset className="jira-agent-machine" disabled={disabled}>
     <legend>执行机器</legend>
     <label className="jira-agent-check"><input type="radio" name="jira-agent-machine" checked={value.mode === "auto"} onChange={() => setValue(v => ({ ...v, mode: "auto" }))} />agent 从系统机器列表自动选择<span className="muted">（本组 {count} 台，按任务选择一台）</span></label>
-    {value.mode === "auto" && machinesQuery.data && !count && <p className="jira-agent-warning">系统机器列表为空，请联系 RM 添加机器，或自填 user@host。</p>}
-    {machinesQuery.isError && <p role="alert">{String(machinesQuery.error)}</p>}
+    {value.mode === "auto" && machinesQuery.data && !count && <Notice tone="warn" className="mb-0">系统机器列表为空，请联系 RM 添加机器，或自填 user@host。</Notice>}
+    {machinesQuery.isError && <Notice tone="error" className="mb-0">{errorMessage(machinesQuery.error)}</Notice>}
     <label className="jira-agent-check"><input type="radio" name="jira-agent-machine" checked={value.mode === "custom"} onChange={() => setValue(v => ({ ...v, mode: "custom" }))} />自填 user@host（可填写多台，不加入系统机器列表）</label>
     {value.mode === "custom" && <>
       {rows.map((row, index) => <div className="jira-agent-target-row" key={index}>
@@ -33,8 +35,8 @@ export function MachineChoice({ agentGroup, disabled, onChange, initialValue, au
         <button type="button" className="btn sm" aria-label={`删除机器 ${index + 1}`} onClick={() => setRows(rows.length === 1 ? [{ target: "", purpose: "" }] : rows.filter((_, i) => i !== index))}>删除</button>
       </div>)}
       <button type="button" className="btn sm" disabled={rows.length >= 32} onClick={() => setRows([...rows, { target: "", purpose: "" }])}>添加机器</button>
-      {!valid && rows.some(r => r.target) && <p className="jira-agent-warning">请逐行填写不重复的 user@host，不带端口。</p>}
-      <p className="muted">交单前逐台完成登录授权，按提示输入机器账号密码；已配置免密登录时自动跳过。请使用专用测试账号。</p>
+      {!valid && rows.some(r => r.target) && <Notice tone="warn" className="mb-0">请逐行填写不重复的 user@host，不带端口。</Notice>}
+      <p className="muted m-0">交单前逐台完成登录授权（已配置免密登录时自动跳过）。请使用专用测试账号。</p>
     </>}
   </fieldset>;
 }

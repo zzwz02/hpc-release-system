@@ -6,6 +6,8 @@
  * succeeded session admits one hand-over (``onVerified``).
  */
 import { useEffect, useRef, useState } from "react";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import {
   closeKeySession,
   getKeySession,
@@ -21,10 +23,6 @@ const ANSI_RE = /\[[0-9;?]*[A-Za-z]|\][^]*|\r/g;
 
 function stripAnsi(text: string): string {
   return text.replace(ANSI_RE, "");
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 const LIVE: KeySessionStatus[] = ["running", "verifying"];
@@ -127,9 +125,8 @@ export function SshKeyUploadDialog({
         <div className="dialog-body">
           {!session ? (
             <>
-              <p>确认授权后，按提示输入 <code>{target}</code> 的登录密码；已配置免密登录时会自动跳过密码输入。</p>
-              <div className="jira-agent-warning jira-agent-key-warning" data-testid="jira-agent-key-warning">
-                <strong>开始前请确认：</strong>
+              <p className="m-0">确认授权后，按提示输入 <code>{target}</code> 的登录密码；已配置免密登录时自动跳过。</p>
+              <Notice tone="warn" className="jira-agent-key-warning mb-0" data-testid="jira-agent-key-warning" title="开始前请确认">
                 <ul>
                   <li>
                     将把 {keyInfo.display_name} 在服务器 B 上的 SSH 公钥（{keyInfo.fingerprint}
@@ -147,7 +144,7 @@ export function SshKeyUploadDialog({
                   <li>密码只经网站转发给服务器 B 上的 ssh-copy-id，不会保存或记录。</li>
                   <li>每次把工单交给自填机器都要重新确认登录授权；已配置免密登录时会自动跳过密码输入。</li>
                 </ul>
-              </div>
+              </Notice>
               <label className="jira-agent-check">
                 <input
                   type="checkbox"
@@ -208,11 +205,11 @@ export function SshKeyUploadDialog({
               )}
               {status === "verifying" && <p className="muted">正在验证 agent 能否登录该机器…</p>}
               {session.message && (
-                <p className={status === "succeeded" ? "jira-agent-ok" : "jira-agent-warning"}>{session.message}</p>
+                <Notice tone={status === "succeeded" ? "ok" : "warn"} className="mb-0">{session.message}</Notice>
               )}
             </>
           )}
-          {error && <p className="jira-agent-warning">{error}</p>}
+          {error && <Notice tone="error" className="mb-0">{error}</Notice>}
         </div>
         <div className="dialog-actions">
           {!session && (

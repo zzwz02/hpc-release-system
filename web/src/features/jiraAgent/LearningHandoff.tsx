@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import {
   approveSkillCandidate, createSkillCandidate, exportLearningBundle, linkLearningValidation,
   listLearningValidations, publishLearningBundle, recordLearningDeployment,
@@ -40,7 +43,7 @@ export function LearningHandoff({ jobId, group, change, proposals, disabled, can
   async function act(action: () => Promise<unknown>) {
     setBusy(true); setError("");
     try { await action(); await onUpdate(); await records.refetch(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   async function candidate() { return createSkillCandidate(jobId, change.proposal_ids, change.revision); }
@@ -62,19 +65,19 @@ export function LearningHandoff({ jobId, group, change, proposals, disabled, can
     return <div className="learning-validation-row" key={row.id}>
       <div><a href={link}>{row.created_at} · {row.total} 个用例</a>
         <p>{row.active ? "测试中 · " : ""}{Object.entries(row.counts).filter(([, count]) => count).map(([status, count]) => `${CURRENT_LABELS[status] || status} ${count}`).join(" · ") || "等待执行"}</p>
-        {!row.active && !row.matches && !row.superseded && <p className="jira-agent-warning">测试使用的 Skill 与本次修改不一致，请核对。</p>}</div>
+        {!row.active && !row.matches && !row.superseded && <Notice tone="warn" className="mt-6 mb-0">测试使用的 Skill 与本次修改不一致，请核对。</Notice>}</div>
       <a className="btn sm" href={link}>查看结果</a>
     </div>;
   }
   return <section className="learning-version" aria-label="完整 Skill 修改">
     {!!change.files.length && <LearningChanges proposal={change} />}
-    {change.blocker && <p role="alert" className="jira-agent-warning">{change.blocker}</p>}
+    {change.blocker && <Notice tone="error" className="mt-8 mb-8">{change.blocker}</Notice>}
     <section className="learning-verification" aria-label="测试验证">
-      <header><div><h4>测试验证</h4><p className="muted">使用本次修改的完整 Skill，在独立目录运行。</p></div>
+      <header><div><h4>测试验证</h4><p className="muted">在独立目录使用本次修改的完整 Skill 运行。</p></div>
         <button className="btn" disabled={blocked} onClick={() => setChoosing(true)}>选择用例测试</button></header>
       {records.isPending && <p className="muted">正在读取测试记录…</p>}
-      {records.isError && <p role="alert">读取测试记录失败：{String(records.error)}</p>}
-      {!records.isPending && !current.length && <p className="muted">本版本尚无测试记录。</p>}
+      {records.isError && <Notice tone="error" className="mt-8 mb-0">读取测试记录失败：{errorMessage(records.error)}</Notice>}
+      {!records.isPending && !current.length && <EmptyState compact title="本版本尚无测试记录" />}
       {current.map(validation)}
       {!!previous.length && <details className="jira-learning-disclosure"><summary>旧版本测试（{previous.length}）</summary>{previous.map(validation)}</details>}
     </section>
@@ -91,18 +94,18 @@ export function LearningHandoff({ jobId, group, change, proposals, disabled, can
         </>}
       </div>
     </div>
-    {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+    {error && <Notice tone="error" className="mt-8 mb-0">{error}</Notice>}
     {updating && <SkillUpdateDialog group={group} candidateId={change.id} onClose={() => { setUpdating(false); void onUpdate(); }} />}
     {approved && <ExternalOperations jobId={jobId} proposals={proposals} onUpdate={onUpdate} />}
     {!!updates.length && <details className="jira-learning-disclosure"><summary>服务更新记录（{updates.length}）</summary>{updates.map(row => <p key={row.id}>{row.target_name || "分析服务"} · {row.status === "succeeded" ? row.current ? "已更新" : "历史更新" : row.status === "updating" ? "更新中" : row.status === "uncertain" ? "待核对" : "更新失败"} · {row.created_at}{row.error && ` · ${row.error}`}</p>)}</details>}
     <dialog ref={dialog} className="test-dialog learning-test-picker" aria-label="选择测试用例" onCancel={event => { event.preventDefault(); if (!busy) setChoosing(false); }}>
       <div className="test-dialog-heading"><h3>选择测试用例</h3><button className="btn sm" disabled={busy} onClick={() => setChoosing(false)}>关闭</button></div>
       <div className="test-dialog-body">
-        {cases.isPending && <p>正在读取用例…</p>}{cases.isError && <p role="alert">{String(cases.error)}</p>}
+        {cases.isPending && <p>正在读取用例…</p>}{cases.isError && <Notice tone="error" className="mb-0">{errorMessage(cases.error)}</Notice>}
         {!!cases.data?.cases.length && <><label className="jira-learning-checkbox"><input type="checkbox" checked={cases.data.cases.every(c => chosen.includes(c.id))} onChange={e => setChosen(e.target.checked ? cases.data!.cases.map(c => c.id) : [])} />全选<span className="muted"> · 已选 {chosen.length} 个</span></label>
           <div className="learning-test-options">{cases.data.cases.map(item => <label className="jira-learning-checkbox" key={item.id}><input type="checkbox" checked={chosen.includes(item.id)} onChange={event => setChosen(event.target.checked ? [...chosen, item.id] : chosen.filter(id => id !== item.id))} />{item.title}</label>)}</div></>}
-        {cases.data && !cases.data.cases.length && <p className="muted">暂无测试用例，请先在测试页面新建或导入。</p>}
-        {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+        {cases.data && !cases.data.cases.length && <EmptyState compact title="暂无测试用例" description="请先在测试页面新建或导入。" />}
+        {error && <Notice tone="error" className="mb-8">{error}</Notice>}
         <div className="actions"><button className="btn primary" disabled={blocked || !chosen.length} onClick={() => void act(start)}>{busy ? "正在提交…" : `开始测试（${chosen.length}）`}</button></div>
       </div>
     </dialog>
@@ -133,20 +136,20 @@ function ExternalOperations({ jobId, proposals, onUpdate }: { jobId: string; pro
       if (mode === "validation") await linkLearningValidation(jobId, ids, suite, purpose, note);
       if (mode === "deployment") await recordLearningDeployment(jobId, target, commits.includes(commit) ? commit : commits[0], result, note);
       setNotice("已登记"); await onUpdate();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   return <details className="jira-learning-disclosure" onToggle={event => setOpen(event.currentTarget.open)}><summary>登记外部操作</summary>{open && <div className="jira-learning-actions">
-    <p className="muted">仅用于网站外完成的提交、测试或部署。</p>
+    <p className="muted">登记网站外完成的提交、测试或部署。</p>
     <div className="jira-learning-tabs" role="tablist" aria-label="外部操作">{[["publish", "登记提交"], ["validation", "关联验证"], ["deployment", "登记部署"]].map(([value, label]) => <button key={value} role="tab" aria-selected={mode === value} onClick={() => { setMode(value); setError(""); setNotice(""); }}>{label}</button>)}</div>
     {mode === "publish" && <input aria-label="统一入库提交 SHA" value={commit} onChange={event => setCommit(event.target.value)} placeholder="已提交的 SHA" />}
     {mode === "deployment" && <><label>入库版本<select aria-label="部署提交" value={commits.includes(commit) ? commit : commits[0] || ""} onChange={event => setCommit(event.target.value)}>{!commits.length && <option value="">暂无已入库提交</option>}{commits.map(value => <option key={value} value={value}>{value.slice(0, 12)}</option>)}</select></label>
       <input aria-label="部署目标服务" value={target} onChange={event => setTarget(event.target.value)} placeholder="目标服务名称或地址" /><select aria-label="部署结果" value={result} onChange={event => setResult(event.target.value)}><option value="succeeded">部署成功</option><option value="failed">部署失败</option></select></>}
     {mode === "validation" && <><label>测试记录<select aria-label="关联测试记录" value={suite} onChange={event => setSuite(event.target.value)}><option value="">请选择</option>{suites.data?.suites.map(item => <option key={item.id} value={item.id}>{item.created_at} · {item.total} 个用例 · {suiteSummary(item)}</option>)}</select></label>
-      {suites.isError && <p role="alert">读取测试记录失败：{String(suites.error)}</p>}<select aria-label="验证用途" value={purpose} onChange={event => setPurpose(event.target.value)}><option value="original">原案例复测</option><option value="other">其他场景验证</option></select></>}
+      {suites.isError && <Notice tone="error" className="mb-0">读取测试记录失败：{errorMessage(suites.error)}</Notice>}<select aria-label="验证用途" value={purpose} onChange={event => setPurpose(event.target.value)}><option value="original">原案例复测</option><option value="other">其他场景验证</option></select></>}
     <textarea aria-label="交付备注" value={note} onChange={event => setNote(event.target.value)} placeholder="备注（可选）" />
     <button className="btn" disabled={busy || (mode === "publish" ? !ids.length || !commit.trim() : mode === "validation" ? !suite : !target.trim() || !commits.length)} onClick={() => void save()}>{mode === "publish" ? "登记提交" : mode === "validation" ? "关联测试" : "登记部署结果"}</button>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <Notice tone="error" className="mb-0">{error}</Notice>}{notice && <Notice tone="ok" className="mb-0">{notice}</Notice>}
     {mode === "deployment" && deployments.map(row => <p key={row.id}>{row.target} · {row.result === "succeeded" ? "部署成功" : "部署失败"} · 人工登记 · {row.created_at}{row.note && ` · ${row.note}`}</p>)}
   </div>}</details>;
 }

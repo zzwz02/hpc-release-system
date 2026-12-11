@@ -1,29 +1,29 @@
 /* Skill upload and review reuse the existing learning detail layout. */
-.skill-upload { padding: 16px; border: 1px solid var(--border, #dce3ed); border-radius: 10px; background: var(--surface, #fff); }
+.skill-upload { padding: 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
 .skill-upload h4 { margin: 0 0 8px; }
 .skill-upload label, .skill-update-body > label { display: grid; gap: 8px; }
 .skill-upload-file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
 .skill-upload-file input { min-width: 0; max-width: 100%; }
-.skill-upload-file input::file-selector-button { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; cursor: pointer; margin-right: 10px; }
+.skill-upload-file input::file-selector-button { padding: 8px 12px; border: 1px solid var(--border-2); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; margin-right: 10px; }
 .skill-changes { margin: 12px 0; }
-.skill-file { border: 1px solid #dce3ed; border-radius: 6px; margin: 6px 0; overflow: hidden; }
-.skill-file > summary { cursor: pointer; padding: 10px 12px; background: #f8fafc; overflow-wrap: anywhere; }
-.skill-file-kind { font-size: 12px; margin-right: 10px; color: #475569; }
-.skill-file-kind.added { color: #047857; } .skill-file-kind.deleted { color: #b91c1c; }
+.skill-file { border: 1px solid var(--border); border-radius: var(--r-sm); margin: 6px 0; overflow: hidden; }
+.skill-file > summary { cursor: pointer; padding: 10px 12px; background: var(--surface-2); overflow-wrap: anywhere; }
+.skill-file-kind { font-size: 12px; margin-right: 10px; color: var(--ink-2); }
+.skill-file-kind.added { color: var(--ok-fg); } .skill-file-kind.deleted { color: var(--bad-fg); }
 .skill-file pre { max-height: 360px; overflow: auto; margin: 0; }
-.skill-update-dialog { width: min(840px, calc(100vw - 32px)); max-height: 85vh; padding: 0; border: 1px solid #dce3ed; border-radius: 12px; color: inherit; background: white; }
-.skill-update-dialog::backdrop { background: #0f172a66; }
+.skill-update-dialog { width: min(840px, calc(100vw - 32px)); max-height: 85vh; padding: 0; border: 1px solid var(--border); border-radius: var(--r-lg); color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg); }
+.skill-update-dialog::backdrop { background: var(--surface-overlay); backdrop-filter: blur(2px); }
 .skill-update-dialog[open] { display: flex; flex-direction: column; }
 .skill-update-dialog > header, .skill-update-dialog > footer { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 16px 20px; flex-shrink: 0; }
-.skill-update-dialog > header { border-bottom: 1px solid #e2e8f0; } .skill-update-dialog h3 { margin: 0; }
-.skill-update-dialog > footer { border-top: 1px solid #e2e8f0; }
+.skill-update-dialog > header { border-bottom: 1px solid var(--border); } .skill-update-dialog h3 { margin: 0; }
+.skill-update-dialog > footer { border-top: 1px solid var(--border); }
 .skill-update-body { padding: 16px 20px; overflow-y: auto; }
 .skill-update-body select, .skill-upload select { min-height: 38px; width: 100%; }
 .skill-update-body .jira-learning-checkbox, .skill-upload .jira-learning-checkbox { display: flex; gap: 8px; align-items: flex-start; }
-.skill-update-history { margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
-.skill-update-history > summary { cursor: pointer; } .skill-update-history > div { padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+.skill-update-history { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.skill-update-history > summary { cursor: pointer; } .skill-update-history > div { padding: 8px 0; border-bottom: 1px solid var(--border); }
 @media (max-width: 640px) { .skill-update-dialog > footer { align-items: stretch; flex-direction: column; } }
 .skill-upload-file .skill-file-picker { display: inline-flex; position: relative; flex-shrink: 0; cursor: pointer; }
 .skill-file-picker input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
-.skill-file-picker:focus-within { outline: 2px solid #2563eb; outline-offset: 2px; }
+.skill-file-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .skill-upload-file > span { overflow-wrap: anywhere; min-width: 0; }

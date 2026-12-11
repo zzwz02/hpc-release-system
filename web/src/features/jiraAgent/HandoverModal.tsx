@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useAuth } from "../../api/AuthContext";
+import { Notice } from "../../components/Notice";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { isRM } from "../../lib/roles";
 import { toast } from "../../lib/toast";
 import { ExecutionPreflightDialog } from "./ExecutionPreflightDialog";
@@ -64,7 +66,7 @@ export function HandoverModal({
         acknowledged_issue_ids: [],
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error));
     }
   }
 
@@ -126,7 +128,7 @@ export function HandoverModal({
             交给 agent
           </button>
         </AttachmentInput>
-        {recovering && <p className="jira-agent-warning">{RECOVERING_TEXT}</p>}
+        {recovering && <Notice tone="warn" className="mb-0">{RECOVERING_TEXT}</Notice>}
       </div>
       {uploading && machine?.mode === "custom" && (
         <ExecutionPreflightDialog

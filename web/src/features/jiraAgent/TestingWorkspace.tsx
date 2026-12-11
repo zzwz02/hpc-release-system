@@ -4,7 +4,11 @@ import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, History, Play, Plus, SlidersHorizontal, Upload } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import { ScoreSummary } from "./TestingScoring";
 import { TestingEvaluation } from "./TestingEvaluation";
@@ -24,7 +28,6 @@ import {
 } from "./jiraTestingApi";
 
 const blank = (): CaseDraft => ({ title: "", input: { issue: { key: "TEST-1", summary: "", description: "", attachments: [], comments: [] }, note: "", files: [] }, provenance: {} });
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const isActive = (run: TestRun) => ["queued", "running"].includes(run.status) || run.delivery_status === "collecting";
 const reviewTone = (run: TestRun) => ({ pass: "ok", fail: "bad", partial: "warn" })[currentResult(run).decision as "pass" | "fail" | "partial"] ?? "";
 type ReviewDraft = { decision: ReviewDecision | ""; note: string; editing: boolean };
@@ -102,7 +105,7 @@ export function TestingWorkspace() {
       setParams({ view: "testing", tab: "records", suite: result.id, ...(candidateId ? { candidate: candidateId } : {}) });
     } catch (error) {
       if (submission) throw error;
-      setFailure(errorText(error));
+      setFailure(errorMessage(error));
     } finally { setBusy(false); submitting.current = false; }
   }
   async function save(value: CaseDraft) {
@@ -119,7 +122,7 @@ export function TestingWorkspace() {
     if (action !== "reevaluate") return;
     setBusy(true);
     try { await retryTestEvaluation(run.conversation_id); refresh(); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   async function importPackage(file: File) {
     setPackageError(""); setTransfer("import");
@@ -127,7 +130,7 @@ export function TestingWorkspace() {
       if (file.size > 41 * 1024 * 1024) throw new Error("用例包超过 41MB 限制");
       const value = await previewTestPackage(file);
       setParams({ view: "testing" }); setEditing(""); setDraft(value);
-    } catch (error) { setPackageError(errorText(error)); } finally { setTransfer(""); }
+    } catch (error) { setPackageError(errorMessage(error)); } finally { setTransfer(""); }
   }
   async function exportPackage() {
     if (!current || transfer) return;
@@ -139,31 +142,33 @@ export function TestingWorkspace() {
       link.download = `${current.title.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80)}.zip`;
       document.body.appendChild(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) { setPackageError(errorText(error)); } finally { setTransfer(""); }
+    } catch (error) { setPackageError(errorMessage(error)); } finally { setTransfer(""); }
   }
   async function suiteAction(action: "stop" | "retry") {
     if (!suite) return;
     try { await (action === "stop" ? stopTestSuite(suite.id) : retryTestSuite(suite.id)); refresh(); }
-    catch (error) { toast.error(errorText(error)); }
+    catch (error) { toast.error(errorMessage(error)); }
   }
   function selectSuite(value: string) {
     setParams((previous) => { const next = new URLSearchParams(previous); next.set("tab", "records"); next.delete("run"); value ? next.set("suite", value) : next.delete("suite"); return next; });
   }
   return <section className="view active jira-agent jira-testing-workspace">
-    <div className="page-toolbar test-page-toolbar">
-      <div className="test-page-heading"><button className="test-back-button" onClick={() => setParams({ view: "handled" })}><ArrowLeft size={16} aria-hidden="true" />返回工单</button><h2>测试用例</h2></div>
-      <button className={`btn test-records-button ${!id && !draft ? "active" : ""}`} aria-current={!id && !draft ? "page" : undefined} disabled={!!draft} onClick={() => navigate("")}><History size={16} aria-hidden="true" />测试记录</button>
-    </div>
-    {failure && <p role="alert" className="jira-agent-warning">{failure}</p>}
+    <PageHeader
+      className="test-page-toolbar"
+      title="测试用例"
+      meta={<button className="test-back-button" onClick={() => setParams({ view: "handled" })}><ArrowLeft size={16} aria-hidden="true" />返回工单</button>}
+      actions={<button className={`btn test-records-button ${!id && !draft ? "active" : ""}`} aria-current={!id && !draft ? "page" : undefined} disabled={!!draft} onClick={() => navigate("")}><History size={16} aria-hidden="true" />测试记录</button>}
+    />
+    {failure && <Notice tone="error">{failure}</Notice>}
     {candidateId && <div className="panel skill-candidate-banner">
       <div><strong>验证 Skill 修改</strong>{candidate.data && <p>{candidate.data.proposals.map(p => p.title).join("、")}<span className="muted"> · 基线 {candidate.data.base_commit.slice(0, 12)}</span></p>}
-        {candidate.isPending && <p className="muted">正在读取候选包…</p>}{candidate.isError && <p role="alert">{errorText(candidate.error)}</p>}
-        <p className="muted">勾选用例后开始验证，测试结果会关联到学习提案。</p></div>
+        {candidate.isPending && <p className="muted">正在读取候选包…</p>}{candidate.isError && <Notice tone="error" className="mt-6 mb-0">{errorMessage(candidate.error)}</Notice>}
+        <p className="muted">勾选用例测试，结果将关联至学习提案。</p></div>
       <div className="actions">{candidate.data && <a className="btn" href={`?view=learning&learning_job=${candidate.data.job_id}&learning_list=jobs`}>返回学习结果</a>}<button className="btn" onClick={() => setParams({ view: "testing" })}>退出验证</button></div>
     </div>}
     {!candidateId && suite?.candidate_id && <p className="muted">本批次使用候选 Skill。<a href={`/jira-agent?view=testing&candidate=${suite.candidate_id}`}>查看修改并再次验证</a></p>}
-    {options.isError && <p role="alert">{errorText(options.error)}</p>}
-    {options.data?.builtin_warning && <p role="alert" className="jira-agent-warning">{options.data.builtin_warning}</p>}
+    {options.isError && <Notice tone="error">{errorMessage(options.error)}</Notice>}
+    {options.data?.builtin_warning && <Notice tone="warn">{options.data.builtin_warning}</Notice>}
     {imported && <TestingImport key={imported} conversation={imported} ready={importedReady} close={() => navigate("")} />}
     <div className="test-layout">
       <aside className="panel test-sidebar" aria-label="测试用例">
@@ -177,7 +182,7 @@ export function TestingWorkspace() {
         </div>
         <ul className="test-sidebar-list" aria-label="用例列表">
           {options.isPending && <li role="status" className="empty">正在读取用例…</li>}
-          {!options.isPending && !cases.length && <li className="empty">暂无用例，可新建或导入。</li>}
+          {!options.isPending && !cases.length && <li><EmptyState compact title="暂无用例" description="可新建或导入。" /></li>}
           {cases.map((item) => <li key={item.id} className={`test-sidebar-case ${id === item.id ? "selected" : ""}`}>
               <label className="test-case-select"><input type="checkbox" aria-label={`选择 ${item.title}`} checked={chosen.includes(item.id)} onChange={(event) => setChosen((previous) => event.target.checked ? [...previous, item.id] : previous.filter((value) => value !== item.id))} /></label>
               <button className="test-case-button" aria-current={id === item.id ? "page" : undefined} disabled={!!draft} onClick={() => navigate(item.id)}><span>{item.title}</span>
@@ -187,22 +192,22 @@ export function TestingWorkspace() {
             </li>)}
         </ul>
         <div className="test-sidebar-footer">
-          {picked.some((item) => !item.criteria?.trim()) && <p className="hint">未设置通过标准的用例可执行，AI 不判断通过。</p>}
+          {picked.some((item) => !item.criteria?.trim()) && <p className="hint">未设标准的用例可执行，不作 AI 通过判定。</p>}
           {!!conflicts.length && <p className="hint">{conflicts.length} 个所选用例正在测试，请等待或取消勾选。</p>}
           <div className="test-start-actions"><button className="test-text-button test-settings-button" disabled={busy} onClick={() => setConfiguring(true)}><SlidersHorizontal size={16} aria-hidden="true" />测试设置</button><button className="btn primary" disabled={busy || !!draft || !picked.length || !group || machine === null || !!conflicts.length || (!!candidateId && !candidate.data)} onClick={() => void start(picked.map((item) => item.id))}><Play size={16} aria-hidden="true" />{busy ? "正在提交…" : "开始测试"}</button></div>
         </div>
       </aside>
       <div className="test-main">
-        {packageError && <p role="alert" className="jira-agent-warning">{packageError}</p>}
+        {packageError && <Notice tone="error">{packageError}</Notice>}
         {draft ? <CaseEditor draft={draft} save={save} close={() => setDraft(null)} openCase={navigate} group={group?.name ?? ""} /> : <section className="panel test-workspace" aria-label={id ? "用例详情" : "测试记录"}>
           <div className="panel-head test-case-heading"><h3>{id ? current?.title || "用例详情" : "测试记录"}</h3>
             {id && current && <div className="actions"><button className="test-text-button" disabled={!!transfer} onClick={() => void exportPackage()}>{transfer === "export" ? "正在导出…" : "导出用例"}</button><button className="btn sm" onClick={() => { setDraft(current); setEditing(id); }}>修改用例</button></div>}
           </div>
           <div className="panel-body">
-            {id && detail.isPending && <p role="status">正在读取用例…</p>}{id && detail.isError && <p role="alert">{errorText(detail.error)}</p>}
+            {id && detail.isPending && <p role="status">正在读取用例…</p>}{id && detail.isError && <Notice tone="error">{errorMessage(detail.error)}</Notice>}
             {id && current && <div className="test-case-input" key={id}><CaseInput value={current} label="用例内容与通过标准" /></div>}
             {id && <h3 className="test-history-heading">测试记录</h3>}
-            {suites.isPending && <p role="status">正在读取测试记录…</p>}{suites.isError && <p role="alert">{errorText(suites.error)}</p>}
+            {suites.isPending && <p role="status">正在读取测试记录…</p>}{suites.isError && <Notice tone="error">{errorMessage(suites.error)}</Notice>}
             {suites.isSuccess && <TestingRecords records={records} caseId={id} suite={suite} selected={selected} selectSuite={selectSuite}
               selectRun={(value) => setParams((previous) => { const next = new URLSearchParams(previous); if (id) next.delete("suite"); else if (suite) next.set("suite", suite.id); value ? next.set("run", value) : next.delete("run"); return next; })}
               action={(value) => void suiteAction(value)} rerun={(ids) => void start(ids)} retry={(caseId, run) => void retry(caseId, run)} occupied={occupied} busy={busy}>
@@ -253,18 +258,18 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
   async function cancel() {
     setBusy(true);
     try { await cancelConversationTurn(run.conversation_id); refresh(); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   async function resume() {
     if (!run.turn_id) return;
     setBusy(true);
     try { await resumeTestRun(run.conversation_id, run.turn_id); refresh(); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   async function refreshUsage() {
     setBusy(true);
     try { await refreshTestUsage(run.conversation_id); refresh(); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   return <section id="test-run-detail" className="test-run-detail" aria-label="测试详情">
     <div className="test-run-heading test-detail-heading"><h3>{title}</h3><div className="actions">
@@ -278,7 +283,7 @@ function RunDetail({ title, close, batch, run, input, refresh, review, setReview
       && run.metrics?.tokens?.status !== "reported" && <button className="btn sm" disabled={busy} onClick={() => void refreshUsage()}>
         {busy ? "正在读取…" : "补录 OpenCode 用量"}</button>}
     {run.error && (run.can_resume || run.can_retry_start ? <details className="jira-agent-warning"><summary>{run.can_retry_start ? "尚未取得执行会话，可重试启动" : run.status === "cancelled" ? "测试已取消，可继续执行" : "模型调用或响应处理失败，可继续执行"}</summary><p>{run.error}</p></details>
-      : <p className="jira-agent-warning" role="alert">{run.error}</p>)}
+      : <Notice tone="error" className="mt-8 mb-8">{run.error}</Notice>)}
     <TestingEvaluation run={run} refresh={refresh} auth={user} />
     <ConversationBody id={run.conversation_id} onChanged={refresh} testing={{ processOpen, onProcessToggle: toggleProcess }} />
     <details className="test-run-config"><summary>本次配置</summary>
@@ -325,15 +330,15 @@ function CaseEditor({ draft, save, close, openCase, group }: {
   async function submit() {
     setBusy(true);
     try { await save({ ...draft, title, criteria, reference, import_update: update, input: { ...draft.input, issue: JSON.parse(issue), note, files } }); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   async function suggest() {
     setBusy(true);
     try { setSuggestion((await draftTestCriteria(group, { ...draft.input, issue: JSON.parse(issue), note, files }, reference)).criteria); }
-    catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   return <div className="panel"><div className="panel-body test-editor"><h3>保存测试输入</h3>
-    <p className="hint">{draft.notice || "输入仅保留复现问题所需的信息，答案、历史分析报告和已有修复不要放入输入。修改不会影响已有测试记录。"}</p>
+    <p className="hint">{draft.notice || "仅保留复现所需输入，勿包含答案或已有修复；修改不影响历史记录。"}</p>
     {draft.package_import && <>
       {draft.duplicates?.map((item) => <p className="jira-agent-warning" key={item.id}>上传包的输入已存在：{item.title}。{item.review_differs && <><strong>通过标准或参考结果不同。</strong><details><summary>查看现有标准与参考结果</summary><pre>{item.criteria || "未设置标准"}</pre><pre>{item.reference || "无参考结果"}</pre></details><label><input type="checkbox" checked={update === item.id} onChange={(event) => setUpdate(event.target.checked ? item.id : "")} />将导入内容保存为该用例的新版本</label></>} <button className="btn sm" disabled={busy} onClick={() => openCase(item.id)}>打开已有用例</button></p>)}
       {!!draft.same_name?.length && <p className="jira-agent-warning">已有同名但内容不同的用例，请修改名称后保存。</p>}
@@ -360,11 +365,11 @@ function CaseEditor({ draft, save, close, openCase, group }: {
         if (incoming.reduce((size, file) => size + file.size, 0) > 20 * 1024 * 1024) throw new Error("文件总大小不能超过 20MB");
         const additions = await Promise.all(incoming.map(async (file) => ({ path: `uploads/${file.name}`, content_base64: (await fileToUpload(file)).content_base64 })));
         setFiles((previous) => [...previous.filter((file) => !additions.some((item) => item.path === file.path)), ...additions]);
-      } catch (error) { toast.error(errorText(error)); }
+      } catch (error) { toast.error(errorMessage(error)); }
     }} />
     <label>提交给模型的任务要求<textarea aria-label="任务要求" rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></label>
     <section className="test-standard-editor"><div className="test-run-heading"><h4>通过标准</h4><button className="btn sm" disabled={busy || !group} onClick={() => void suggest()}>起草标准</button></div>
-      <p className="hint">每行一条，写清必须达到的结果和核对依据。任务要求中也应说明所需交付。留空可运行，但不判断通过。</p>
+      <p className="hint">每行一条，写明预期结果与核对依据（留空可运行，不作通过判定）。</p>
       <textarea aria-label="通过标准" rows={5} value={criteria} onChange={(event) => setCriteria(event.target.value)} />
       {suggestion && <div className="test-criteria-suggestion"><pre>{suggestion}</pre><div className="actions"><button className="btn sm" onClick={() => { setCriteria(suggestion); setSuggestion(""); }}>使用草稿</button><button className="btn sm" onClick={() => setSuggestion("")}>放弃草稿</button></div></div>}
       <details><summary>参考结果（可选，仅供评价）</summary><textarea aria-label="参考结果" rows={4} value={reference} onChange={(event) => setReference(event.target.value)} /></details>
@@ -394,7 +399,7 @@ function RunReview({ run, refresh, draft, update, retry, retryDisabled }: {
       await reviewTestRun(run.conversation_id, decision, value.note, { evaluation_id: evaluation?.id, evidence_key: run.evidence_key });
       update({ decision, note: value.note, editing: false });
       refresh();
-    } catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
+    } catch (error) { toast.error(errorMessage(error)); } finally { setBusy(false); }
   }
   return <section className="test-review" aria-label="人工评价">
     <div className="test-run-heading"><h3>测试评价 <span className={`pill ${reviewTone(run)}`}>{active ? "待完成" : resultLabel(run)}</span></h3>

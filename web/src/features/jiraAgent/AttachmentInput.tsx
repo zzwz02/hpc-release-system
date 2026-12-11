@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Notice } from "../../components/Notice";
 import type { UploadLimits } from "./jiraAgentApi";
 import { uploadError } from "./jiraAgentFormatters";
 
@@ -48,9 +49,9 @@ export function AttachmentInput({
           </p>
         )}
         {error && (
-          <p className="jira-agent-warning" role="alert">
+          <Notice tone="error" className="mt-6 mb-0">
             {error}
-          </p>
+          </Notice>
         )}
       </div>
     </div>

@@ -2,6 +2,9 @@ import "./jiraAgent.css";
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { isRM } from "../../lib/roles";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { HandoverModal } from "./HandoverModal";
@@ -65,7 +68,14 @@ function JiraAgentWorkspace() {
 
   if (searchParams.get("view") === "testing" && isRM(user)) return <TestingWorkspace />;
 
-  let main = <div className="panel empty">从左侧选择 JIRA 工单。</div>;
+  let main = (
+    <div className="panel">
+      <EmptyState
+        title="从左侧选择 JIRA 工单"
+        description="选择工单后可查看历史对话或交给数字员工处理。"
+      />
+    </div>
+  );
   if (issueKey) {
     main = (
       <IssueView
@@ -81,24 +91,26 @@ function JiraAgentWorkspace() {
 
   return (
     <section className="view active jira-agent" data-testid="jira-agent-page">
-      <div className="page-toolbar">
-        <div>
-          <h2 className="jira-agent-title">JIRA agent</h2>
-          <p className="hint">
-            {view === "learning" && isRM(user)
-              ? "从工单中整理可复用的经验，由 RM 审核并确认更新 skill。"
-              : "JIRA assignee 或 RM 把工单交给本组数字员工；agent 分析、复现、修复后在 JIRA 评论结论，由 assignee 决定下一步。"}
-          </p>
-        </div>
-        {isRM(user) && (
-          <button type="button" className="btn sm" onClick={() => setSearchParams({ view: "testing" })}>
-            测试用例
-          </button>
-        )}
-        <button type="button" className="btn sm" onClick={() => setShowMachines(true)}>
-          系统机器
-        </button>
-      </div>
+      <PageHeader
+        title="JIRA agent"
+        subtitle={
+          view === "learning" && isRM(user)
+            ? "从工单整理可复用经验，审核后更新 skill。"
+            : "将工单交给数字员工分析并在 JIRA 评论结论，由 assignee 决定下一步。"
+        }
+        actions={
+          <>
+            {isRM(user) && (
+              <button type="button" className="btn sm" onClick={() => setSearchParams({ view: "testing" })}>
+                测试用例
+              </button>
+            )}
+            <button type="button" className="btn sm" onClick={() => setShowMachines(true)}>
+              系统机器
+            </button>
+          </>
+        }
+      />
       {showMachines && <MachinesDialog auth={user} onClose={() => setShowMachines(false)} />}
       <div
         className={`jira-agent-layout${view === "learning" && isRM(user) ? " jira-learning-workspace" : ""}`}
@@ -134,9 +146,17 @@ function ConversationRedirect({
 }) {
   const detailQuery = useConversationRedirect(id, onNavigate);
   if (detailQuery.isError) {
-    return <div className="panel empty">加载对话失败：{errorMessage(detailQuery.error)}</div>;
+    return (
+      <div className="panel panel-body">
+        <Notice tone="error" className="mb-0">加载对话失败：{errorMessage(detailQuery.error)}</Notice>
+      </div>
+    );
   }
-  return <div className="panel empty">加载中...</div>;
+  return (
+    <div className="panel">
+      <EmptyState compact title="加载中..." />
+    </div>
+  );
 }
 
 function IssueView({
@@ -164,10 +184,18 @@ function IssueView({
   } = useIssueConversation(issueKey, conversationParam, onNavigate);
 
   if (previewQuery.isError) {
-    return <div className="panel empty">加载 JIRA 工单失败：{errorMessage(previewQuery.error)}</div>;
+    return (
+      <div className="panel panel-body">
+        <Notice tone="error" className="mb-0">加载 JIRA 工单失败：{errorMessage(previewQuery.error)}</Notice>
+      </div>
+    );
   }
   if (!preview) {
-    return <div className="panel empty">加载中...</div>;
+    return (
+      <div className="panel">
+        <EmptyState compact title="加载中..." />
+      </div>
+    );
   }
 
   const issue = preview.issue;
@@ -249,28 +277,28 @@ function IssueView({
             </div>
           )}
           {(preview.risk_locked || conversation?.risk_locked) && (
-            <p className="jira-agent-warning">
+            <Notice tone="warn" className="mb-0">
               该 JIRA 已触发 cybersecurity risk warning，owner 操作已锁定，仅 RM 可以处理。
-            </p>
+            </Notice>
           )}
           {!preview.can_handover && !preview.risk_locked && !conversation?.risk_locked && (
-            <p className="jira-agent-warning">
+            <Notice tone="warn" className="mb-0">
               只有当前 JIRA assignee 或 RM 可以把工单交给 agent 或与 agent 对话。
-            </p>
+            </Notice>
           )}
           {conversation?.read_only && !conversation.risk_locked && (
-            <p className="jira-agent-warning">
+            <Notice tone="warn" className="mb-0">
               {CLOSE_REASON_LABELS[conversation.close_reason] ?? "本对话已结束"}（只读）。
-            </p>
+            </Notice>
           )}
           {draft && open && preview.can_handover && (!conversation?.risk_locked || isRM(user)) && (
-            <p className="jira-agent-warning">
+            <Notice tone="warn" className="mb-0">
               {open.owner_is_assignee
                 ? `交给 agent 后，当前对话（${open.owner}）将结束并变为只读，新对话使用新的 agent 会话和工作目录。`
                 : `现有对话属于 ${open.owner}（assignee 已变更），交给 agent 后旧对话结束并新建对话。`}
-            </p>
+            </Notice>
           )}
-          {recovering && <p className="jira-agent-warning">{RECOVERING_TEXT}</p>}
+          {recovering && <Notice tone="warn" className="mb-0">{RECOVERING_TEXT}</Notice>}
           {conversation && (
             <div className="actions">
               {conversation.can_write &&

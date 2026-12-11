@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { SshKeyUploadDialog } from "./SshKeyUploadDialog";
 import { checkExecution, executionRequestId, getSshKeyInfo, type ExecutionConfig, type ExecutionPreflight, type ExecutionSubmission, type ExecutionTargetResult, type PreflightContext } from "./jiraAgentApi";
 
@@ -25,7 +27,7 @@ export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", exe
     setSubmitting(true); setError("");
     try {
       await onReady({ executor_backend: executorBackend || undefined, preflight_id: value.id, request_id: requestId.current, acknowledged_issue_ids: value.snapshot.warning_ids });
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setError(errorMessage(err)); }
     finally { setSubmitting(false); }
   }
 
@@ -44,7 +46,7 @@ export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", exe
       }, abort.signal);
       if (!completed) throw new Error("检查未完成，请重新检查");
       if (completed.snapshot.can_submit && !completed.snapshot.requires_acknowledgement) await submit(completed);
-    } catch (err) { if (!abort.signal.aborted) setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { if (!abort.signal.aborted) setError(errorMessage(err)); }
     finally { setChecking(false); }
   }
 
@@ -54,14 +56,14 @@ export function ExecutionPreflightDialog({ agentGroup, executorBackend = "", exe
 
   return <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="执行环境检查"><div className="dialog-card maxw-720">
     <h3>执行环境检查</h3><div className="dialog-body">
-      <p>请逐台完成登录授权，按提示输入机器账号的登录密码；已配置免密登录时会自动跳过密码输入。随后检查连接和共享数据，检查通过后提交；存在数据问题时先展示影响。</p>
-      <ul>{execution.targets.map(t => <li key={t.target}><code>{t.target}</code> {t.purpose} · {sessions[t.target] ? "登录授权完成" : "待登录授权"} {sessions[t.target] && <button type="button" className="btn sm" disabled={checking || submitting} onClick={() => { const next = { ...sessions }; delete next[t.target]; setSessions(next); setReceipt(null); }}>重新授权</button>}</li>)}</ul>
-      {results.length > 0 && <div className="jira-agent-preflight-table"><table><thead><tr><th>机器</th><th>SSH</th><th>共享数据</th></tr></thead><tbody>{results.map(r => <tr key={r.target}><td><code>{r.target}</code></td><td>{r.ssh.message}</td><td>{r.dataset.message}{r.dataset.mount && <small>来源：{r.dataset.mount.source}，挂载于 {r.dataset.mount.target}</small>}</td></tr>)}</tbody></table></div>}
-      {checking && <p role="status">正在检查执行环境…</p>}
-      {receipt && !receipt.snapshot.can_submit && <p role="alert">必要机器的 SSH 检查未通过。请重试，或返回修改机器清单。</p>}
-      {receipt?.snapshot.can_submit && receipt.snapshot.requires_acknowledgement && <p className="jira-agent-warning">存在环境异常或未确认项。继续后只执行具备条件的工作。依赖缺失数据的测试将暂停并记录缺口。连接失败的机器不会使用。</p>}
-      {error && <p role="alert">{error}</p>}
-      {keyQuery.isError && <p role="alert">{String(keyQuery.error)}</p>}
+      <p className="m-0">请逐台完成登录授权，已配置免密登录时自动跳过密码输入；随后检查连接与共享数据。</p>
+      <ul className="jira-agent-preflight-targets">{execution.targets.map(t => <li key={t.target}><code>{t.target}</code> {t.purpose} · {sessions[t.target] ? "登录授权完成" : "待登录授权"} {sessions[t.target] && <button type="button" className="btn sm" disabled={checking || submitting} onClick={() => { const next = { ...sessions }; delete next[t.target]; setSessions(next); setReceipt(null); }}>重新授权</button>}</li>)}</ul>
+      {results.length > 0 && <div className="table-wrap jira-agent-preflight-table"><table><thead><tr><th>机器</th><th>SSH</th><th>共享数据</th></tr></thead><tbody>{results.map(r => <tr key={r.target}><td><code>{r.target}</code></td><td>{r.ssh.message}</td><td>{r.dataset.message}{r.dataset.mount && <small>来源：{r.dataset.mount.source}，挂载于 {r.dataset.mount.target}</small>}</td></tr>)}</tbody></table></div>}
+      {checking && <Notice tone="info" className="mb-0">正在检查执行环境…</Notice>}
+      {receipt && !receipt.snapshot.can_submit && <Notice tone="error" className="mb-0">必要机器的 SSH 检查未通过。请重试，或返回修改机器清单。</Notice>}
+      {receipt?.snapshot.can_submit && receipt.snapshot.requires_acknowledgement && <Notice tone="warn" className="mb-0">存在环境异常或未确认项。继续后只执行具备条件的工作，缺失数据的测试将暂停并记录缺口，连接失败的机器不会使用。</Notice>}
+      {error && <Notice tone="error" className="mb-0">{error}</Notice>}
+      {keyQuery.isError && <Notice tone="error" className="mb-0">{errorMessage(keyQuery.error)}</Notice>}
     </div><div className="dialog-actions">
       <button type="button" className="btn" disabled={submitting} onClick={() => { controller.current?.abort(); onClose(); }}>返回修改</button>
       <button type="button" className="btn" disabled={checking || submitting || !keyQuery.data} onClick={() => void check()}>{execution.targets.some(t => !sessions[t.target]) ? "输入密码并检查" : receipt ? "重新检查" : "开始检查"}</button>
