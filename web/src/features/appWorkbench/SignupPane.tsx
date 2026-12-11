@@ -8,7 +8,10 @@
  */
 import React from "react";
 import { apiPost } from "../../api/http";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import { releasePhaseLabel } from "../../lib/phase";
 import type { App, AppInfoTest } from "./types";
@@ -31,20 +34,20 @@ export function EnvironmentSection({ release, open }: { release: ReleaseDetail; 
       <summary><span className="chev">▶</span> 当月环境与基础镜像（{release.name}）</summary>
       <div className="section-body">
         {release.environment.length === 0 ? (
-          <p className="muted small">RM 尚未填写当月环境。</p>
+          <EmptyState compact title="RM 尚未填写当月环境。" />
         ) : (
-          <div className="table">
+          <div className="table-wrap">
             <table>
               <thead><tr><th>组件</th><th>版本</th><th>说明</th></tr></thead>
               <tbody>
                 {release.environment.map((row, i) => (
-                  <tr key={i}><td>{row.component}</td><td>{row.version}</td><td>{row.note}</td></tr>
+                  <tr key={i}><td>{row.component}</td><td className="num">{row.version}</td><td>{row.note}</td></tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <div className="table mt-10">
+        <div className="table-wrap mt-10">
           <table>
             <thead><tr><th>基础镜像</th><th>镜像地址</th><th>Digest</th><th>说明</th></tr></thead>
             <tbody>
@@ -79,11 +82,11 @@ function ScopeChecklist({
   canInclude: boolean;
   onChange: (excluded: string[]) => void;
 }) {
-  if (!tests.length) return <p className="muted small">app_info 中没有启用的测试项。</p>;
+  if (!tests.length) return <EmptyState compact title="app_info 中没有启用的测试项。" />;
   return (
-    <div className="table" data-testid="scope-tests">
+    <div className="table-wrap" data-testid="scope-tests">
       <table>
-        <thead><tr><th className="w-48">纳入</th><th>测试项</th><th>芯片</th><th>命令</th></tr></thead>
+        <thead><tr><th className="app-scope-check-col">纳入</th><th>测试项</th><th>芯片</th><th>命令</th></tr></thead>
         <tbody>
           {tests.map((test) => {
             const isIn = !excluded.includes(test.path);
@@ -196,7 +199,7 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
       toast.success(`已报名「${release.name}」`);
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -224,7 +227,7 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
       toast.success("报名信息已保存");
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -244,7 +247,7 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
       toast.success("已撤回报名");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -271,9 +274,9 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
       <>
       <div className="detail-body" data-testid="signup-pane">
         {entry?.status === "withdrawn" && (
-          <div className="banner">该 App 曾报名本版本，已于 {entry.updated_at} 撤回。</div>
+          <Notice tone="info" role="status">该 App 曾报名本版本，已于 {entry.updated_at} 撤回。</Notice>
         )}
-        {signupBlocker && <div className="banner warnp" data-testid="signup-blocker">{signupBlocker}</div>}
+        {signupBlocker && <Notice tone="warn" role="status" data-testid="signup-blocker">{signupBlocker}</Notice>}
         <EnvironmentSection release={release} open />
         {!signupBlocker && (
           <details className="section" open>
@@ -287,7 +290,7 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
                   <input className="input" value={form.target_version}
                     onChange={(e) => patch("target_version", e.target.value)}
                     data-testid="signup-target-version" />
-                  <span className="field-help">默认取 app_info 的 app_version。</span>
+                  <span className="field-help">默认取 app_info 版本</span>
                 </label>
                 <label className="grid-span-all">计划 feature
                   <textarea value={form.planned_features}
@@ -339,26 +342,25 @@ export function SignupPane({ app, entry, release, canEdit, onSaved, onDirtyChang
   return (
     <>
     <div className="detail-body" data-testid="signup-pane">
-      {locked && <div className="banner bad">🔒 版本已发布，报名信息只读。</div>}
+      {locked && <Notice tone="error" role="status">🔒 版本已发布，报名信息只读。</Notice>}
       {!locked && !signupPhase && (
-        <div className="banner warnp">
-          ⏰ 报名已截止：基础镜像、目标版本和计划 feature 不能再改；测试范围只能删减
-          {phase === "qa_closed" ? "（QA 已截止，测试范围不能再改）" : ""}。发布前请把计划 feature 更新为实际交付和已知问题。
-        </div>
+        <Notice tone="warn" role="status">
+          ⏰ 报名已截止：基础镜像、目标版本和计划 feature 不可修改；测试范围仅支持删减
+          {phase === "qa_closed" ? "（QA 已截止，测试范围不可修改）" : ""}。发布前请更新实际交付与已知问题。
+        </Notice>
       )}
       {pending && (
-        <div className="banner warnp" data-testid="pending-scope-request">
-          <b>测试范围扩大待 QA 审批（#{pending.id}）</b>
-          <div className="small mt-4">仓库中新的 app_info 扩大了测试范围，QA 同意前本条报名仍按原版本测试：</div>
+        <Notice tone="warn" role="status" data-testid="pending-scope-request" title={`测试范围扩大待 QA 审批（#${pending.id}）`}>
+          <div>仓库中新的 app_info 扩大了测试范围，QA 同意前仍按原版本测试：</div>
           <ul className="small m-4-0-0">
             {pending.additions.map((item) => <li key={item}>{item}</li>)}
           </ul>
-        </div>
+        </Notice>
       )}
       {!pending && active.behind_latest && !signupPhase && (
-        <div className="banner" data-testid="behind-latest">
+        <Notice tone="info" role="status" data-testid="behind-latest">
           仓库中有更新的 app_info，但它扩大了测试范围且未获 QA 同意，本条报名仍按锁定版本测试。
-        </div>
+        </Notice>
       )}
 
       <details className="section" open>

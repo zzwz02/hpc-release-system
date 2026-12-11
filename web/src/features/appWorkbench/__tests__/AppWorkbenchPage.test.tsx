@@ -123,6 +123,15 @@ describe("App list", () => {
     fireEvent.click(screen.getByTestId("own-only-checkbox"));
     expect(await screen.findByTestId("app-row-c")).toBeInTheDocument();
   });
+
+  it("fetches state with include_allowed_actions=1 and renders PageHeader with ReleaseSelector", async () => {
+    mockApi(makeState([makeApp("a")], makeRelease([])));
+    renderPage("a");
+    expect(await screen.findByTestId("app-row-a")).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith("/api/state?include_allowed_actions=1");
+    expect(screen.getByRole("combobox", { name: "选择版本" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "App 工作台" }).closest(".page-toolbar")).toBeInTheDocument();
+  });
 });
 
 describe("basic information and app_info", () => {

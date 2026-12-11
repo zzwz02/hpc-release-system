@@ -6,6 +6,9 @@
  */
 import React from "react";
 import { apiPost } from "../../api/http";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import type { App, AppTestDoc } from "./types";
 import { APP_DESCRIPTION_LIMIT, appDescriptionCount } from "./helpers";
@@ -106,7 +109,7 @@ export function ProfilePane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
       toast.success("资料已保存");
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -116,7 +119,9 @@ export function ProfilePane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
   return (
     <>
       <div className="detail-body" data-testid="profile-pane">
-        <div className="banner">这些资料用于使用手册和 AI4Sci 手册，不是报名或发布的前置条件，可按需填写。</div>
+        <Notice tone="info" role="status">
+          用于使用手册与 AI4Sci 手册，非报名或发布前置条件，按需填写。
+        </Notice>
 
         <details className="section" open>
           <summary><span className="chev">▶</span> 应用介绍</summary>
@@ -165,7 +170,7 @@ export function ProfilePane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
         <details className="section">
           <summary><span className="chev">▶</span> 测试说明（各 test_cmd）</summary>
           <div className="section-body">
-            {!tests.length && <p className="muted small">app_info 中没有启用的测试项。</p>}
+            {!tests.length && <EmptyState compact title="app_info 中没有启用的测试项。" />}
             {tests.map((test) => {
               const doc = testDocsByPath.get(test.path) ?? { path: test.path };
               return (
@@ -221,7 +226,7 @@ export function ProfilePane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
                 </label>
               </div>
             ) : (
-              <p className="muted small">app_info 未声明开发者社区产物。</p>
+              <EmptyState compact title="app_info 未声明开发者社区产物。" />
             )}
             <div className="row mt-11 gap-24 wrap">
               <label className="check">
@@ -239,7 +244,7 @@ export function ProfilePane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
         </details>
       </div>
       <div className="detail-foot">
-        <span className="foot-note">{editMode ? "编辑中 · 刷新前请先保存或取消" : canEdit ? "点击「修改」编辑资料" : "你没有此 app 的编辑权限"}</span>
+        <span className="foot-note">{editMode ? "编辑中 · 刷新前请先保存或取消" : canEdit ? "点击「修改」编辑" : "只读权限"}</span>
         <div className="spacer" />
         {error && <span className="foot-blocker" role="alert">{error}</span>}
         {canEdit && !editMode && <button className="btn primary" onClick={() => setEditMode(true)}>✎ 修改</button>}

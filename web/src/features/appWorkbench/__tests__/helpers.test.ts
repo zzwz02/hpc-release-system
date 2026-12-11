@@ -9,6 +9,7 @@ import {
   matchesAppStatusFilter,
   orderChips,
   qaDotClass,
+  usersLabel,
   versionTag,
 } from "../helpers";
 
@@ -82,5 +83,10 @@ describe("formatting", () => {
   it("does not double the v prefix", () => {
     expect(versionTag("1.0")).toBe("v1.0");
     expect(versionTag("v3.0.1")).toBe("v3.0.1");
+  });
+
+  it("re-exports usersLabel from shared identity helper", () => {
+    expect(usersLabel([], {})).toBe("无 owner");
+    expect(usersLabel(["alice", "bob"], { alice: "Alice" })).toBe("Alice, bob");
   });
 });

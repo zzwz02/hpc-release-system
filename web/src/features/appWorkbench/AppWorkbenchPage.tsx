@@ -13,12 +13,18 @@ import "./appWorkbench.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchCicdDeliveries, fetchCicdRequests } from "../cicd/cicdApi";
 import { requestMatchesApp, uniqueCicdRequestCount } from "../cicd/requestUtils";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { RefreshBar } from "../../components/RefreshBar";
 import { ReleaseDeadlines } from "../../components/ReleaseDeadlines";
+import { ReleaseSelector } from "../../components/ReleaseSelector";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { fetchState } from "../../api/state";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { canCreateApp, canEdit, canEditRmFields, canSyncAppInfo, isOwner, isRM } from "../../lib/roles";
 import { can } from "../../lib/accessControl";
 import { signupOpen } from "../../lib/phase";
@@ -26,7 +32,6 @@ import { toast } from "../../lib/toast";
 import { useUiStore } from "../../store/uiStore";
 import type { App, AppAuditEntry } from "./types";
 import type { Entry, ReleaseDetail } from "../init/types";
-import type { StatePayload } from "../../types/state";
 import { AppCicdPane } from "./AppCicdPane";
 import { AppInfoPane } from "./AppInfoPane";
 import {
@@ -45,12 +50,6 @@ import { ProfilePane } from "./ProfilePane";
 import { SignupDialog } from "./SignupDialog";
 
 const EMPTY_APPS: App[] = [];
-
-async function fetchState(releaseId?: string): Promise<StatePayload> {
-  const qs = new URLSearchParams({ include_allowed_actions: "1" });
-  if (releaseId) qs.set("release_id", releaseId);
-  return apiGet<StatePayload>(`/api/state?${qs.toString()}`);
-}
 
 type DetailTab = "app_info" | "cicd" | "profile" | "changelog";
 
@@ -109,14 +108,14 @@ function AppListPanel({
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
         </select>
-        <span className="count" data-testid="app-count">共 {rows.length} 个</span>
+        <span className="count num" data-testid="app-count">共 {rows.length} 个</span>
         {canCreateApp && (
           <button className="btn sm primary" onClick={onNewApp} data-testid="new-app-btn">+ 新增</button>
         )}
       </div>
       <div className="app-table" data-testid="app-table">
         {rows.length === 0 ? (
-          <p className="muted small p-14 ta-c">无数据</p>
+          <EmptyState compact title="无数据" />
         ) : rows.map(({ app, entry }) => {
           const active = entry?.status === "active" ? entry : null;
           return (
@@ -136,7 +135,7 @@ function AppListPanel({
                   <EntryPill entry={entry} />
                   {active && <QaPill status={active.qa_status} />}
                   {entry && <BuildLockPill entry={entry} />}
-                  {active?.pending_scope_request && <span className="pill warnp">范围扩大待审批</span>}
+                  {active?.pending_scope_request && <span className="pill warn">范围扩大待审批</span>}
                   {app.sync_error && app.cicd_status === "running" && <span className="pill bad">app_info 同步失败</span>}
                   <CicdPendingPill count={cicdPendingCounts[app.id] ?? 0} />
                 </div>
@@ -191,7 +190,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
     if (release) qs.set("release_id", release.id);
     apiGet<{ entries: AppAuditEntry[] }>(`/api/apps/audit?${qs.toString()}`)
       .then((r) => setAudit(r.entries))
-      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)))
+      .catch((e) => toast.error(errorMessage(e)))
       .finally(() => setAuditLoading(false));
   }, [tab, app, release, audit, auditLoading]);
 
@@ -215,7 +214,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
       else if (result.status === "updated") toast.success("已更新 commit 和 app_info");
       else toast.info("仓库 commit 未变化");
     } catch (e) {
-      toast.error(`同步失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`同步失败：${errorMessage(e)}`);
     } finally {
       void queryClient.invalidateQueries({ queryKey: queryKeys.appWorkbench.detailRoot(user, app.id) });
       onSaved();
@@ -234,14 +233,18 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
       toast.success("已撤销本期报名");
       onSaved();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error));
     } finally { setWithdrawing(false); }
   }
 
   if (!app) {
     return (
       <div className="detail-panel" data-testid="detail-panel">
-        <div className="detail-body"><p className="muted p-1r">← 选择左侧 App 查看详情</p></div>
+        <EmptyState
+          className="detail-empty"
+          title="选择左侧 App 查看详情"
+          description="查看 app_info、CICD 配置、文档资料与变更记录"
+        />
       </div>
     );
   }
@@ -266,33 +269,46 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
             <CicdPendingPill count={uniqueCicdRequestCount(appOpen)} />
           </div>
         </div>
-        {editable && active && release && !release.released_locked && (
-          <button className="btn sm danger" onClick={() => void handleWithdraw()} disabled={appDetailDirty || withdrawing}
-            data-testid="app-withdraw-btn">{withdrawing ? "撤销中…" : "撤销报名"}</button>
-        )}
-        {editable && (
-          <button className="btn sm" onClick={() => onSignup(app.id)} disabled={appDetailDirty || app.cicd_status !== "running"}
-            title={appDetailDirty ? "请先保存或取消修改，再报名" : app.cicd_status !== "running" ? "CICD 已停止，不能报名" : "选择版本报名"}
-            data-testid="app-signup-btn">报名</button>
-        )}
+        <div className="detail-head-actions">
+          {editable && active && release && !release.released_locked && (
+            <button className="btn sm danger" onClick={() => void handleWithdraw()} disabled={appDetailDirty || withdrawing}
+              data-testid="app-withdraw-btn">{withdrawing ? "撤销中…" : "撤销报名"}</button>
+          )}
+          {editable && (
+            <button className="btn sm" onClick={() => onSignup(app.id)} disabled={appDetailDirty || app.cicd_status !== "running"}
+              title={appDetailDirty ? "请先保存或取消修改，再报名" : app.cicd_status !== "running" ? "CICD 已停止，不能报名" : "选择版本报名"}
+              data-testid="app-signup-btn">报名</button>
+          )}
+        </div>
       </div>
 
       {(pendingScope || scopeBlocked) && (
-        <div className="banner warnp app-scope-warning" role="status" data-testid="app-scope-warning">
-          <b>{release?.name}：{pendingScope ? `测试范围扩大待 QA 审批（#${pendingScope.id}）` : "测试范围扩大未获 QA 同意"}</b>
-          <div className="small mt-4">最新 app_info 已同步；本期报名仍使用原锁定版本{active?.locked_app_info?.commit_id ? `（${active.locked_app_info.commit_id.slice(0, 12)}）` : ""}测试。</div>
+        <Notice
+          tone="warn"
+          role="status"
+          className="app-scope-warning"
+          data-testid="app-scope-warning"
+          title={`${release?.name}：${pendingScope ? `测试范围扩大待 QA 审批（#${pendingScope.id}）` : "测试范围扩大未获 QA 同意"}`}
+        >
+          <div className="small">最新 app_info 已同步；本期报名仍使用原锁定版本{active?.locked_app_info?.commit_id ? `（${active.locked_app_info.commit_id.slice(0, 12)}）` : ""}测试。</div>
           {pendingScope && <div className="small mt-4 app-scope-additions">{pendingScope.additions.join("；")}</div>}
-        </div>
+        </Notice>
       )}
-      {app.sync_error && <div className="banner bad app-scope-warning" role="alert" data-testid="app-info-sync-error">最近一次同步失败：{app.sync_error}</div>}
+      {app.sync_error && (
+        <Notice tone="error" className="app-scope-warning" data-testid="app-info-sync-error">
+          最近一次同步失败：{app.sync_error}
+        </Notice>
+      )}
 
-      <div className="cicd-subtabs bb-border mb-0">
-        {DETAIL_TABS.map(({ key, label }) => (
-          <button key={key} className={`cicd-subtab${tab === key ? " active" : ""}`}
-            onClick={() => void switchTab(key)} data-testid={`detail-tab-${key}`}>
-            {label}
-          </button>
-        ))}
+      <div className="detail-subtabs">
+        <div className="subtabs mb-0">
+          {DETAIL_TABS.map(({ key, label }) => (
+            <button key={key} className={`subtab${tab === key ? " active" : ""}`}
+              onClick={() => void switchTab(key)} data-testid={`detail-tab-${key}`}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {tab === "app_info" && <AppInfoPane app={app} canEdit={editable} canEditRmFields={canEditRmFields(user)}
@@ -337,7 +353,7 @@ export function AppWorkbenchPage() {
 
   const { data, isFetching, dataUpdatedAt, refetch, error } = useQuery({
     queryKey,
-    queryFn: () => fetchState(selectedReleaseId),
+    queryFn: () => fetchState(selectedReleaseId, { includeAllowedActions: true }),
     staleTime: Infinity,
     refetchInterval: false,
     refetchOnWindowFocus: false,
@@ -434,7 +450,7 @@ export function AppWorkbenchPage() {
       await apiPost("/api/apps/app-info/sync-all", { release_id: release.id });
       toast.success("已开始同步全部 app_info，稍后刷新查看结果。");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setSyncingAll(false);
     }
@@ -443,39 +459,48 @@ export function AppWorkbenchPage() {
   if (error) {
     return (
       <section className="view active">
-        <p className="muted p-1r">加载失败：{(error as Error).message}</p>
+        <Notice tone="error">加载失败：{errorMessage(error)}</Notice>
       </section>
     );
   }
 
   return (
     <section className="view view--split active" data-testid="appworkbench-page">
-      <div className="page-toolbar">
-        <h2>App 工作台</h2>
-        {data && releases.length > 0 && (
-          <select className="select select-inline" value={selectedReleaseId ?? ""} aria-label="选择版本"
-            onChange={(e) => void handleSelectRelease(e.target.value)}>
-            {releases.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
+      <PageHeader
+        title="App 工作台"
+        meta={(
+          <>
+            {data && releases.length > 0 && (
+              <ReleaseSelector
+                releases={releases}
+                value={selectedReleaseId ?? ""}
+                onChange={(id) => void handleSelectRelease(id)}
+                ariaLabel="选择版本"
+              />
+            )}
+            {isRM(user) && (
+              <button className="btn sm" onClick={() => void handleSyncAll()} disabled={syncingAll || !signupOpen(release)}
+                title={signupOpen(release) ? "在所选周期报名截止前同步所有运行中的 App" : "仅可在所选周期报名截止前全量同步 app_info"} data-testid="sync-all-app-info-btn">
+                同步全部 app_info
+              </button>
+            )}
+            <ReleaseDeadlines release={release} />
+          </>
         )}
-        {isRM(user) && (
-          <button className="btn sm" onClick={() => void handleSyncAll()} disabled={syncingAll || !signupOpen(release)}
-            title={signupOpen(release) ? "在所选周期报名截止前同步所有运行中的 App" : "仅可在所选周期报名截止前全量同步 app_info"} data-testid="sync-all-app-info-btn">
-            同步全部 app_info
-          </button>
+        actions={(
+          <>
+            {(can(user?.role, "app.edit.any") || can(user?.role, "app.edit.owned")) && (
+              <button className="btn primary sm" disabled={appDetailDirty || !data}
+                title={appDetailDirty ? "请先保存或取消修改，再报名" : "为自己名下运行中的 App 批量报名"}
+                onClick={() => setSignupDialog({})} data-testid="batch-signup-btn">批量报名</button>
+            )}
+            <RefreshBar dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} onRefresh={handleRefresh} />
+          </>
         )}
-        <ReleaseDeadlines release={release} />
-        <span className="spacer" />
-        {(can(user?.role, "app.edit.any") || can(user?.role, "app.edit.owned")) && (
-          <button className="btn primary sm" disabled={appDetailDirty || !data}
-            title={appDetailDirty ? "请先保存或取消修改，再报名" : "为自己名下运行中的 App 批量报名"}
-            onClick={() => setSignupDialog({})} data-testid="batch-signup-btn">批量报名</button>
-        )}
-        <RefreshBar dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} onRefresh={handleRefresh} />
-      </div>
+      />
 
       {isFetching && !data ? (
-        <div className="muted p-1r">加载中…</div>
+        <EmptyState compact title="加载中…" />
       ) : (
         <div className="apps-layout">
           <AppListPanel

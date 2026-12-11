@@ -95,14 +95,11 @@ export function compareAppRows(
   return appSortName(a.app).localeCompare(appSortName(b.app), "zh-CN");
 }
 
+export { usersLabel } from "../../lib/identity";
+
 export function userLabel(username: string, displayNames: Record<string, string>): string {
   const dn = displayNames[username];
   return dn && dn !== username ? `${dn} (${username})` : username;
-}
-
-export function usersLabel(owners: string[] | null | undefined, displayNames: Record<string, string>): string {
-  if (!owners?.length) return "无 owner";
-  return owners.map((u) => displayNames[u] || u).join(", ");
 }
 
 export function usersSearchText(owners: string[] | null | undefined, displayNames: Record<string, string>): string {

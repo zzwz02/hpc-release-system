@@ -5,6 +5,8 @@
  */
 import React from "react";
 import { fetchCicdPreview, submitNewApp, type FetchPreviewResponse } from "../cicd/cicdApi";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import {
   CICD_REPO_TYPE_DEFAULT,
@@ -56,7 +58,7 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
       setPreview(await fetchCicdPreview({ repo_type: repoType, repo_name: repoName.trim(), branch: effectiveBranch }));
     } catch (e) {
       setPreview(null);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -82,7 +84,7 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
       toast.success(`新增 App 申请 #${result.request.id} 已提交，RM 审批生效后 App 才会出现在列表中。`);
       onSubmitted();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -91,17 +93,17 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
   const disabled = busy !== "";
   return (
     <div className="dialog-backdrop" data-testid="new-app-dialog">
-      <div className="dialog-box minw-560 maxw-720">
+      <div className="dialog-card maxw-720 new-app-dialog" role="dialog" aria-modal="true" aria-labelledby="new-app-dialog-title">
         <div className="dialog-head">
           <div>
-            <h3>新增 App</h3>
+            <h3 id="new-app-dialog-title">新增 App</h3>
             <p className="muted small m-4-0-0">
-              提交 CICD 新建申请；RM 审批生效后才建立 App（CICD 状态为运行中），之后即可报名月度发布。
+              提交 CICD 新建申请，RM 审批生效后即可报名月度发布。
             </p>
           </div>
         </div>
         <div className="dialog-body">
-          <div className="form">
+          <div className="form new-app-form">
             <label>官方名称 <span className="required" />
               <input className="input" value={officialName} onChange={(e) => setOfficialName(e.target.value)}
                 placeholder="例：AMBER" disabled={disabled} data-testid="new-app-name" />
@@ -157,31 +159,31 @@ export function NewAppDialog({ onClose, onSubmitted }: { onClose: () => void; on
           </div>
 
           {preview && (
-            <div className="idbox mt-10" data-testid="derived-identity-box">
+            <div className="idbox mt-8" data-testid="derived-identity-box">
               <div className="idbox-title">🔗 Gerrit 身份（服务端解析）</div>
-              <div className="idbox-line break">
-                <span className="idbox-label">git_url:</span>
-                {preview.git_url
-                  ? <span className="idbox-value" title={preview.git_url}>{formatGerritUrl(preview.git_url)}</span>
-                  : <span className="idbox-warn">{preview.needs_network ? "需联网解析" : "未解析"}</span>}
-              </div>
-              <div className="idbox-line">
-                <span className="idbox-label">git_branch:</span>
-                <span className="fw-500">{preview.git_branch || "—"}</span>
-              </div>
+              <dl className="fact-grid idbox-facts">
+                <dt>git_url:</dt>
+                <dd className="mono break-all">
+                  {preview.git_url
+                    ? <span className="idbox-value" title={preview.git_url}>{formatGerritUrl(preview.git_url)}</span>
+                    : <span className="idbox-warn">{preview.needs_network ? "需联网解析" : "未解析"}</span>}
+                </dd>
+                <dt>git_branch:</dt>
+                <dd className="mono fw-500">{preview.git_branch || "—"}</dd>
+              </dl>
               {preview.app_info_unavailable ? (
-                <div className="small warnp mt-4">app_info 拉取失败：{preview.app_info_error}（仍可提交，生效后会自动同步）</div>
+                <div className="small warnp mt-6">app_info 拉取失败：{preview.app_info_error}（仍可提交，生效后会自动同步）</div>
               ) : (
-                <div className="small mt-4">
+                <div className="small mt-6">
                   版本 {preview.app_version || "—"} · X86 {preview.x86_chips || "—"} · ARM {preview.arm_chips || "—"}
                   · 依赖组件 {preview.dependencies == null ? "未声明" : preview.dependencies.join(", ") || "（空）"}
                 </div>
               )}
             </div>
           )}
-          {error && <p className="lerr" role="alert">{error}</p>}
+          {error && <Notice tone="error" className="mb-0">{error}</Notice>}
         </div>
-        <div className="dialog-actions">
+        <div className="dialog-foot">
           <span className="small muted mr-auto">{missing ? `请填写：${missing}` : ""}</span>
           <button className="btn" onClick={onClose} disabled={disabled}>取消</button>
           <button className="btn" onClick={() => void handlePreview()} disabled={disabled || !repoName.trim() || !effectiveBranch}
