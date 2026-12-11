@@ -35,7 +35,7 @@ test("built-ins carry standards, have no historical runs and can be exported", a
   await login(page);
   const options = await (await page.request.get(`${api}/cases`)).json();
   const builtins = options.cases.filter((item: { builtin_key?: string }) => item.builtin_key);
-  expect(builtins).toHaveLength(11);
+  expect(builtins).toHaveLength(19);
   await page.goto(`${base}/jira-agent?view=testing`);
   await expect(page.getByRole("button", { name: "开始测试", exact: true })).toBeDisabled();
   await expect(page.getByLabel("筛选用例")).toHaveCount(0);
@@ -77,8 +77,8 @@ test("partial criteria show progress and re-evaluation preserves the experiment"
   const evaluation = detail(page).locator(".test-evaluation");
   await expect(evaluation.locator(":scope > summary")).toContainText("完全满足 0 项，部分满足 3 项");
   await evaluation.locator(":scope > summary").click();
-  await expect(evaluation.getByRole("cell", { name: "部分满足", exact: true })).toHaveCount(3);
-  await expect(evaluation.getByRole("cell", { name: /已完成：.*缺项：.*影响：/ })).toHaveCount(3);
+  await expect(evaluation.getByRole("cell", { name: "50 分 · 完成一部分", exact: true })).toHaveCount(3);
+  await expect(evaluation.getByRole("cell", { name: /已完成代码修改；缺少运行对照/ })).toHaveCount(3);
   await evaluation.getByRole("button", { name: "查看依据 1", exact: true }).first().click();
   const evidence = page.getByRole("dialog", { name: "引用材料", exact: true });
   await expect(evidence.locator("pre")).toContainText("blocks = (n + 255) / 256;");

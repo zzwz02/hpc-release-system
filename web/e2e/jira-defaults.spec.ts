@@ -54,7 +54,7 @@ test("RM adds a connection, checks errors, switches the default and edits creden
   await login(page);
   await page.goto(url);
   const current = await (await page.request.get(endpoint)).json();
-  await page.getByRole("button", { name: "添加 OpenCode" }).click();
+  await page.getByRole("button", { name: "添加连接" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("名称", { exact: true }).fill("新 OpenCode 服务");
   await dialog.getByLabel("服务 URL").fill("https://new-opencode.example.test");

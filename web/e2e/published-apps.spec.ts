@@ -21,9 +21,10 @@ for (const username of ["app_rm", "app_owner", "app_qa"]) {
     const table = page.getByTestId("published-apps-table");
     await expect(table.getByTestId("published-app-row")).toHaveCount(3);
     const passed = table.getByTestId("published-app-row").filter({ hasText: "release-pass" });
-    await expect(passed.locator("td").nth(1)).toHaveText("2.0");
-    await expect(passed.locator(":scope > td").nth(2)).toContainText("harbor.sh.mxcr.io/hpc-release/release-pass:v2@sha256:" + "2".repeat(64));
-    await expect(passed.locator(":scope > td").nth(3)).toHaveText("通过");
+    await expect(passed.locator(":scope > td").nth(1)).toHaveText("release-pass");
+    await expect(passed.locator(":scope > td").nth(2)).toHaveText("2.0");
+    await expect(passed.locator(":scope > td").nth(3)).toContainText("harbor.sh.mxcr.io/hpc-release/release-pass:v2@sha256:" + "2".repeat(64));
+    await expect(passed.locator(":scope > td").nth(4)).toHaveText("通过");
     const issues = table.getByTestId("published-app-row").filter({ hasText: "release-issues" });
     await expect(issues).toContainText("存在问题");
     await expect(issues).toContainText("版本 2 的 QA 说明");
@@ -40,8 +41,8 @@ for (const username of ["app_rm", "app_owner", "app_qa"]) {
     const change = page.waitForResponse(r => r.url().includes(`/api/qa/lookup/release?release_id=${older.id}`));
     await select.selectOption(older.id);
     expect((await change).ok()).toBeTruthy();
-    await expect(passed.locator("td").nth(1)).toHaveText("1.0");
-    await expect(passed.locator(":scope > td").nth(2)).toContainText("harbor.sh.mxcr.io/hpc-release/release-pass:v1@sha256:" + "1".repeat(64));
+    await expect(passed.locator(":scope > td").nth(2)).toHaveText("1.0");
+    await expect(passed.locator(":scope > td").nth(3)).toContainText("harbor.sh.mxcr.io/hpc-release/release-pass:v1@sha256:" + "1".repeat(64));
     await expect(issues).toContainText("版本 1 的 QA 说明");
     await page.screenshot({ path: `/tmp/published-apps-${username}.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
