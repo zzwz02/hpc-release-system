@@ -8,6 +8,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../api/AuthContext";
+import { EmptyState } from "../components/EmptyState";
 import { lazyWithReload } from "../lib/lazyWithReload";
 import { RequireRole } from "./RequireRole";
 import {
@@ -135,7 +136,7 @@ export function AppRouter() {
               roles={route.roles}
               fallback={
                 <section className="view active p-2r">
-                  <p className="muted">无权限访问此页面。</p>
+                  <EmptyState compact title="无权限访问此页面。" />
                 </section>
               }
             >

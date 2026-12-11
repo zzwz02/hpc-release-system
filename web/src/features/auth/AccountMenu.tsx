@@ -4,7 +4,9 @@ import { KeyRound, LogOut, Settings, SlidersHorizontal, UserRound, X } from "luc
 import { Link } from "react-router-dom";
 import type { User } from "../../types/common";
 import { ApiTokenDialog } from "./ApiTokenSetting";
+import { Notice } from "../../components/Notice";
 import { canAccessTab } from "../../lib/accessControl";
+import { errorMessage } from "../../lib/errorMessage";
 import { routeForView } from "../../routes/routeConfig";
 import "./accountMenu.css";
 
@@ -36,7 +38,7 @@ export function AccountMenu({ user, logout }: { user: User; logout: () => Promis
     if (busy) return;
     setBusy(true); setError("");
     try { await logout(); setOpen(false); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : "退出失败，请重试"); }
+    catch (failure) { setError(errorMessage(failure, "退出失败，请重试")); }
     finally { setBusy(false); }
   }
 
@@ -64,7 +66,7 @@ export function AccountMenu({ user, logout }: { user: User; logout: () => Promis
         onClick={() => setOpen(false)}><SlidersHorizontal size={16} />平台配置</Link>}
       <div role="separator" className="account-menu-separator" />
       <button type="button" role="menuitem" disabled={busy} onClick={() => void signOut()}><LogOut size={16} />{busy ? "退出中..." : "退出登录"}</button>
-      {error && <p className="action-err small" role="alert">{error}</p>}
+      {error && <Notice tone="error" className="mt-6 mb-0">{error}</Notice>}
     </div>}
     {pane && createPortal(pane === "tokens"
       ? <ApiTokenDialog username={user.username} role={user.role} onClose={closePane} />
@@ -84,10 +86,10 @@ function AccountProfile({ user, onClose }: { user: User; onClose: () => void }) 
       <div className="account-token-heading"><h3 id="account-profile-title">账号信息</h3>
         <button ref={close} className="btn ghost sm icon" type="button" aria-label="关闭账号信息" title="关闭" onClick={onClose}><X size={18} /></button>
       </div>
-      <dl className="account-profile-fields">
+      <dl className="fact-grid account-profile-fields">
         <dt>姓名</dt><dd>{user.display_name || "未设置"}</dd>
-        <dt>账号</dt><dd>{user.username}</dd>
-        <dt>权限角色</dt><dd>{user.role}</dd>
+        <dt>账号</dt><dd className="mono">{user.username}</dd>
+        <dt>权限角色</dt><dd><span className="pill accent">{user.role}</span></dd>
       </dl>
     </div>
   </div>;

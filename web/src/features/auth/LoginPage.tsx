@@ -7,6 +7,8 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "../../api/AuthContext";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 
 export function LoginPage() {
   const { ldapStatus, login } = useAuth();
@@ -40,9 +42,7 @@ export function LoginPage() {
       await login(username.trim(), password, type);
       // On success AuthContext updates user → App re-renders to main shell
     } catch (err) {
-      setError(
-        err instanceof Error ? (err.message || "用户名或密码不正确") : "用户名或密码不正确",
-      );
+      setError(errorMessage(err, "用户名或密码不正确"));
       setPassword("");
       setTimeout(() => document.getElementById("lp-pass")?.focus(), 0);
     } finally {
@@ -61,10 +61,11 @@ export function LoginPage() {
   return (
     <div id="loginPage">
       <div className="login-box">
-        <div className="brand mb-15r ta-c">
+        <div className="brand login-brand">
           <span className="logo">HPC</span>
           <span>发布信息协作系统</span>
         </div>
+        <p className="login-subtitle">登录以访问发布周期与协作工作台</p>
 
         {ldapStatus.enabled && (
           <div id="loginTypeBar" className="ltype-bar mb-1r">
@@ -87,8 +88,8 @@ export function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate>
-          <div className="mb-075r">
+        <form className="form" onSubmit={handleSubmit} noValidate>
+          <div>
             <input
               id="lp-user"
               ref={userRef}
@@ -100,7 +101,7 @@ export function LoginPage() {
               onKeyDown={handleUserKeyDown}
             />
           </div>
-          <div className="mb-075r">
+          <div>
             <input
               id="lp-pass"
               className="input"
@@ -116,16 +117,16 @@ export function LoginPage() {
           <button
             id="lpBtn"
             type="submit"
-            className="btn primary"
+            className="btn primary w-full"
             disabled={submitting}
           >
-            登 录
+            {submitting ? "登录中…" : "登 录"}
           </button>
 
           {error && (
-            <div id="lpError" className="lerr mt-05r">
+            <Notice id="lpError" tone="error" className="mb-0">
               {error}
-            </div>
+            </Notice>
           )}
         </form>
       </div>

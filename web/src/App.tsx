@@ -12,10 +12,9 @@ import "./styles/index.css";
 import { useEffect } from "react";
 import { BrowserRouter, useLocation } from "react-router-dom";
 import { useAuth } from "./api/AuthContext";
-import { apiGet } from "./api/http";
+import { fetchState } from "./api/state";
 import { useUiStore } from "./store/uiStore";
 import type { User } from "./api/auth";
-import type { StatePayload } from "./types/state";
 import { LoginPage } from "./features/auth/LoginPage";
 import { AccountMenu } from "./features/auth/AccountMenu";
 import { TabNav } from "./routes/TabNav";
@@ -43,7 +42,7 @@ function ReleaseSeeder() {
   useEffect(() => {
     if (selectedReleaseId || qaReportSelectsRelease) return;
     let cancelled = false;
-    apiGet<StatePayload>("/api/state")
+    fetchState()
       .then((s) => {
         if (!cancelled && s?.release?.id) setSelectedReleaseId(s.release.id);
       })
