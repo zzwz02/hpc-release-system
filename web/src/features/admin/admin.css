@@ -1,0 +1,48 @@
+/* ============================ 系统管理 (admin) ============================ */
+.admin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-panel-head {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.admin-clear-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.admin-clear-form .input {
+  flex: 1 1 210px;
+  max-width: 260px;
+  min-width: 0;
+}
+
+.admin-role-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.admin-role-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .admin-clear-form .input {
+    max-width: none;
+    flex-basis: 100%;
+  }
+}
