@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EmptyState } from "../../components/EmptyState";
 import type { AssistantConversation } from "./cicdAgentApi";
 import { displayAssistantTime } from "./useAssistantConversations";
 
@@ -62,7 +63,7 @@ export function AssistantSidebar({
         <div className="cicd-agent-v2-session-toolbar">
           <div className="cicd-agent-chat-sidebar-title">
             <strong>会话</strong>
-            <span>{loadingConversations ? "同步中" : `${conversations.length} 条`}</span>
+            <span className="num">{loadingConversations ? "同步中" : `${conversations.length} 条`}</span>
           </div>
           <div className="cicd-agent-chat-sidebar-actions">
             <button
@@ -90,9 +91,7 @@ export function AssistantSidebar({
       </div>
       <div className="cicd-agent-chat-session-list">
         {!conversations.length && !loadingConversations ? (
-          <div className="cicd-agent-chat-session-empty">
-            暂无历史会话
-          </div>
+          <EmptyState compact className="cicd-agent-chat-session-empty" title="暂无历史会话" />
         ) : null}
         {conversations.map((conversation) => (
           <button
@@ -105,7 +104,7 @@ export function AssistantSidebar({
             disabled={sending}
           >
             <span>{conversation.title || "新会话"}</span>
-            <small>
+            <small className="num">
               {conversation.message_count} 条 · {displayAssistantTime(conversation.updated_at)}
             </small>
           </button>

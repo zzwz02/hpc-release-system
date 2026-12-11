@@ -1,6 +1,8 @@
 import React from "react";
 import { apiPost } from "../../api/http";
+import { Notice } from "../../components/Notice";
 import { appTypeOptionsForTarget, normalizeDocTarget } from "../../lib/domainMetadata";
+import { errorMessage } from "../../lib/errorMessage";
 import { docTargetLabels, docTargetOptions } from "../../lib/labels";
 import { toast } from "../../lib/toast";
 import type { App } from "./types";
@@ -55,7 +57,7 @@ export function BasicInfoSection({ app, canEdit, canEditRmFields, onSaved, onDir
       toast.success("基本信息已保存");
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -94,10 +96,9 @@ export function BasicInfoSection({ app, canEdit, canEditRmFields, onSaved, onDir
             </select>
           </label>
         </div>
-        {error && <div className="banner bad mt-10" role="alert">{error}</div>}
+        {error && <Notice tone="error" className="mt-10 mb-0">{error}</Notice>}
         {canEdit && (
-          <div className="row gap-8 mt-10">
-            <span className="spacer" />
+          <div className="row gap-8 mt-10 justify-end">
             {editing ? (
               <>
                 <button className="btn sm" disabled={saving} onClick={() => {

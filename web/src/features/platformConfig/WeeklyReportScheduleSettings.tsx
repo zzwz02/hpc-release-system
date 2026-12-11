@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CalendarClock } from "lucide-react";
+import { CalendarClock, RefreshCw } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
 import type { AutoWeeklySchedule } from "../weeklyReport/autoWeeklyReportApi";
@@ -53,7 +56,7 @@ export function WeeklyReportScheduleSettings() {
       const data = await apiGet<AutoWeeklySchedule>(API_BASE);
       applyLoaded(data);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setBusy("");
     }
@@ -68,7 +71,7 @@ export function WeeklyReportScheduleSettings() {
         if (active) applyLoaded(data);
       })
       .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+        if (active) setError(errorMessage(cause));
       })
       .finally(() => {
         if (active) setBusy("");
@@ -98,7 +101,7 @@ export function WeeklyReportScheduleSettings() {
       applyLoaded(updated);
       toast.success("自动周报定时配置已保存");
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const message = errorMessage(cause);
       setError(message);
       toast.error(message);
     } finally {
@@ -118,17 +121,13 @@ export function WeeklyReportScheduleSettings() {
 
   return (
     <>
-      <div className="platform-section-heading">
-        <h2>自动周报定时任务</h2>
-        <p>
-          配置每周自动生成周报的触发时间与 JIRA 组。默认每周日凌晨 03:00 执行，统计上周日 00:00 至本周日 03:00，周报日期自动设为当周周五。
-        </p>
-      </div>
-      {error && (
-        <div role="alert" className="platform-error">
-          {error}
-        </div>
-      )}
+      <PageHeader
+        headingLevel={2}
+        title="自动周报定时任务"
+        subtitle="配置每周定时生成触发时间与默认 JIRA 组"
+        className="platform-section-heading"
+      />
+      {error && <Notice tone="error">{error}</Notice>}
       <form
         className="platform-card"
         data-testid="weekly-report-schedule-pane"
@@ -144,10 +143,11 @@ export function WeeklyReportScheduleSettings() {
             {saved && <span className={badge.className}>{badge.label}</span>}
             <button
               type="button"
-              className="btn"
+              className="btn sm"
               disabled={!!busy}
               onClick={() => void load()}
             >
+              <RefreshCw size={14} />
               刷新
             </button>
           </div>
@@ -164,7 +164,6 @@ export function WeeklyReportScheduleSettings() {
               />
               启用每周定时自动生成周报
             </label>
-            <span className="platform-help">按下方排程自动拉取 JIRA 更新并生成周报</span>
           </div>
 
           <fieldset className="platform-form-fields platform-form-cols-3" disabled={!!busy}>
@@ -178,7 +177,7 @@ export function WeeklyReportScheduleSettings() {
                 onChange={(event) => setJiraGroup(event.target.value)}
                 placeholder="pde_hpc"
               />
-              <small className="platform-help">默认统计并作为自动周报页面的默认 JIRA 组。</small>
+              <small className="platform-help">同时作为自动周报页面默认组。</small>
             </div>
 
             <div className="repro-form-field">
@@ -195,7 +194,7 @@ export function WeeklyReportScheduleSettings() {
                   </option>
                 ))}
               </select>
-              <small className="platform-help">默认周日，覆盖整周研发与发布更新。</small>
+              <small className="platform-help">默认周日。</small>
             </div>
 
             <div className="repro-form-field">
@@ -208,16 +207,16 @@ export function WeeklyReportScheduleSettings() {
                 value={timeText}
                 onChange={(event) => setTimeText(event.target.value)}
               />
-              <small className="platform-help">24 小时制北京时间，默认 03:00。</small>
+              <small className="platform-help">24 小时制，默认 03:00。</small>
             </div>
           </fieldset>
 
-          <div className="platform-schedule platform-schedule-box">
-            <CalendarClock size={18} />
+          <div className="platform-schedule">
+            <CalendarClock size={18} aria-hidden="true" />
             <div className="platform-schedule-lines">
               <strong>统计窗口与执行计划</strong>
               <p>
-                固定统计规则：无论定时还是手动生成，均按当周周报日期（周五）自动统计上周日 00:00 至本周日 03:00（不含，未到则截止到当前时间），周报日期设为当周周五。
+                按当周周五确定周报日期，统计上周日 00:00 至本周日 03:00（不含，未到则截止当前）。
               </p>
               {saved?.enabled && saved.next_run_at && (
                 <p role="status">
@@ -238,10 +237,10 @@ export function WeeklyReportScheduleSettings() {
         </div>
 
         <footer className="platform-card-footer">
-          <span className="platform-help">
+          <span className="platform-help num">
             {saved?.updated_at
               ? `最近保存：${saved.updated_by} · ${formatServerTime(saved.updated_at)}`
-              : "保存后立即生效，无需重启网站。"}
+              : "保存后立即生效"}
           </span>
           <div className="platform-footer-actions">
             <button type="submit" className="btn primary" disabled={!canSubmit}>

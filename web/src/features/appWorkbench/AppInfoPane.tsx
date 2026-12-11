@@ -6,14 +6,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { DeliveryImages } from "../../components/DeliveryImages";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { TestScopeTable } from "../../components/TestScopeTable";
+import { recordedImages } from "../../lib/deliveryImages";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import type { App } from "./types";
 import type { DeliveryImage } from "../../types/common";
-import { DeliveryImages } from "../../components/DeliveryImages";
-import { recordedImages } from "../../lib/deliveryImages";
 import { orderChips, shortCommit } from "./helpers";
 import { BasicInfoSection } from "./BasicInfoSection";
-import { TestScopeTable } from "../../components/TestScopeTable";
 
 interface AppDetailResponse {
   app_info_versions: Array<{
@@ -78,13 +81,13 @@ export function AppInfoPane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
         </summary>
         <div className="section-body">
           {!info ? (
-            <div className="banner warnp">尚未取得 app_info。</div>
+            <Notice tone="warn" role="status" className="mb-0">尚未取得 app_info。</Notice>
           ) : (
             <>
               <div className="form">
-                <label>版本<input className="input" value={info.app_version} disabled /></label>
+                <label>版本<input className="input num" value={info.app_version} disabled /></label>
                 <label>Commit<input className="input mono" value={shortCommit(info.commit_id)} disabled /></label>
-                <label>取得时间<input className="input" value={formatServerTime(info.fetched_at)} disabled /></label>
+                <label>取得时间<input className="input num" value={formatServerTime(info.fetched_at)} disabled /></label>
                 <label>X86 芯片<input className="input" value={orderChips(info.x86_chips)} disabled /></label>
                 <label>ARM 芯片<input className="input" value={orderChips(info.arm_chips)} disabled /></label>
                 <label>OS<input className="input" value={info.build_os.join(",")} disabled /></label>
@@ -105,41 +108,45 @@ export function AppInfoPane({ app, canEdit, canEditRmFields, onSaved, onDirtyCha
       <details className="section">
         <summary><span className="chev">▶</span> app_info 版本历史</summary>
         <div className="section-body">
-          <div className="table">
-            <table>
-              <thead><tr><th>#</th><th>Commit</th><th>取得时间</th><th>来源</th><th>操作人</th></tr></thead>
-              <tbody>
-                {(detail?.app_info_versions ?? []).map((version) => (
-                  <tr key={version.id}>
-                    <td>{version.id}</td>
-                    <td className="mono small">{shortCommit(version.commit_id)}</td>
-                    <td>{formatServerTime(version.fetched_at)}</td>
-                    <td className="small break">{version.source}</td>
-                    <td>{version.fetched_by}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {!(detail?.app_info_versions ?? []).length ? (
+            <EmptyState compact title="暂无版本历史。" />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Commit</th><th>取得时间</th><th>来源</th><th>操作人</th></tr></thead>
+                <tbody>
+                  {(detail?.app_info_versions ?? []).map((version) => (
+                    <tr key={version.id}>
+                      <td className="num">{version.id}</td>
+                      <td className="mono small">{shortCommit(version.commit_id)}</td>
+                      <td className="num nowrap">{formatServerTime(version.fetched_at)}</td>
+                      <td className="small cell-wrap">{version.source}</td>
+                      <td>{version.fetched_by}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </details>
 
       <details className="section" open data-testid="official-version-history">
         <summary><span className="chev">▶</span> 正式版发布历史</summary>
         <div className="section-body">
-          {isPending ? <p className="muted small" role="status">正在加载发布历史…</p>
-            : error ? <p className="lerr" role="alert">发布历史加载失败：{error.message}</p>
+          {isPending ? <EmptyState compact title="正在加载发布历史…" />
+            : error ? <Notice tone="error" className="mb-0">发布历史加载失败：{errorMessage(error)}</Notice>
             : !(detail?.official_versions ?? []).length ? (
-            <p className="muted small">尚无正式版。</p>
+            <EmptyState compact title="尚无正式版。" />
           ) : (
-            <div data-testid="official-version-table">
+            <div className="official-version-list" data-testid="official-version-table">
               {(detail?.official_versions ?? []).map((row) => (
                 <div key={row.id ?? `entry-${row.entry_id}`} data-testid="official-version-row"
                   className="official-history-version">
-                  <div className="row2 mb-8">
+                  <div className="official-history-head">
                     <b data-testid="official-release-name">{row.release_name}</b>
-                    <span>版本 <span data-testid="official-app-version">{row.version}</span></span>
-                    <span className="small muted">{formatServerTime(row.released_at)}</span>
+                    <span className="pill neutral">版本 <span data-testid="official-app-version">{row.version}</span></span>
+                    <span className="small muted num">{formatServerTime(row.released_at)}</span>
                   </div>
                   <DeliveryImages images={recordedImages(row.images, row.image, row.digest)} />
                 </div>

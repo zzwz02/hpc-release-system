@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import "./weeklyReport.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { DateInput } from "../../components/DateInput";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { can } from "../../lib/accessControl";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatLlmProgress } from "../../lib/llmProgress";
 import { toast } from "../../lib/toast";
+import { useBeforeUnloadGuard } from "../../lib/useBeforeUnloadGuard";
 import { useUiStore } from "../../store/uiStore";
 import {
   autoCheckpoints, autoDefaults, autoJobs, autoReport, autoReports, autoWeeklySchedule,
@@ -17,8 +23,6 @@ import {
   type AutoCheckpoint, type AutoCheckpointProgress, type AutoGenerateInput, type AutoJob,
   type AutoOptions, type AutoReport,
 } from "./autoWeeklyReportApi";
-
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 const CHECKPOINT_STATUS_LABEL: Record<AutoCheckpoint["status"], string> = {
   running: "运行中",
@@ -89,7 +93,7 @@ export function AutoWeeklyReportPane() {
     }, controller.signal).then(() => {
       if (!terminal && !controller.signal.aborted) setError("进度连接已断开，任务仍在后台运行，请重新连接进度。");
     }).catch(err => {
-      if (!controller.signal.aborted && alive.current) setError(message(err));
+      if (!controller.signal.aborted && alive.current) setError(errorMessage(err));
     });
     return () => controller.abort();
   }, [jobId, canRun, retry, client, viewer, setParams, user]);
@@ -107,7 +111,7 @@ export function AutoWeeklyReportPane() {
       if (!alive.current) return;
       picked.current.add(next.id); setJob(next); setJobId(next.id);
       void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.checkpoints(user) });
-    } catch (err) { if (alive.current) setError(message(err)); }
+    } catch (err) { if (alive.current) setError(errorMessage(err)); }
     finally { if (alive.current) setBusy(false); }
   }
   async function generate() {
@@ -130,7 +134,7 @@ export function AutoWeeklyReportPane() {
       if (!alive.current) return;
       picked.current.add(next.id); setJob(next); setJobId(next.id);
       void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.checkpoints(user) });
-    } catch (err) { if (alive.current) setError(message(err)); }
+    } catch (err) { if (alive.current) setError(errorMessage(err)); }
     finally { if (alive.current) setBusy(false); }
   }
   async function restartCheckpoint(cp: AutoCheckpoint) {
@@ -156,12 +160,12 @@ export function AutoWeeklyReportPane() {
       setJob(current => current && current.status !== "running" && current.options.report_date === cp.report_date ? null : current);
       void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.checkpoints(user) });
       toast.success("已清除未完成进度");
-    } catch (err) { if (alive.current) setError(message(err)); }
+    } catch (err) { if (alive.current) setError(errorMessage(err)); }
     finally { if (alive.current) setBusy(false); }
   }
   async function stop() {
     try { if (jobId) setJob(await cancelAutoJob(jobId)); }
-    catch (err) { if (alive.current) setError(message(err)); }
+    catch (err) { if (alive.current) setError(errorMessage(err)); }
   }
   async function refresh() {
     if (useUiStore.getState().autoWeeklyReportDirty && !(await confirmDialog({ body: "有未保存的周报修改，确认放弃并刷新？", confirmText: "放弃修改", danger: true }))) return;
@@ -182,64 +186,128 @@ export function AutoWeeklyReportPane() {
     : form.report_date === defaults.data?.report_date && defaults.data.since && defaults.data.until
       ? { since: defaults.data.since, until: defaults.data.until }
       : previewWindowForReportDate(form.report_date);
+  const jobTone = job?.status === "completed" ? "is-completed" : job?.status === "running" ? "is-running" : "is-failed";
   return (
-    <section className="view active weekly-report" data-testid="auto-weekly-report">
-      <div className="page-toolbar"><div><h2 className="weekly-report-title">自动周报</h2>
-        <p className="hint">根据 JIRA 更新生成本周要点、客户项目和按 Epic 分类的 Weekly Update，附来源与交付说明。时间均为北京时间。</p>
-      </div><button className="btn" onClick={() => void refresh()}>刷新</button></div>
-      {canRun && form && <div className="panel panel-body auto-weekly-form">
-        <label>JIRA 组<input className="input" aria-label="JIRA 组" value={form.group} onChange={e => set("group", e.target.value)} disabled={running} /></label>
-        <div><span>周报日期（周五）</span><DateInput value={form.report_date} onChange={value => set("report_date", value)} testId="auto-weekly-date" ariaLabel="周报日期" /></div>
-        <div className="auto-weekly-window"><span>统计窗口（自动，不含终点）</span><div className="input auto-weekly-window-value" aria-live="polite">
-          {windowPreview?.error ? <span className="muted">{windowPreview.error}</span> : windowPreview ? `${windowPreview.since} ～ ${windowPreview.until}` : "—"}
-        </div></div>
-        <button className="btn primary" disabled={busy || running || dirty || Boolean(windowPreview?.error)} onClick={() => void generate()}>{busy ? "提交中…" : "生成周报"}</button>
-        <p className="hint auto-weekly-wide">根据所选周报日期（周五）自动统计上周日 00:00 至本周日 03:00（未到则截止到当前时间）。每周一份，重复生成成功后覆盖该周已有周报；失败或中止会保留当前进度以便继续、重新开始或清除，不会覆盖已有周报，其他周的历史记录保留。</p>
-        {schedule.data && <p className="hint auto-weekly-wide">
-          定时生成：{schedule.data.enabled
-            ? `已启用，每周${schedule.data.weekday_label} ${String(schedule.data.hour).padStart(2, "0")}:${String(schedule.data.minute).padStart(2, "0")} 执行（下次：${schedule.data.next_run_at || "待计算"}）`
-            : "已停用"}
-          {" · "}<Link to="/platform-config?section=weekly-report">在「平台配置 → 自动周报」修改定时设置</Link>
-        </p>}
-      </div>}
-      {(error || defaults.isError || reports.isError || jobs.isError || checkpoints.isError || schedule.isError) && <p role="alert" className="weekly-report-warning">{error || message(defaults.error || reports.error || jobs.error || checkpoints.error || schedule.error)}</p>}
-      {job && <div className="panel panel-body" role="status">
-        <strong>{job.message}</strong><p className="hint">{job.user} · {job.options.group} · {job.options.report_date} · {formatLlmProgress(job.elapsed_seconds, job.llm)}</p>
-        {running && <><button className="btn" disabled={job.stopping} onClick={() => void stop()}>{job.stopping ? "正在中止…" : "中止生成"}</button>
-          {error && <button className="btn" onClick={() => { setError(""); setRetry(n => n + 1); }}>重新连接进度</button>}</>}
-      </div>}
-      {canRun && resumableCheckpoints.length > 0 && <div className="panel auto-weekly-checkpoints" data-testid="auto-weekly-checkpoints">
-        <div className="panel-head"><strong>未完成进度（可继续、重新开始或清除）</strong></div>
-        {resumableCheckpoints.map(cp => <div key={cp.report_date} className="auto-weekly-checkpoint-item">
-          <div className="auto-weekly-checkpoint-meta">
-            <strong>{cp.report_date} · {cp.options.group} · {CHECKPOINT_STATUS_LABEL[cp.status]}</strong>
-            <p className="hint">{cp.options.since} ～ {cp.options.until} · {formatCheckpointProgress(cp.progress)}</p>
-            {(cp.error || cp.stage) && <p className="hint">{cp.error || `停在：${cp.stage}`}</p>}
-            <p className="hint">{formatLlmProgress(cp.elapsed_seconds, cp.llm)}</p>
+    <div className="weekly-report-pane" data-testid="auto-weekly-report">
+      <PageHeader
+        title="自动周报"
+        subtitle="按 JIRA 更新生成本周要点、客户项目与 Epic 分类周报（北京时间）。"
+        actions={<button type="button" className="btn" onClick={() => void refresh()}>刷新</button>}
+      />
+      {canRun && form && (
+        <div className="panel panel-body auto-weekly-form">
+          <label className="weekly-report-field">
+            <span>JIRA 组</span>
+            <input className="input" aria-label="JIRA 组" value={form.group} onChange={e => set("group", e.target.value)} disabled={running} />
+          </label>
+          <div className="weekly-report-field">
+            <span>周报日期（周五）</span>
+            <DateInput value={form.report_date} onChange={value => set("report_date", value)} testId="auto-weekly-date" ariaLabel="周报日期" />
           </div>
-          <div className="auto-weekly-checkpoint-actions">
-            <button className="btn sm primary" disabled={busy || running || dirty} onClick={() => void resumeCheckpoint(cp)}>继续生成</button>
-            <button className="btn sm" disabled={busy || running || dirty} onClick={() => void restartCheckpoint(cp)}>重新开始</button>
-            <button className="btn sm" disabled={busy || running || dirty} onClick={() => void clearCheckpoint(cp)}>清除进度</button>
+          <div className="weekly-report-field auto-weekly-window">
+            <span>统计窗口（自动，不含终点）</span>
+            <div className="input auto-weekly-window-value" aria-live="polite">
+              {windowPreview?.error ? <span className="muted">{windowPreview.error}</span> : windowPreview ? `${windowPreview.since} ～ ${windowPreview.until}` : "—"}
+            </div>
           </div>
-        </div>)}
-      </div>}
+          <button type="button" className="btn primary" disabled={busy || running || dirty || Boolean(windowPreview?.error)} onClick={() => void generate()}>
+            {busy ? "提交中…" : "生成周报"}
+          </button>
+          <div className="auto-weekly-form-footer">
+            <p className="hint">统计窗口为上周日 00:00 至本周日 03:00（未到截止当前）；每周一份，成功后覆盖本周报告，失败或中止保留进度且不影响已有周报。</p>
+            {schedule.data && (
+              <p className="hint auto-weekly-schedule-line">
+                定时生成：<span className={`pill ${schedule.data.enabled ? "ok" : "neutral"}`}>{schedule.data.enabled ? "已启用" : "已停用"}</span>
+                {schedule.data.enabled && (
+                  <>{" "}每周{schedule.data.weekday_label} {String(schedule.data.hour).padStart(2, "0")}:{String(schedule.data.minute).padStart(2, "0")} 执行（下次：{schedule.data.next_run_at || "待计算"}）</>
+                )}
+                {" · "}<Link to="/platform-config?section=weekly-report">在「平台配置 → 自动周报」修改定时设置</Link>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {(error || defaults.isError || reports.isError || jobs.isError || checkpoints.isError || schedule.isError) && (
+        <Notice tone="error">
+          {error || errorMessage(defaults.error || reports.error || jobs.error || checkpoints.error || schedule.error)}
+        </Notice>
+      )}
+      {job && (
+        <div className={`panel panel-body auto-weekly-job-card ${jobTone}`} role="status">
+          <div className="auto-weekly-job-info">
+            <strong>{job.message}</strong>
+            <p className="hint">{job.user} · {job.options.group} · {job.options.report_date} · {formatLlmProgress(job.elapsed_seconds, job.llm)}</p>
+          </div>
+          {running && (
+            <div className="auto-weekly-job-actions">
+              <button type="button" className="btn sm danger" disabled={job.stopping} onClick={() => void stop()}>{job.stopping ? "正在中止…" : "中止生成"}</button>
+              {error && <button type="button" className="btn sm" onClick={() => { setError(""); setRetry(n => n + 1); }}>重新连接进度</button>}
+            </div>
+          )}
+        </div>
+      )}
+      {canRun && resumableCheckpoints.length > 0 && (
+        <div className="panel auto-weekly-checkpoints" data-testid="auto-weekly-checkpoints">
+          <div className="panel-head auto-weekly-checkpoints-head">
+            <strong>未完成进度</strong>
+            <span className="count">{resumableCheckpoints.length}</span>
+          </div>
+          {resumableCheckpoints.map(cp => (
+            <div key={cp.report_date} className="auto-weekly-checkpoint-item">
+              <div className="auto-weekly-checkpoint-meta">
+                <strong>
+                  {cp.report_date} · {cp.options.group} ·{" "}
+                  <span className={`pill ${cp.status === "failed" ? "bad" : cp.status === "running" ? "accent" : "warn"}`}>
+                    {CHECKPOINT_STATUS_LABEL[cp.status]}
+                  </span>
+                </strong>
+                <p className="hint">{cp.options.since} ～ {cp.options.until} · {formatCheckpointProgress(cp.progress)}</p>
+                {(cp.error || cp.stage) && (
+                  <p className={`hint${cp.error ? " auto-weekly-checkpoint-error" : ""}`}>{cp.error || `停在：${cp.stage}`}</p>
+                )}
+                <p className="hint">{formatLlmProgress(cp.elapsed_seconds, cp.llm)}</p>
+              </div>
+              <div className="auto-weekly-checkpoint-actions">
+                <button className="btn sm primary" disabled={busy || running || dirty} onClick={() => void resumeCheckpoint(cp)}>继续生成</button>
+                <button className="btn sm" disabled={busy || running || dirty} onClick={() => void restartCheckpoint(cp)}>重新开始</button>
+                <button className="btn sm" disabled={busy || running || dirty} onClick={() => void clearCheckpoint(cp)}>清除进度</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="weekly-report-layout">
-        <aside className="panel"><div className="panel-head"><strong>自动周报记录</strong></div>
-          <div className="weekly-report-weeks">{reports.data?.map(item => <button key={item.id} className={`weekly-report-week${item.id === selected ? " active" : ""}`} onClick={() => void select(item.id)}>
-            <span>{item.report_date} · {item.jira_group}</span><small className="muted">{item.created_by} · {item.created_at}</small>
-          </button>)}</div>
-          {reports.data?.length === 0 && <p className="empty">还没有自动周报。{canRun ? "选择时间范围后生成。" : "RM 生成后会显示在这里。"}</p>}
+        <aside className="panel weekly-report-sidebar">
+          <div className="panel-head"><strong>自动周报记录</strong></div>
+          <div className="weekly-report-weeks">
+            {reports.data?.map(item => (
+              <button key={item.id} className={`weekly-report-week weekly-report-week--stacked${item.id === selected ? " active" : ""}`} onClick={() => void select(item.id)}>
+                <span>{item.report_date} · {item.jira_group}</span>
+                <small className="muted">{item.created_by} · {item.created_at}</small>
+              </button>
+            ))}
+          </div>
+          {reports.data?.length === 0 && (
+            <EmptyState
+              compact
+              title="还没有自动周报"
+              description={canRun ? "选择时间范围后生成。" : "RM 生成后会显示在这里。"}
+            />
+          )}
         </aside>
         <div className="weekly-report-main">
-          {report.isError ? <p role="alert">{message(report.error)}</p> : report.data ?
+          {report.isError ? <Notice tone="error">{errorMessage(report.error)}</Notice> : report.data ?
             <ReportView key={`${viewer}:${selected}:${refreshKey}`} report={report.data} canRun={canRun} onSaved={next => {
               client.setQueryData(queryKeys.autoWeeklyReport.report(user, selected), next);
               void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
-            }} /> : <div className="panel empty">{selected ? "加载中…" : "从左侧选择自动周报。"}</div>}
+            }} /> : (
+              <div className="panel">
+                <EmptyState title={selected ? "加载中…" : "从左侧选择自动周报"} />
+              </div>
+            )}
         </div>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -252,11 +320,7 @@ function ReportView({ report, canRun, onSaved }: { report: AutoReport; canRun: b
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { setDirty(dirty); return () => setDirty(false); }, [dirty, setDirty]);
-  useEffect(() => {
-    const protect = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = ""; } };
-    window.addEventListener("beforeunload", protect);
-    return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty]);
+  useBeforeUnloadGuard(dirty);
   async function save() {
     if (!draft) return;
     setSaving(true); setError("");
@@ -264,7 +328,7 @@ function ReportView({ report, canRun, onSaved }: { report: AutoReport; canRun: b
       const next = await saveAutoReport(report.id, draft.markdown, draft.notes, draft.revision);
       if (!alive.current) return;
       onSaved(next); setDraft(null); toast.success("周报已保存，后续周报将参考这一版分类");
-    } catch (err) { if (alive.current) setError(message(err)); }
+    } catch (err) { if (alive.current) setError(errorMessage(err)); }
     finally { if (alive.current) setSaving(false); }
   }
   async function discard() {
@@ -273,22 +337,45 @@ function ReportView({ report, canRun, onSaved }: { report: AutoReport; canRun: b
   }
   return <div className="panel">
     <div className="panel-head"><strong>{report.report_date} · {report.jira_group}</strong><div className="spacer" />
-      {!draft && canRun && <button className="btn sm" onClick={() => setDraft({ markdown: report.markdown, notes: report.notes, revision: report.revision })}>编辑周报</button>}
-      {!draft && <button className="btn sm" onClick={() => void downloadAutoReport(report).catch(err => setError(message(err)))}>下载 Markdown</button>}
-      {draft && <><button className="btn sm primary" disabled={saving || !dirty} onClick={() => void save()}>保存</button><button className="btn sm" disabled={saving} onClick={() => void discard()}>取消</button></>}
+      <div className="actions">
+        {!draft && canRun && <button type="button" className="btn sm" onClick={() => setDraft({ markdown: report.markdown, notes: report.notes, revision: report.revision })}>编辑周报</button>}
+        {!draft && <button type="button" className="btn sm" onClick={() => void downloadAutoReport(report).catch(err => setError(errorMessage(err)))}>下载 Markdown</button>}
+        {draft && <><button type="button" className="btn sm primary" disabled={saving || !dirty} onClick={() => void save()}>保存</button><button type="button" className="btn sm" disabled={saving} onClick={() => void discard()}>取消</button></>}
+      </div>
     </div>
     <div className="panel-body">
-      <p className="hint">统计窗口：{report.since} ～ {report.until}（终点不含） · {report.created_by} · {report.created_at}</p>
-      {report.llm && <p className="hint">{formatLlmProgress(undefined, report.llm)}</p>}
-      {error && <p role="alert" className="weekly-report-warning">{error}</p>}
-      {draft ? <><label>周报正文<textarea className="input auto-weekly-editor" aria-label="周报正文" value={draft.markdown} onChange={e => setDraft({ ...draft, markdown: e.target.value })} /></label>
-        <label>交付说明<textarea className="input auto-weekly-editor" aria-label="交付说明" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label></> :
-        <><Markdown value={report.markdown} /><details><summary>交付说明与来源</summary><Markdown value={report.notes} />
-          {report.evidence.issues?.length > 0 && <><strong>来源工单</strong><ul>{report.evidence.issues.map(issue => <li key={issue.key}>
-            {report.jira_browse_url && /^https?:\/\//.test(report.jira_browse_url) ? <a href={`${report.jira_browse_url}${encodeURIComponent(issue.key)}`} target="_blank" rel="noreferrer">{issue.key}</a> : issue.key}
-            {" "}{issue.summary}
-          </li>)}</ul></>}
-        </details></>}
+      <div className="auto-weekly-meta">
+        <p className="hint">统计窗口：{report.since} ～ {report.until}（终点不含） · {report.created_by} · {report.created_at}</p>
+        {report.llm && <p className="hint">{formatLlmProgress(undefined, report.llm)}</p>}
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {draft ? <>
+        <label className="weekly-report-field"><span>周报正文</span><textarea className="input auto-weekly-editor" aria-label="周报正文" value={draft.markdown} onChange={e => setDraft({ ...draft, markdown: e.target.value })} /></label>
+        <label className="weekly-report-field"><span>交付说明</span><textarea className="input auto-weekly-editor auto-weekly-editor--notes" aria-label="交付说明" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
+      </> : <>
+        <div className="auto-weekly-markdown"><Markdown value={report.markdown} /></div>
+        <details className="auto-weekly-sources">
+          <summary>交付说明与来源</summary>
+          <div className="auto-weekly-sources-body">
+            <Markdown value={report.notes} />
+            {report.evidence.issues?.length > 0 && (
+              <div className="auto-weekly-issue-list">
+                <strong>来源工单</strong>
+                <ul>
+                  {report.evidence.issues.map(issue => (
+                    <li key={issue.key}>
+                      {report.jira_browse_url && /^https?:\/\//.test(report.jira_browse_url)
+                        ? <a className="weekly-report-jira-link" href={`${report.jira_browse_url}${encodeURIComponent(issue.key)}`} target="_blank" rel="noreferrer">{issue.key}</a>
+                        : <span className="weekly-report-jira-link">{issue.key}</span>}
+                      {" "}{issue.summary}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </details>
+      </>}
     </div>
   </div>;
 }

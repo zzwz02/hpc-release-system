@@ -13,6 +13,7 @@
   --surface: #ffffff;
   --surface-2: #f5f7fb;
   --surface-3: #eef2f8;
+  --surface-overlay: rgba(15, 23, 42, 0.42);
 
   /* ink */
   --text: #161f33;
@@ -23,7 +24,12 @@
   --border: #e3e8f1;
   --border-2: #cfd7e6;
 
-  /* accent (blue) */
+  /* brand & accent (blue) */
+  --brand-bg: #213554;
+  --brand-ink: #ffffff;
+  --brand-border: #6987c2;
+  --brand-gradient: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #4f46e5 100%);
+
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-soft: #eaf1ff;
@@ -35,11 +41,21 @@
   --warn-fg: #aa6309; --warn-bg: #fff3df; --warn-bd: #f0cf95;
   --bad-fg: #c1352a;  --bad-bg: #fceae8; --bad-bd: #f1bcb5;
   --info-fg: #2563eb; --info-bg: #eaf1ff; --info-bd: #c2d6ff;
+  --neutral-bg: #eef2f7; --neutral-fg: #475569; --neutral-bd: #d7dee8;
   --danger: #c1352a;
 
-  /* shape — tighter, flatter than the previous friendly-cards pass */
+  /* code & diff */
+  --code-bg: #0f172a;
+  --code-fg: #e2e8f0;
+  --diff-add-bg: var(--ok-bg);
+  --diff-add-fg: var(--ok-fg);
+  --diff-del-bg: var(--bad-bg);
+  --diff-del-fg: var(--bad-fg);
+
+  /* shape */
   --r-sm: 5px;
   --r: 7px;
+  --r-md: 7px;
   --r-lg: 9px;
   --r-pill: 999px;
 

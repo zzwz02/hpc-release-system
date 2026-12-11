@@ -2,7 +2,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import {
   SSH_TARGET_RE,
@@ -12,10 +14,6 @@ import {
   updateMachine,
   type AgentMachine,
 } from "./jiraAgentApi";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: AuthScope | null }) {
   const queryClient = useQueryClient();
@@ -82,10 +80,10 @@ export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: 
       <div className="dialog-card maxw-660">
         <h3>系统机器</h3>
         <div className="dialog-body">
-          <p className="muted">
-            交单选择“自动”时，agent 按工单需要从本组列表中选一台。RM 负责提前在服务器 B 上配好到这些机器的 SSH 免密登录。
+          <p className="muted m-0">
+            自动选机时从本组列表中按需选择，需预先在服务器 B 配好到这些机器的 SSH 免密登录。
           </p>
-          {machinesQuery.isError && <p className="jira-agent-warning">{errorMessage(machinesQuery.error)}</p>}
+          {machinesQuery.isError && <Notice tone="error" className="mb-0">{errorMessage(machinesQuery.error)}</Notice>}
           <div className="table-wrap">
             <table className="jira-agent-machine-table" data-testid="jira-agent-machine-table">
               <thead>
@@ -116,6 +114,7 @@ export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: 
                         />
                       </td>
                       <td className="actions">
+                        <div className="cell-actions">
                         <button
                           type="button"
                           className="btn sm primary"
@@ -127,6 +126,7 @@ export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: 
                         <button type="button" className="btn sm" onClick={() => setEditing(null)}>
                           取消
                         </button>
+                        </div>
                       </td>
                     </tr>
                   ) : (
@@ -138,6 +138,7 @@ export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: 
                       <td className="jira-agent-pre">{machine.description || "—"}</td>
                       {canManage && (
                         <td className="actions">
+                          <div className="cell-actions">
                           <button
                             type="button"
                             className="btn sm"
@@ -150,6 +151,7 @@ export function MachinesDialog({ onClose, auth }: { onClose: () => void; auth?: 
                           <button type="button" className="btn sm danger" disabled={busy} onClick={() => void remove(machine)}>
                             删除
                           </button>
+                          </div>
                         </td>
                       )}
                     </tr>

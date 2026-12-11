@@ -553,6 +553,7 @@ def main():
 
                     parsed = parse_base_image_reference(image["reference"])
                     _, project, repository = parsed["image"].split("/", 2)
+                    repository = repository.partition(":")[0]
                     pattern = image["image_pattern"].partition(":")[2]
                     published_artifacts[(project, repository, parsed["digest"])] = {
                         "digest": parsed["digest"],

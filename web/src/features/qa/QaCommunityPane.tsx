@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { apiPost } from "../../api/http";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 
 interface CommunityArtifactFile {
@@ -164,7 +167,7 @@ export function QaCommunityPane({ defaultSdkversion }: CommunityArtifactsPanePro
       setData(result);
       toast.success(`已获取 ${result.files.length} 个 JSON 文件`);
     } catch (ex) {
-      const message = ex instanceof Error ? ex.message : String(ex);
+      const message = errorMessage(ex);
       setError(message);
       toast.error("获取失败：" + message);
     } finally {
@@ -209,18 +212,18 @@ export function QaCommunityPane({ defaultSdkversion }: CommunityArtifactsPanePro
           </button>
         </div>
 
-        {error && <div className="lerr mt-9">加载失败：{error}</div>}
+        {error && <Notice tone="error" className="mt-10">加载失败：{error}</Notice>}
         {!data && !loading && !error && (
-          <p className="muted small mt-9">暂无数据。</p>
+          <EmptyState compact title="暂无数据" description="输入 SDK 版本后获取社区产物 JSON。" />
         )}
-        {loading && <p className="muted small mt-9">加载中…</p>}
+        {loading && <EmptyState compact title="加载中…" />}
         {data && (
           <div className="community-artifact-list">
             {data.files.map((file) => (
               <details key={file.filename} className="community-artifact-file" open>
                 <summary>
                   <span>{file.filename}</span>
-                  <span className="badge">JSON</span>
+                  <span className="badge neutral">JSON</span>
                 </summary>
                 <pre>{JSON.stringify(file.content, null, 4)}</pre>
               </details>

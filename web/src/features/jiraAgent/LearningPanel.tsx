@@ -3,7 +3,10 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import {
   getLearningJob, listLearningMaterials, LEARNING_JOB_LABELS, LEARNING_JOB_TONES,
   listLearningJobs, sendLearningMessage,
@@ -18,7 +21,6 @@ import { downloadSkillPackage } from "./skillPackagesApi";
 import { LearningStart } from "./LearningStart";
 
 const PHASE_LABELS: Record<string, string> = { collecting: "采集材料", connecting: "连接学习服务", starting: "启动学习轮次", running: "整理提案", reading: "正在补充相关材料", validating: "校验提案", recovering: "核对远端状态" };
-function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
 export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) {
   const { user } = useAuth();
@@ -63,24 +65,24 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
   async function operate(action: "cancel" | "retry") {
     setBusy(true); setError("");
     try { await operateLearningJob(id, action, repositoryOnly); await update(); }
-    catch (failure) { setError(errorText(failure)); }
+    catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   const job = detail.data?.job;
   const unchanged = job?.status === "completed" && proposals.length === 0 && notes.length > 0;
   return <div className="jira-learning-layout" data-testid="jira-learning-panel">
-    {error && <p role="alert" className="jira-agent-warning">{error}</p>}
+    {error && <Notice tone="error" className="mb-0">{error}</Notice>}
     <section className="panel"><div className="panel-body">
       <button className="btn sm jira-learning-back" onClick={() => document.querySelector(".jira-agent-sidebar")?.scrollIntoView()}>返回工单列表</button>
       {!id && <>
         <h3>{focusedIssueKey ? `${focusedIssueKey} 参与的学习` : "联合学习"}</h3>
-        <p className="muted">从左侧勾选 Jira，综合不同案例整理 skill 改进；已有任务可在“学习任务”中继续查看。</p>
+        <p className="muted">从左侧勾选 Jira 发起联合学习，或在“学习任务”查看历史。</p>
         {focusedIssueKey && history.map((item) => <button key={item.id} className="jira-learning-job-link" onClick={() => selectJob(item)}><strong>{item.title || item.issue_key}</strong><span>{(item.issue_keys || [item.issue_key]).join("、")}</span><span className="muted">{item.created_at} · {LEARNING_JOB_LABELS[item.status]}</span></button>)}
-        {focusedIssueKey && !jobs.isLoading && !history.length && <p className="muted">尚未参与学习。</p>}
+        {focusedIssueKey && !jobs.isLoading && !history.length && <EmptyState compact title="尚未参与学习" />}
         {jobs.hasNextPage && <button className="btn sm" onClick={() => void jobs.fetchNextPage()}>加载更早任务</button>}
       </>}
-      {id && detail.isLoading && <p className="jira-learning-empty muted">正在读取学习记录…</p>}
-      {(detail.isError || jobs.isError) && <p role="alert" className="jira-agent-warning">{errorText(detail.error || jobs.error)}</p>}
+      {id && detail.isLoading && <EmptyState compact title="正在读取学习记录…" />}
+      {(detail.isError || jobs.isError) && <Notice tone="error" className="mb-0">{errorMessage(detail.error || jobs.error)}</Notice>}
       {job && detail.data && <>
         <header className="learning-task-header">
           <div className="learning-task-identity"><h3>{job.title || job.issue_key}</h3><span className={`pill ${LEARNING_JOB_TONES[job.status]}`} role="status">{learningActive(job.status) && !["cancelling", "recovering", "queued"].includes(job.status) ? PHASE_LABELS[job.phase || ""] || LEARNING_JOB_LABELS[job.status] : LEARNING_JOB_LABELS[job.status]}</span></div>
@@ -92,19 +94,19 @@ export function LearningPanel({ focusedIssueKey }: { focusedIssueKey: string }) 
         </header>
         <div className="learning-task-meta"><span>{job.requested_by} · {job.created_at}</span></div>
         {detail.data.progress && detail.data.progress.pending > 0 && <p className="muted" role="status">材料准备：{detail.data.progress.ready} / {detail.data.progress.total} 张已就绪，可边学习边读取。</p>}
-        {detail.data.collection_gaps?.filter((gap) => gap.category === "blocking").map((gap, index) => <p key={index} className="jira-agent-warning">{gap.issue_key ? `${gap.issue_key}：` : ""}{gap.reason}</p>)}
+        {detail.data.collection_gaps?.filter((gap) => gap.category === "blocking").map((gap, index) => <Notice key={index} tone="warn" className="mt-8 mb-0">{gap.issue_key ? `${gap.issue_key}：` : ""}{gap.reason}</Notice>)}
         {detail.data.knowledge?.repository?.commit && <details className="jira-learning-disclosure"><summary>学习使用的 skill 版本</summary>
           {detail.data.knowledge.repository.source && <p>{[detail.data.knowledge.repository.source.name, detail.data.knowledge.repository.source.branch, detail.data.knowledge.repository.source.directory || (job.baseline_kind === "upload" ? "上传包" : "仓库根目录")].filter(Boolean).join(" · ")}</p>}
-          <p>{job.baseline_kind === "upload" ? "上传基线：" : "仓库基线："}<code>{detail.data.knowledge.repository.commit.slice(0,12)}</code></p><p>分析服务参考：{detail.data.knowledge.repository_only ? "本次仅使用基线包" : detail.data.knowledge.analysis?.deployed_commit?.slice(0,12) || "已保存当时内容"}</p>{job.baseline_kind === "upload" && <button className="btn sm" onClick={() => void downloadSkillPackage("jobs", id).catch(failure => setError(String(failure)))}>下载学习基线</button>}</details>}
+          <p>{job.baseline_kind === "upload" ? "上传基线：" : "仓库基线："}<code>{detail.data.knowledge.repository.commit.slice(0,12)}</code></p><p>分析服务参考：{detail.data.knowledge.repository_only ? "本次仅使用基线包" : detail.data.knowledge.analysis?.deployed_commit?.slice(0,12) || "已保存当时内容"}</p>{job.baseline_kind === "upload" && <button className="btn sm" onClick={() => void downloadSkillPackage("jobs", id).catch(failure => setError(errorMessage(failure)))}>下载学习基线</button>}</details>}
         {job.readonly && <p className="muted">材料已重新采集，继续整理请打开新任务。<button className="btn sm" onClick={() => setParams((previous) => { const next = new URLSearchParams(previous); next.set("learning_job", job.successor_id || ""); return next; })}>查看新任务</button></p>}
         {job.status === "failed" && job.baseline_kind !== "upload" && <label className="jira-learning-checkbox"><input type="checkbox" checked={repositoryOnly} onChange={(e) => setRepositoryOnly(e.target.checked)} />重试时仅参考仓库版本</label>}
-        {job.error && <p className="jira-agent-warning">{job.phase ? `阶段：${PHASE_LABELS[job.phase] || job.phase}。` : ""}{job.error}</p>}
+        {job.error && <Notice tone="error" className="mt-8 mb-0">{job.phase ? `阶段：${PHASE_LABELS[job.phase] || job.phase}。` : ""}{job.error}</Notice>}
         <div className="jira-learning-results">
           <div className="jira-learning-heading"><h3>学习结果</h3>{detail.data.change && <span className="learning-review-summary" aria-label="修改概览">{proposals.length} 个改进点 · {detail.data.change.files.length} 个文件 · {detail.data.change.review.reviewer ? "已审核" : "待审核"}</span>}</div>
           {learningActive(job.status) && proposals.length > 0 && <p className="muted">本轮正在整理，以下是已有提案，新结果会自动更新。</p>}
           {proposals.length > 0 && notes.length > 0 && <details className="jira-learning-disclosure"><summary>未形成修改的内容</summary>{notes.map((item) => <div key={item.id}><p>{item.summary || item.title}</p><MaterialGaps gaps={item.material_gaps} /></div>)}</details>}
           {unchanged && <NoUpdate key={id} jobId={id} proposals={notes} />}
-          {!proposals.length && !unchanged && <p className="jira-learning-empty muted">{learningActive(job.status) ? "正在整理，提案会自动显示在这里。可展开下方对话查看进度。" : "暂无可用的 skill 改进，可查看对话或继续学习。"}</p>}
+          {!proposals.length && !unchanged && <EmptyState compact title={learningActive(job.status) ? "正在整理，提案将显示在这里" : "暂无可用的 skill 改进"} description={learningActive(job.status) ? "可展开下方学习对话查看实时进度。" : "可查看下方对话或补充学习要求。"} />}
           {proposals.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} expanded={(expanded[id] ?? location.hash.slice(1)) === proposal.id} onToggle={() => openProposal(proposal.id)} />)}
         </div>
         {!!detail.data.combination?.length && <LearningOrigins sources={detail.data.combination} proposals={proposals} onUpdate={update} />}
@@ -161,7 +163,7 @@ function LearningConversation({
       onText("");
       await onUpdate();
     } catch (failure) {
-      setError(errorText(failure));
+      setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -261,7 +263,7 @@ function LearningConversation({
           disabled={!canMessage}
           onChange={(event) => onText(event.target.value)}
         />
-        {error && <p className="jira-agent-warning">{error}</p>}
+        {error && <Notice tone="error" className="mb-0">{error}</Notice>}
 
         <div className="actions">
           <button
@@ -282,12 +284,12 @@ function LearningConversation({
 function SourceEvidence({ jobId, refs, notes = [] }: { jobId: string; refs: string[]; notes?: LearningProposal["evidence_notes"] }) {
   const { user } = useAuth();
   const source = useQuery({ queryKey: queryKeys.jiraLearning.evidence(user, jobId, refs), queryFn: () => listLearningMaterials(jobId, refs) });
-  if (source.isError) return <p className="jira-agent-warning">读取来源失败：{errorText(source.error)}</p>;
+  if (source.isError) return <Notice tone="error" className="mb-0">读取来源失败：{errorMessage(source.error)}</Notice>;
   if (!source.data) return <p className="muted">读取来源…</p>;
   const items = source.data.items.filter(item => refs.includes(item.id));
   const issues = [...new Set(items.map(item => item.issue_key || ""))];
   return <div>
-    {refs.some((ref) => !source.data.items.some((item) => item.id === ref)) && <p className="jira-agent-warning">部分引用未找到对应材料，请核对后审核。</p>}
+    {refs.some((ref) => !source.data.items.some((item) => item.id === ref)) && <Notice tone="warn" className="mt-6 mb-6">部分引用未找到对应材料，请核对后审核。</Notice>}
     {refs.length === 0 && <p className="muted">未关联来源证据。</p>}
     {issues.map(issue => <section key={issue} className="learning-evidence-group">
       {issue && <h4>{issue}</h4>}
@@ -298,7 +300,11 @@ function SourceEvidence({ jobId, refs, notes = [] }: { jobId: string; refs: stri
 
 function MaterialGaps({ gaps }: { gaps?: LearningProposal["material_gaps"] }) {
   if (!gaps?.length) return null;
-  return <div className="jira-agent-warning"><strong>影响判断的材料缺失</strong>{gaps.map((gap) => <p key={gap.source_id}><strong>{gap.name}</strong>：{gap.reason}。{gap.impact}</p>)}</div>;
+  return (
+    <Notice tone="warn" title="影响判断的材料缺失" className="mt-8 mb-8">
+      {gaps.map((gap) => <p className="m-4-0-0" key={gap.source_id}><strong>{gap.name}</strong>：{gap.reason}。{gap.impact}</p>)}
+    </Notice>
+  );
 }
 
 function NoUpdate({ jobId, proposals }: { jobId: string; proposals: LearningProposal[] }) {

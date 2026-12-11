@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FileSearch, Trash2 } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import {
   jiraReportRestriction,
   type FailureRecordDetail,
@@ -16,7 +19,6 @@ import {
   effectiveAction,
   effectiveOwnerRole,
   effectiveReason,
-  errorText,
   fmt,
   formatDateTime,
   latestFeedbackSuggestion,
@@ -183,7 +185,7 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
       await onFeedback(record.id, feedbackForm);
       setActionMode(null);
     } catch (err) {
-      setFormError(errorText(err));
+      setFormError(errorMessage(err));
     } finally {
       setSubmitting(null);
     }
@@ -208,7 +210,7 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
       await onResolve(record.id, resolutionForm);
       setActionMode(null);
     } catch (err) {
-      setFormError(errorText(err));
+      setFormError(errorMessage(err));
     } finally {
       setSubmitting(null);
     }
@@ -236,9 +238,11 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
             </button>
           </div>
           {error ? (
-            <p className="action-err" role="alert">加载失败：{errorText(error)}</p>
+            <Notice tone="error">加载失败：{errorMessage(error)}</Notice>
+          ) : loading ? (
+            <p className="muted">正在加载...</p>
           ) : (
-            <p className="muted">{loading ? "正在加载..." : "没有找到记录详情"}</p>
+            <EmptyState compact title="没有找到记录详情" />
           )}
         </section>
       ) : (

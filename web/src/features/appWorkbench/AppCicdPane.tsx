@@ -22,7 +22,10 @@ import {
   statusModifyBlockMessage,
 } from "../cicd/requestUtils";
 import { confirmDialog } from "../../lib/confirm";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { CICD_REPO_TYPE_DEFAULT, CICD_REPO_TYPE_OPTIONS } from "../../lib/domainMetadata";
+import { errorMessage } from "../../lib/errorMessage";
 import { normalizeTimeoutText } from "./helpers";
 import {
   formatCicdRepoPath,
@@ -193,7 +196,7 @@ export function AppCicdPane({
       toast.success("CICD 变更申请已提交，等待 RM 审批。");
       invalidate();
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorMessage(e);
       if (/git 类型只填写|repo 类型只填写|repo 类型必须填写|manifest XML/.test(message)) {
         setRepoError(`Gerrit 路径校验失败：${message}`);
       } else {
@@ -225,7 +228,7 @@ export function AppCicdPane({
       toast.success(`${verb} CICD 申请已提交，等待 RM 审批。`);
       invalidate();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -239,11 +242,11 @@ export function AppCicdPane({
   return (
     <>
       <div className="detail-body" data-testid="detail-cicd-pane">
-        <div className="banner plain-strip">
+        <div className="cicd-status-card">
           <div className="row gap-8 items-center wrap">
             <b className="fs-12">App CICD 配置</b>
             <CicdStatusPill app={app} />
-            <span className="small muted" title={`${app.git_url}@${app.git_branch}`}>
+            <span className="small muted mono" title={`${app.git_url}@${app.git_branch}`}>
               {formatCicdRepoPath(app.git_url, app.cicd_repo_type || CICD_REPO_TYPE_DEFAULT)}@{app.git_branch}
             </span>
             <span className="spacer" />
@@ -264,34 +267,41 @@ export function AppCicdPane({
               </button>
             )}
           </div>
-          <div className="small muted mt-2 fs-11">
-            运行状态只在启动/停止申请生效时改变；是否参加某月发布只看有没有报名。
+          <div className="small muted mt-4">
+            运行状态经 RM 审批后生效；是否参与月度发布以报名为准。
             {canEdit && running && stopBlocker && <> {stopBlocker}。</>}
           </div>
         </div>
 
-        {openJira && <div className="banner warnp m-0" data-testid="app-cicd-jira-block-banner">{jiraModifyBlockMessage(openJira)}</div>}
-        {openStatus && <div className="banner warnp m-0" data-testid="app-cicd-status-block-banner">{statusModifyBlockMessage(openStatus)}</div>}
+        {openJira && (
+          <Notice tone="warn" role="status" data-testid="app-cicd-jira-block-banner">
+            {jiraModifyBlockMessage(openJira)}
+          </Notice>
+        )}
+        {openStatus && (
+          <Notice tone="warn" role="status" data-testid="app-cicd-status-block-banner">
+            {statusModifyBlockMessage(openStatus)}
+          </Notice>
+        )}
 
         {pendingRequests.length > 0 && (
-          <div className="banner m-0" data-testid="app-cicd-pending-banner">
-            <b>有待处理 CICD 流程</b>
-            <div className="table mt-8">
+          <Notice tone="info" role="status" title="有待处理 CICD 流程" data-testid="app-cicd-pending-banner">
+            <div className="table-wrap mt-8">
               <table className="cicd-diff-table">
                 <thead><tr><th>申请</th><th>状态</th><th>Jira</th><th>内容</th></tr></thead>
                 <tbody>
                   {pendingRequests.map((req) => (
                     <tr key={req.id}>
-                      <td>#{req.id} {CICD_REQ_TYPE_LABEL[req.request_type] ?? req.request_type}</td>
+                      <td className="num">#{req.id} {CICD_REQ_TYPE_LABEL[req.request_type] ?? req.request_type}</td>
                       <td>{cicdWorkflowState(req)}</td>
-                      <td>{req.jira_id || "—"}</td>
+                      <td className="mono">{req.jira_id || "—"}</td>
                       <td>{cicdRequestSummary(req)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
+          </Notice>
         )}
 
         <details className="section" open>
@@ -348,19 +358,19 @@ export function AppCicdPane({
           <summary><span className="chev">▶</span> CICD 变更历史</summary>
           <div className="section-body">
             {!historyRequests.length ? (
-              <p className="muted small">暂无 CICD 变更历史。</p>
+              <EmptyState compact title="暂无 CICD 变更历史。" />
             ) : (
-              <div className="table">
+              <div className="table-wrap">
                 <table className="cicd-diff-table">
                   <thead><tr><th>申请</th><th>提交人</th><th>时间</th><th>状态</th><th>Jira</th><th>审批备注</th><th>内容</th></tr></thead>
                   <tbody>
                     {historyRequests.map((req) => (
                       <tr key={req.id}>
-                        <td>#{req.id} {CICD_REQ_TYPE_LABEL[req.request_type] ?? req.request_type}</td>
+                        <td className="num">#{req.id} {CICD_REQ_TYPE_LABEL[req.request_type] ?? req.request_type}</td>
                         <td>{req.submitter_display || req.submitter}</td>
-                        <td>{formatServerTime(req.reviewed_at || req.submitted_at || "")}</td>
+                        <td className="num nowrap">{formatServerTime(req.reviewed_at || req.submitted_at || "")}</td>
                         <td>{cicdWorkflowState(req)}</td>
-                        <td>{req.jira_id || "—"}</td>
+                        <td className="mono">{req.jira_id || "—"}</td>
                         <td>{req.review_note || "—"}</td>
                         <td>{cicdRequestSummary(req)}</td>
                       </tr>
@@ -374,7 +384,7 @@ export function AppCicdPane({
       </div>
       <div className="detail-foot">
         <span className="foot-note">
-          {editMode ? "编辑中 · 提交后需 RM 审批" : canEdit ? "修改 CICD 配置需提交申请" : "你没有此 app 的编辑权限"}
+          {editMode ? "编辑中 · 提交后需 RM 审批" : canEdit ? "修改配置需提交申请" : "只读权限"}
         </span>
         <div className="spacer" />
         {error && <span className="foot-blocker" role="alert">{error}</span>}

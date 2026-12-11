@@ -4,7 +4,10 @@ import { apiGet, apiGetBlob, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { can } from "../../lib/accessControl";
+import { EmptyState } from "../../components/EmptyState";
 import { FlatCommandTable, type CommandRow, type CommandTableFilters } from "../../components/FlatCommandTable";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import { triggerBlobDownload } from "../../lib/csv";
 import { confirmDialog } from "../../lib/confirm";
@@ -112,7 +115,7 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
       setUploadSummary(data);
       setInput(''); setSearch(''); setFilters(EMPTY_FILTERS); setAppliedFilters(EMPTY_FILTERS);
     } catch (e) {
-      if (id === generation.value) setUploadError(e instanceof Error ? e.message : String(e));
+      if (id === generation.value) setUploadError(errorMessage(e));
     } finally {
       if (id === generation.value) setBusy(false);
     }
@@ -125,7 +128,7 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
       const blob = await apiGetBlob(`/api/qa/test-results/export?${resultParams(releaseId, search, appliedFilters)}`);
       if (id === generation.value) triggerBlobDownload("qa_test_results.csv", blob);
     } catch (e) {
-      if (id === generation.value) setExportError(e instanceof Error ? e.message : String(e));
+      if (id === generation.value) setExportError(errorMessage(e));
     } finally {
       if (id === generation.value) setExporting(false);
     }
@@ -140,36 +143,47 @@ export function QaResultsPane({ releaseId, releaseName }: { releaseId: string; r
     "提交人": row.uploaded_by, "原始 Excel": row.filename,
   }));
   return <div className="panel" data-testid="qa-results-pane">
-    <div className="panel-body">
+    <div className="panel-head">
       <h2>QA log{releaseName && ` · ${releaseName}`}</h2>
-      {!releaseId && <p className="muted">请选择发布周期。</p>}
-      {can(user?.role, "qa.edit") && <p className="lerr"><strong>整份替换/覆盖：</strong>上传成功将清空{releaseName ? ` ${releaseName} ` : "所选"}周期的全部旧结果和旧 Excel，仅保留本次文件的数据。覆盖后无法恢复</p>}
-      {can(user?.role, "qa.edit") && <label>上传测试结果 Excel <input type="file" accept=".xlsx" aria-label="上传测试结果 Excel" disabled={busy || !releaseId || query.isPending || query.isFetching} onChange={e => {
-        const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file);
-      }} /></label>}
-      {busy && <p role="status">正在处理上传，全部校验通过后整份替换…</p>}
-      {message && <p role="status">{message}</p>}
-      {uploadSummary && <div className={uploadSummary.skipped_rows + uploadSummary.duplicate_rows ? "warnp" : "hint"} data-testid="qa-upload-summary">
-        <p role="status">{uploadSummary.release_name} 版本共 {uploadSummary.release_test_count} 条测试；文件含 {uploadSummary.total_rows} 条；保存 {uploadSummary.rows} 条；跳过 {uploadSummary.skipped_rows + uploadSummary.duplicate_rows} 条。</p>
-        <p>跳过明细：QA 列全空 {uploadSummary.skipped_rows} 条，重复组合 {uploadSummary.duplicate_rows} 条。QA 列全空行未校验、未入库。</p>
-        {!!uploadSummary.skipped_rows && <details>
+    </div>
+    <div className="panel-body">
+      {!releaseId && <EmptyState compact title="请选择发布周期。" />}
+      {can(user?.role, "qa.edit") && (
+        <div className="qa-upload-section">
+          <Notice tone="warn" role="status" className="qa-replace-notice">
+            <strong>整份替换/覆盖：</strong>上传成功将清空{releaseName ? ` ${releaseName} ` : "所选"}周期的全部旧结果和旧 Excel，仅保留本次文件的数据。覆盖后无法恢复
+          </Notice>
+          <label className="qa-upload-field">
+            <span>上传测试结果 Excel</span>
+            <input type="file" accept=".xlsx" aria-label="上传测试结果 Excel" disabled={busy || !releaseId || query.isPending || query.isFetching} onChange={e => {
+              const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file);
+            }} />
+          </label>
+        </div>
+      )}
+      {busy && <Notice tone="info" role="status">正在处理上传，全部校验通过后整份替换…</Notice>}
+      {message && <Notice tone="ok" role="status">{message}</Notice>}
+      {uploadSummary && <Notice tone={uploadSummary.skipped_rows + uploadSummary.duplicate_rows ? "warn" : "info"} role="status" data-testid="qa-upload-summary">
+        <p className="m-0">{uploadSummary.release_name} 版本共 {uploadSummary.release_test_count} 条测试；文件含 {uploadSummary.total_rows} 条；保存 {uploadSummary.rows} 条；跳过 {uploadSummary.skipped_rows + uploadSummary.duplicate_rows} 条。</p>
+        <p className="m-0 mt-4">跳过明细：QA 列全空 {uploadSummary.skipped_rows} 条，重复组合 {uploadSummary.duplicate_rows} 条。QA 列全空行未校验、未入库。</p>
+        {!!uploadSummary.skipped_rows && <details className="mt-6">
           <summary>查看跳过明细（{uploadSummary.skipped_apps.length} 个 App／分支）</summary>
           <ul>{uploadSummary.skipped_apps.map(item => <li key={JSON.stringify([item.app_id, item.git_branch])}>
             {item.app_id || "未填写 app_id"} · {item.git_branch || "未填写 git_branch"}：{item.rows} 行
           </li>)}</ul>
         </details>}
-      </div>}
-      {uploadError && <p className="lerr" role="alert">{uploadError}</p>}
+      </Notice>}
+      {uploadError && <Notice tone="error">{uploadError}</Notice>}
       <form className="row mt-8 qa-results-query" onSubmit={e => { e.preventDefault(); setSearch(input); if (search === input) void query.refetch(); }}>
         <input className="input flex-1" value={input} onChange={e => setInput(e.target.value)} aria-label="查询 QA 结果" placeholder="App、HPC version、GPU、测试项、digest、环境…" />
         <button className="btn" type="submit" disabled={tableBusy}>查询结果</button>
         <button className="btn" type="button" disabled={tableBusy} onClick={() => void query.refetch()}>刷新结果</button>
         <button className="btn primary" type="button" disabled={!releaseId || tableBusy || exporting || !!query.error || !total} onClick={() => void exportResults()}>{exporting ? "正在导出…" : "导出 CSV"}</button>
       </form>
-      {query.isFetching && <p className="muted" role="status">正在查询结果并实时生成命令…</p>}
-      {query.error && <p className="lerr" role="alert">{query.error.message}</p>}
-      {exportError && <p className="lerr" role="alert">{exportError}</p>}
-      <p className="hint">上传时逐项校验前 12 列：app_id、git_branch、hpc_version、app_version、arch、OS、GPU、py_label、torch_label、test_name、perf_golden、perf_unit，并核对 qa_docker_cmd 的镜像 tag/digest。</p>
+      {query.isFetching && <p className="muted small mt-8 mb-0" role="status">正在查询结果并实时生成命令…</p>}
+      {query.error && <Notice tone="error" className="mt-8">{errorMessage(query.error)}</Notice>}
+      {exportError && <Notice tone="error" className="mt-8">{exportError}</Notice>}
+      <p className="hint mb-0 mt-8">上传时逐项校验前 12 列：app_id、git_branch、hpc_version、app_version、arch、OS、GPU、py_label、torch_label、test_name、perf_golden、perf_unit，并核对 qa_docker_cmd 的镜像 tag/digest。</p>
     </div>
     {tableColumns && <FlatCommandTable columns={[...tableColumns, "Excel 提交时间", "提交人", "原始 Excel"]} rows={query.error ? [] : rows} filename="qa_test_results.csv" label="QA 测试结果" showHeading={false} showSearch={false} showExport={false} remote={{
         filters, onChange: next => { setFilters(next); setExportError(""); },

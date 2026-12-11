@@ -4,6 +4,7 @@ import { useLocation } from "react-router-dom";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { fetchState } from "../../api/state";
 import { useUiStore } from "../../store/uiStore";
 import type { DeliveryImage, QaReportsResponse, StatePayload } from "../../types";
 import type { QaFailureSummary } from "./QaFailureDetails";
@@ -23,10 +24,6 @@ export interface QaReportData {
 }
 
 export type QaReportPayload = StatePayload & { qa_report?: QaReportData };
-
-export async function fetchState(releaseId: string): Promise<StatePayload> {
-  return apiGet<StatePayload>(`/api/state?release_id=${encodeURIComponent(releaseId)}`);
-}
 
 export async function fetchQaReports(
   releaseId: string,

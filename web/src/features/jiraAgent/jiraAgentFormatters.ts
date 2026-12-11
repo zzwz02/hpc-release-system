@@ -1,3 +1,4 @@
+import { errorMessage } from "../../lib/errorMessage";
 import {
   ACTION_REQUIRED_LABELS,
   CONCLUSION_LABELS,
@@ -12,6 +13,8 @@ import {
   type IssueSearchResponse,
   type UploadLimits,
 } from "./jiraAgentApi";
+
+export { errorMessage };
 
 export const DRAFT = "new";
 export const RECOVERING_TEXT = "正在重新接管本轮并核对远端状态，稍后可以操作";
@@ -41,10 +44,6 @@ export const SOURCE_LABELS: Record<AgentFile["source"], string> = {
   upload: "上传",
   artifact: "产物",
 };
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function isActive(conversation: AgentConversation | undefined): boolean {
   if (!conversation) return false;

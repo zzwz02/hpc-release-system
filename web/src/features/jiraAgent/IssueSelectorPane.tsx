@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { isRM } from "../../lib/roles";
 import {
   ACTION_REQUIRED_LABELS,
@@ -119,7 +121,7 @@ function IssueSearch({ selectedKey, onSelect }: { selectedKey: string; onSelect:
           查询
         </button>
       </div>
-      {searchQuery.isError && <p className="jira-agent-warning">{errorMessage(searchQuery.error)}</p>}
+      {searchQuery.isError && <Notice tone="error" className="mb-0">{errorMessage(searchQuery.error)}</Notice>}
       {result && (
         <div className="jira-agent-query-hint muted">
           <span>
@@ -128,7 +130,7 @@ function IssueSearch({ selectedKey, onSelect }: { selectedKey: string; onSelect:
           </span>
           {result.jql && <code>{result.jql}</code>}
           {result.missing.length > 0 && (
-            <span className="jira-agent-warning">未找到或无权访问：{result.missing.join("、")}</span>
+            <Notice tone="warn" className="mb-0">未找到或无权访问：{result.missing.join("、")}</Notice>
           )}
         </div>
       )}
@@ -191,7 +193,7 @@ function HandledIssueList({
           刷新
         </button>
       </div>
-      {handledQuery.isError && <p className="jira-agent-warning">{errorMessage(handledQuery.error)}</p>}
+      {handledQuery.isError && <Notice tone="error" className="mb-0">{errorMessage(handledQuery.error)}</Notice>}
       {result && (
         <div className="jira-agent-query-hint muted">
           <span>
@@ -202,7 +204,7 @@ function HandledIssueList({
               : ""}
           </span>
           {result.missing.length > 0 && (
-            <span className="jira-agent-warning">JIRA 中未找到或无权访问：{result.missing.join("、")}</span>
+            <Notice tone="warn" className="mb-0">JIRA 中未找到或无权访问：{result.missing.join("、")}</Notice>
           )}
         </div>
       )}
@@ -228,7 +230,7 @@ function IssueResults({
   onSelect: SelectIssue;
 }) {
   if (!issues) return null;
-  if (issues.length === 0) return empty ? <p className="muted">没有匹配的工单</p> : null;
+  if (issues.length === 0) return empty ? <EmptyState compact title="没有匹配的工单" /> : null;
   return (
     <div className="jira-agent-issue-results" data-testid="jira-agent-issue-results">
       {issues.map((issue) => {

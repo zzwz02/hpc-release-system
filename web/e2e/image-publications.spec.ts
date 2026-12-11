@@ -41,7 +41,7 @@ for (const username of ["app_owner", "app_qa", "app_rm"]) {
     await page.screenshot({ path: `/tmp/image-publications-${username}.png`, fullPage: true });
     await input.fill("harbor.sh.mxcr.io/hpc-release/abacus-maca@sha256:" + "8d".repeat(32));
     await page.getByTestId("lookup-search").click();
-    await expect(result.locator("summary")).toContainText("ABACUS 3.9.0.27");
+    await expect(result.locator("summary")).toContainText("lookup-image 3.9.0.27");
     await expect(result.locator("tbody")).not.toContainText("run-original-2");
     await input.fill("harbor.sh.mxcr.io/hpc-release/abacus-maca@sha256:" + "f".repeat(64));
     await page.getByTestId("lookup-search").click();

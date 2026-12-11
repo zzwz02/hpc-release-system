@@ -1,36 +1,25 @@
 /**
- * WikiPage — 开发 WIKI tab (index.html:3692+, renderWiki, renderWikiList,
- * renderWikiDetail, openWikiEditor, submitWikiEditor).
+ * WikiPage — 开发 WIKI tab.
  *
  * Roles: RM (read + write), Owner (read only).
- *   canEditWiki() → RM only (mirrors index.html:1664).
- *
- * Modes (wikiUi.mode in uiStore):
- *   "list"  — card grid of all articles with search filter
- *   "view"  — detail pane: article body (Markdown) + outline sidebar
- *   "edit"  — inline editor dialog (new or existing)
- *   "new"   — inline editor dialog (new article)
- *
- * Data:
- *   GET /api/platform/wiki/articles            → list
- *   GET /api/platform/wiki/articles/{id}       → single article
- *   POST /api/platform/wiki/articles/save      → create/update
- *   POST /api/platform/wiki/articles/pin       → toggle pin
- *   POST /api/platform/wiki/articles/delete    → delete
- *   POST /api/platform/wiki/images/upload      → paste-image upload (base64)
- *
- * Markdown sole sink: <Markdown> component is the only allowed innerHTML sink.
+ * Modes: "list" | "view" | "edit" | "new".
+ * Markdown sole sink: <Markdown> component.
  */
 
 import React, { useState, useRef, useCallback } from "react";
 import "./wiki.css";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshBar } from "../../components/RefreshBar";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { MarkdownOutline } from "../../components/MarkdownOutline";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { RefreshBar } from "../../components/RefreshBar";
 import { apiGet, apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { canEditWiki } from "../../lib/roles";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import type { MarkdownOutlineItem } from "../../lib/markdown";
 import { confirmDialog } from "../../lib/confirm";
@@ -46,7 +35,7 @@ import type {
 } from "./types";
 
 // ---------------------------------------------------------------------------
-// Query keys + fetchers
+// Fetchers
 // ---------------------------------------------------------------------------
 
 async function fetchArticles(): Promise<WikiArticlesResponse> {
@@ -62,7 +51,6 @@ async function fetchArticle(id: string): Promise<WikiArticleResponse> {
 // ---------------------------------------------------------------------------
 
 function wikiTime(value: string | null | undefined): string {
-  // Mirrors index.html:3583 wikiTime — display as local time, no +8 math.
   if (!value) return "";
   return formatServerTime(value);
 }
@@ -90,13 +78,13 @@ interface ArticleCardProps {
 function ArticleCard({ article, onClick }: ArticleCardProps) {
   return (
     <article
-      className="wiki-card pointer"
+      className="wiki-card"
       onClick={onClick}
       data-testid={`wiki-card-${article.id}`}
     >
       <div className={`wiki-card-title${article.pinned ? " pinned" : ""}`}>
-        {article.pinned && <span className="pill accent">置顶</span>}{" "}
-        {article.title}
+        {article.pinned && <span className="pill accent">置顶</span>}
+        <span>{article.title}</span>
       </div>
       <div className="wiki-card-excerpt">{article.excerpt || "暂无摘要"}</div>
       <div className="wiki-card-meta">
@@ -145,9 +133,9 @@ function ArticleListPane({
           onChange={(e) => onFilterChange(e.target.value)}
           data-testid="wiki-search"
         />
-        <span className="muted small">
-          {rows.length ? `共 ${rows.length} 篇` : ""}
-        </span>
+        {rows.length > 0 && (
+          <span className="muted small num">共 {rows.length} 篇</span>
+        )}
         {canEdit && (
           <button
             className="btn primary"
@@ -164,66 +152,8 @@ function ArticleListPane({
             <ArticleCard key={a.id} article={a} onClick={() => onSelect(a.id)} />
           ))
         ) : (
-          <div
-            className="empty p-44-12 grid-span-all"
-          >
-            暂无文章
-          </div>
+          <EmptyState className="grid-span-all" title="暂无文章" />
         )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Outline sidebar
-// ---------------------------------------------------------------------------
-
-interface OutlineItem {
-  level: number;
-  id: string;
-  title: string;
-}
-
-interface OutlineSidebarProps {
-  outline: OutlineItem[];
-}
-
-function OutlineSidebar({ outline }: OutlineSidebarProps) {
-  if (outline.length === 0) {
-    return (
-      <div className="wiki-outline">
-        <div className="wiki-outline-head">目录</div>
-        <div className="wiki-outline-list">
-          <div className="small muted p-6-8">
-            这篇文章还没有标题。
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Build indent levels (mirrors index.html:3653-3672 buildWikiOutlineRows)
-  const rows = outline.map((item, idx) => {
-    const indent = Math.max(0, Math.min(item.level, 4) - 1) * 10;
-    return (
-      <div
-        key={idx}
-        className={`wiki-outline-row lv${Math.min(item.level, 4)}`}
-        style={{ "--wiki-outline-indent": `${indent}px` } as React.CSSProperties}
-      >
-        <a href={`#${item.id}`} title={item.title}>
-          {item.title}
-        </a>
-      </div>
-    );
-  });
-
-  return (
-    <div className="wiki-outline">
-      <div className="wiki-outline-head">目录</div>
-      <div className="wiki-outline-list">
-        <div className="wiki-outline-tree">{rows}</div>
       </div>
     </div>
   );
@@ -254,12 +184,10 @@ function ArticleDetailPane({
   pinning,
   deleting,
 }: ArticleDetailPaneProps) {
-  // Outline is populated via the Markdown component's onOutline callback.
   const [outline, setOutline] = useState<MarkdownOutlineItem[]>([]);
 
   return (
     <div className="wiki-reader-grid">
-      {/* Article body — wide column (content first) */}
       <div className="wiki-reader-main">
         <div className="wiki-detail-head">
           <div>
@@ -306,7 +234,6 @@ function ArticleDetailPane({
           </div>
         </div>
         <div className="wiki-detail-body">
-          {/* <Markdown> is the sole sanitized-HTML sink; onOutline feeds the sidebar. */}
           <Markdown
             value={article.body_md}
             className="md-view wiki-md-view"
@@ -316,8 +243,7 @@ function ArticleDetailPane({
         </div>
       </div>
 
-      {/* Outline sidebar — narrow column on the right */}
-      <OutlineSidebar outline={outline} />
+      <MarkdownOutline items={outline} emptyText="这篇文章还没有标题。" />
     </div>
   );
 }
@@ -327,21 +253,19 @@ function ArticleDetailPane({
 // ---------------------------------------------------------------------------
 
 interface EditorPaneProps {
-  article: WikiArticle | null;  // null = new article
+  article: WikiArticle | null;
   onSaved: (savedArticle: WikiArticle) => void;
   onCancel: () => void;
 }
 
 function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
-  const isNew = !article;
   const [title, setTitle] = useState(article?.title ?? "");
   const [body, setBody] = useState(article?.body_md ?? "");
   const [pinned, setPinned] = useState(article?.pinned ?? false);
-  const [log, setLog] = useState("");
+  const [log, setLog] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
-  // Insert text at cursor in the textarea (mirrors index.html:3798)
   const insertAtCursor = useCallback((text: string) => {
     const el = bodyRef.current;
     if (!el) return;
@@ -349,7 +273,6 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
     const end = el.selectionEnd ?? el.value.length;
     const next = el.value.slice(0, start) + text + el.value.slice(end);
     setBody(next);
-    // Restore cursor after state update
     requestAnimationFrame(() => {
       if (!bodyRef.current) return;
       const pos = start + text.length;
@@ -358,7 +281,6 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
     });
   }, []);
 
-  // Image paste handler (mirrors index.html:3816-3838)
   const handlePaste = useCallback(
     async (ev: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const items = [...(ev.clipboardData?.items ?? [])];
@@ -370,7 +292,7 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
       ev.preventDefault();
       try {
         for (const file of images) {
-          setLog(`正在上传图片 ${file.name || ""}...`);
+          setLog({ tone: "info", text: `正在上传图片 ${file.name || ""}...` });
           const content_base64 = await fileToBase64(file);
           const res = await apiPost<WikiImageUploadResponse>(
             "/api/platform/wiki/images/upload",
@@ -385,9 +307,9 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
             `\n![${image.filename || "image"}](${image.url})\n`,
           );
         }
-        setLog(`已插入 ${images.length} 张图片`);
+        setLog({ tone: "info", text: `已插入 ${images.length} 张图片` });
       } catch (e) {
-        setLog("图片上传失败：" + (e instanceof Error ? e.message : String(e)));
+        setLog({ tone: "error", text: `图片上传失败：${errorMessage(e)}` });
       }
     },
     [insertAtCursor],
@@ -395,11 +317,11 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
 
   async function handleSave() {
     if (!title.trim()) {
-      setLog("标题不能为空");
+      setLog({ tone: "error", text: "标题不能为空" });
       return;
     }
     setSaving(true);
-    setLog("保存中...");
+    setLog({ tone: "info", text: "保存中..." });
     try {
       const res = await apiPost<WikiSaveResponse>("/api/platform/wiki/articles/save", {
         id: article?.id ?? "",
@@ -407,10 +329,10 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
         body_md: body,
         pinned,
       });
-      setLog("");
+      setLog(null);
       onSaved(res.article);
     } catch (e) {
-      setLog("保存失败：" + (e instanceof Error ? e.message : String(e)));
+      setLog({ tone: "error", text: `保存失败：${errorMessage(e)}` });
     } finally {
       setSaving(false);
     }
@@ -418,7 +340,6 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
 
   return (
     <div className="flex-col-fill">
-      {/* Editor toolbar */}
       <div className="wiki-editor-top">
         <div className="wiki-editor-titlebar">
           <label className="flex-1">
@@ -431,7 +352,7 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
               data-testid="wiki-title-input"
             />
           </label>
-          <label className="flex-row items-center gap-6 mb-3">
+          <label className="check mb-3">
             <input
               type="checkbox"
               checked={pinned}
@@ -444,7 +365,7 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
         <div className="flex-row gap-8 mb-3">
           <button
             className="btn primary"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={saving}
             data-testid="wiki-save-btn"
           >
@@ -455,11 +376,16 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
           </button>
         </div>
       </div>
-      <div className="small muted minh-18 mb-6">
-        {log}
-      </div>
+
+      {log?.tone === "error" ? (
+        <Notice tone="error" className="mb-8">{log.text}</Notice>
+      ) : log ? (
+        <div className="small muted minh-18 mb-6" role="status">{log.text}</div>
+      ) : (
+        <div className="minh-18 mb-6" />
+      )}
+
       <div className="wiki-editor-grid wiki-editor-grid2">
-        {/* Left: editor */}
         <label className="flex-col-min0">
           <span className="small muted mb-4">
             Markdown 编辑（支持粘贴图片）
@@ -474,22 +400,13 @@ function EditorPane({ article, onSaved, onCancel }: EditorPaneProps) {
             data-testid="wiki-body-textarea"
           />
         </label>
-        {/* Right: live preview */}
         <div className="wiki-editor-preview">
-          <span className="small muted mb-4">
-            预览
-          </span>
-          {/* <Markdown> is the sole sanitized-HTML sink. */}
+          <span className="small muted mb-4">预览</span>
           <div data-testid="wiki-preview">
             <Markdown value={body} className="md-view wiki-md-view" />
           </div>
         </div>
       </div>
-      {!isNew && (
-        <div className="small muted mt-6">
-          提示：在正文编辑框中粘贴图片可自动上传并插入 Markdown 链接。
-        </div>
-      )}
     </div>
   );
 }
@@ -503,12 +420,10 @@ export function WikiPage() {
   const queryClient = useQueryClient();
   const editable = canEditWiki(user ?? undefined);
 
-  // Local UI state (mode: list | view | edit | new)
   const [mode, setMode] = useState<"list" | "view" | "edit" | "new">("list");
   const [selectedId, setSelectedId] = useState<string>("");
   const [filter, setFilter] = useState<string>("");
 
-  // ── Article list query ────────────────────────────────────────────────────
   const {
     data: listData,
     isFetching: listFetching,
@@ -527,7 +442,6 @@ export function WikiPage() {
 
   const articles = listData?.articles ?? [];
 
-  // ── Single article query (only when viewing) ──────────────────────────────
   const {
     data: articleData,
     isFetching: articleFetching,
@@ -544,18 +458,15 @@ export function WikiPage() {
 
   const article = articleData?.article ?? null;
 
-  // ── Pin mutation ──────────────────────────────────────────────────────────
   const pinMutation = useMutation({
     mutationFn: (vars: { id: string; pinned: boolean }) =>
       apiPost<WikiPinResponse>("/api/platform/wiki/articles/pin", vars),
     onSuccess: (res) => {
-      // Update the article cache + invalidate list
       queryClient.setQueryData(queryKeys.wiki.article(user, res.article.id), { article: res.article });
       void queryClient.invalidateQueries({ queryKey: queryKeys.wiki.articles(user) });
     },
   });
 
-  // ── Delete mutation ───────────────────────────────────────────────────────
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
       apiPost("/api/platform/wiki/articles/delete", { id }),
@@ -565,8 +476,6 @@ export function WikiPage() {
       setSelectedId("");
     },
   });
-
-  // ── Handlers ──────────────────────────────────────────────────────────────
 
   function handleSelect(id: string) {
     setSelectedId(id);
@@ -605,7 +514,6 @@ export function WikiPage() {
   }
 
   function handleSaved(savedArticle: WikiArticle) {
-    // Update article cache, invalidate list, then navigate to view mode
     queryClient.setQueryData(queryKeys.wiki.article(user, savedArticle.id), {
       article: savedArticle,
     });
@@ -615,7 +523,6 @@ export function WikiPage() {
   }
 
   function handleCancelEdit() {
-    // Return to list if this was a new article; back to view otherwise
     if (mode === "new") {
       setMode("list");
     } else {
@@ -623,40 +530,35 @@ export function WikiPage() {
     }
   }
 
-  // ── Render ────────────────────────────────────────────────────────────────
-
   const isFetching = listFetching || articleFetching;
-
-  const editingArticle =
-    mode === "edit"
-      ? article  // edit existing
-      : null;    // new article
+  const editingArticle = mode === "edit" ? article : null;
 
   return (
     <section className="view active">
-      <div className="page-toolbar">
-        <h2>开发 WIKI</h2>
-        <span className="spacer" />
-        <RefreshBar
-          dataUpdatedAt={dataUpdatedAt}
-          isFetching={isFetching}
-          onRefresh={() => void refetchList()}
-        />
-      </div>
+      <PageHeader
+        title="开发 WIKI"
+        actions={
+          <RefreshBar
+            dataUpdatedAt={dataUpdatedAt}
+            isFetching={isFetching}
+            onRefresh={() => void refetchList()}
+          />
+        }
+      />
 
-      {/* Error banner */}
       {listError && (
-        <div className="error-banner pane-error">
-          加载失败：{listError instanceof Error ? listError.message : String(listError)}
-        </div>
+        <Notice tone="error">加载失败：{errorMessage(listError)}</Notice>
       )}
       {articleError && mode === "view" && (
-        <div className="error-banner pane-error">
-          文章加载失败：{articleError instanceof Error ? articleError.message : String(articleError)}
-        </div>
+        <Notice tone="error">文章加载失败：{errorMessage(articleError)}</Notice>
+      )}
+      {pinMutation.error && (
+        <Notice tone="error">置顶更新失败：{errorMessage(pinMutation.error)}</Notice>
+      )}
+      {deleteMutation.error && (
+        <Notice tone="error">删除失败：{errorMessage(deleteMutation.error)}</Notice>
       )}
 
-      {/* Content by mode */}
       {(mode === "list" || mode === "view") && (
         <>
           {mode === "list" && (
@@ -672,9 +574,7 @@ export function WikiPage() {
           {mode === "view" && (
             <>
               {articleFetching && !article && (
-                <div className="muted p-2r">
-                  加载中…
-                </div>
+                <EmptyState compact title="加载中…" />
               )}
               {article && (
                 <ArticleDetailPane

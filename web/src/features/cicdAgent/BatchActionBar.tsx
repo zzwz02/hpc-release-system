@@ -1,4 +1,5 @@
 import { FileSearch, RotateCcw, Trash2, X } from "lucide-react";
+import { Notice } from "../../components/Notice";
 import type {
   FailureBatchLifecycleResponse,
   FailureLifecycleAction,
@@ -86,12 +87,11 @@ export function BatchActionBar({
         )}
       </div>
       {isRm && batchResult && (
-        <div className="cicd-agent-batch-result" role="status">
-          <div className="section-head-row">
-            <span>
-              批量{({ trash: "移入回收站", restore: "恢复", purge: "彻底删除" })[batchResult.action]}：
-              成功 {batchResult.succeeded} 条，未完成 {batchResult.failed} 条
-            </span>
+        <Notice
+          tone={batchResult.failed > 0 ? "warn" : "ok"}
+          role="status"
+          className="cicd-agent-batch-result"
+          actions={
             <button
               type="button"
               className="btn sm"
@@ -101,6 +101,11 @@ export function BatchActionBar({
             >
               <X size={14} aria-hidden="true" />
             </button>
+          }
+        >
+          <div>
+            批量{({ trash: "移入回收站", restore: "恢复", purge: "彻底删除" })[batchResult.action]}：
+            成功 {batchResult.succeeded} 条，未完成 {batchResult.failed} 条
           </div>
           {batchResult.failed > 0 && (
             <ul>
@@ -113,7 +118,7 @@ export function BatchActionBar({
                 ))}
             </ul>
           )}
-        </div>
+        </Notice>
       )}
     </>
   );

@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, RefreshCw, ShieldX, Trash2, X } from "lucide-react";
 import { apiFetch, apiGet, apiPost } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import "./apiTokens.css";
 
 type ApiToken = {
@@ -51,7 +54,7 @@ export function ApiTokenDialog({ username, role, onClose }: { username: string; 
       const result = await apiPost<{ token: ApiToken & { token: string } }>(ENDPOINT, { name: name.trim() });
       setCreated(result.token);
       await client.invalidateQueries({ queryKey });
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "生成失败"); }
+    } catch (failure) { setError(errorMessage(failure, "生成失败")); }
     finally { setBusy(false); }
   }
 
@@ -62,7 +65,7 @@ export function ApiTokenDialog({ username, role, onClose }: { username: string; 
       await apiPost(`${ENDPOINT}/${token.id}/revoke`, {});
       if (created?.id === token.id) setCreated(null);
       await client.invalidateQueries({ queryKey });
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "撤销失败"); }
+    } catch (failure) { setError(errorMessage(failure, "撤销失败")); }
     finally { setBusy(false); }
   }
 
@@ -81,7 +84,7 @@ export function ApiTokenDialog({ username, role, onClose }: { username: string; 
     try {
       await apiFetch(`${ENDPOINT}/${token.id}`, { method: "DELETE" });
       await client.invalidateQueries({ queryKey });
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "删除失败"); }
+    } catch (failure) { setError(errorMessage(failure, "删除失败")); }
     finally { setBusy(false); }
   }
 
@@ -102,10 +105,10 @@ export function ApiTokenDialog({ username, role, onClose }: { username: string; 
         <button className="btn ghost sm icon" type="button" aria-label="关闭 Token 管理" title="关闭" disabled={busy} onClick={() => void close()}><X size={18} /></button>
       </div>
       <div className="dialog-body">
-        {query.isPending && <p role="status">加载中...</p>}
-        {(error || query.error) && <p className="action-err" role="alert">{error || query.error?.message}</p>}
+        {query.isPending && <p role="status" className="muted small m-0">加载中...</p>}
+        {(error || query.error) && <Notice tone="error" className="mb-0">{error || errorMessage(query.error)}</Notice>}
         {query.data && <>
-          {!query.data.ci_allowed && <p className="muted">当前账号角色未开放 CI 自动化接口。</p>}
+          {!query.data.ci_allowed && <Notice tone="info" role="status" className="mb-0">当前账号角色未开放 CI 自动化接口。</Notice>}
           {created ? <section className="account-token-secret" aria-label="新生成的 Token">
             <strong>完整 Token 仅显示本次，请妥善保存</strong>
             <textarea ref={secretField} aria-label="完整 API Token" value={created.token} readOnly rows={2} spellCheck={false} />
@@ -118,11 +121,11 @@ export function ApiTokenDialog({ username, role, onClose }: { username: string; 
             <button className="btn primary" type="submit" disabled={busy || !name.trim() || activeCount >= 5}><Plus size={15} />{busy ? "处理中..." : "生成 Token"}</button>
           </form>}
           <div className="account-token-list-heading"><strong>有效 {activeCount} / 5</strong><span className="muted small">长期有效，撤销后失效</span></div>
-          {!tokens.length && <p className="muted">暂无 Token</p>}
+          {!tokens.length && <EmptyState compact title="暂无 Token" />}
           <div className="account-token-list">
             {tokens.map(token => <article key={token.id} className={`account-token-row${token.revoked_at ? " revoked" : ""}`}>
-              <div className="account-token-summary"><strong>{token.name}</strong><code>{token.token_hint}</code><span className="small">{token.revoked_at ? "已撤销" : "有效"}</span></div>
-              <div className="account-token-dates small muted">
+              <div className="account-token-summary"><strong>{token.name}</strong><code>{token.token_hint}</code><span className={`pill ${token.revoked_at ? "neutral" : "ok"}`}>{token.revoked_at ? "已撤销" : "有效"}</span></div>
+              <div className="account-token-dates small muted num">
                 <span>创建：{token.created_at}</span>
                 <span>最近使用：{token.last_used_at || "尚未使用"}{token.last_operation ? ` · ${OPERATIONS[token.last_operation] || token.last_operation}` : ""}</span>
               </div>

@@ -3,28 +3,27 @@
  *
  * Roles: RM / Owner / QA / Guest.
  *
- * Data: GET /api/state (optionally ?release_id=).  RefreshBar shows the
+ * Data: GET /api/state (optionally ?release_id=). RefreshBar shows the
  * content-fetch time from the TanStack Query dataUpdatedAt — NOT page-load time.
- *
- * Sections:
- *   1. Stats row — App counts, signups of the selected cycle, pending scope
- *      requests, QA breakdown (not_checked / qa_passed / has_issues / cannot_release).
- *   2. Components of the selected cycle — component/version/note rows.
- *   3. App status grid — owner-scoped for Owner role, full list for others.
  */
 
 import React, { useState } from "react";
 import "./dashboard.css";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { RefreshBar } from "../../components/RefreshBar";
 import { ReleaseDeadlines } from "../../components/ReleaseDeadlines";
-import { apiGet } from "../../api/http";
+import { ReleaseSelector } from "../../components/ReleaseSelector";
+import { fetchState } from "../../api/state";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
 import { isOwner } from "../../lib/roles";
-import { displayName } from "../../lib/identity";
+import { displayName, initials } from "../../lib/identity";
+import { errorMessage } from "../../lib/errorMessage";
 import { normalizeDocTarget } from "../../lib/domainMetadata";
 import {
   APP_STATUS_FILTER_OPTIONS,
@@ -37,26 +36,12 @@ import {
 } from "../appWorkbench/helpers";
 import { CicdStatusPill, EntryPill, QaPill } from "../appWorkbench/pills";
 import type { App } from "../appWorkbench/types";
-import type { Entry, ReleaseDetail, ReleaseSummary } from "../init/types";
+import type { Entry, ReleaseDetail } from "../init/types";
 import type { StatePayload } from "../../types/state";
-
-// ---------------------------------------------------------------------------
-// Query key + fetcher
-// ---------------------------------------------------------------------------
-
-async function fetchState(releaseId?: string): Promise<StatePayload> {
-  const qs = releaseId ? `?release_id=${encodeURIComponent(releaseId)}` : "";
-  return apiGet<StatePayload>(`/api/state${qs}`);
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function initials(name: string): string {
-  const s = String(name || "").replace(/[^a-zA-Z0-9一-龥]/g, "");
-  return (s.slice(0, 2) || "··").toUpperCase();
-}
 
 interface Row {
   app: App;
@@ -136,30 +121,34 @@ function ComponentsPanel({ release }: { release: ReleaseDetail | null }) {
         {release && <span className="count">{release.name}</span>}
       </div>
       <div className="panel-body p-0">
-        <div className="table">
-          <table>
-            <thead><tr><th>组件</th><th>版本</th><th>说明</th></tr></thead>
-            <tbody>
-              {(release?.environment ?? []).map((row, index) => (
-                <tr key={row.id ?? index}>
-                  <td>{row.component}</td><td>{row.version || "未设置"}</td><td>{row.note || "—"}</td>
-                </tr>
-              ))}
-              {!release?.environment.length && (
-                <tr><td colSpan={3} className="muted p-14">
-                  {release ? "RM 尚未填写该版本的组件信息。" : "还没有版本，等待 RM 新建版本。"}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {!release?.environment.length ? (
+          <EmptyState
+            compact
+            title={release ? "RM 尚未填写该版本的组件信息。" : "还没有版本，等待 RM 新建版本。"}
+          />
+        ) : (
+          <div className="table-wrap dashboard-components-wrap">
+            <table>
+              <thead><tr><th>组件</th><th>版本</th><th>说明</th></tr></thead>
+              <tbody>
+                {release.environment.map((row, index) => (
+                  <tr key={row.id ?? index}>
+                    <td className="fw-600">{row.component}</td>
+                    <td className="num">{row.version || "未设置"}</td>
+                    <td className="muted">{row.note || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Owner app grid (index.html:1940-1981)
+// Owner app grid
 // ---------------------------------------------------------------------------
 
 interface OwnerGridProps {
@@ -180,7 +169,7 @@ function OwnerGrid({ payload, userIsOwner, username, onJumpToApp }: OwnerGridPro
 
   return (
     <div id="dashboardOwnerPanel" className="panel">
-      <div className="panel-head">
+      <div className="panel-head dashboard-owner-head">
         <h2 id="dashboardOwnerTitle">{title}</h2>
         <span className="count" id="dashboardOwnerCount">共 {gridRows.length} 个</span>
         <select className="select sm select-inline" aria-label="App 状态筛选" value={statusFilter}
@@ -190,75 +179,60 @@ function OwnerGrid({ payload, userIsOwner, username, onJumpToApp }: OwnerGridPro
           ))}
         </select>
         <span className="flex-1" />
-        <span className="muted small">点击行 → App 工作台查看 / 报名</span>
+        <span className="muted small">点击行跳转工作台</span>
       </div>
       <div className="panel-body p-0">
         <div id="dashboardOwnerGrid">
           {gridRows.length === 0 ? (
-            <p className="muted small p-14">{userIsOwner ? "没有符合条件的、归属于你的 app。" : "没有符合条件的 app。"}</p>
+            <EmptyState
+              compact
+              title={userIsOwner ? "没有符合条件的、归属于你的 app。" : "没有符合条件的 app。"}
+            />
           ) : (
-            <table className="app-overview-table" data-testid="dashboard-app-table">
-              <thead>
-                <tr>
-                  <th>App 名称</th>
-                  <th>类型</th>
-                  {!userIsOwner && <th>Owner</th>}
-                  <th>CICD</th>
-                  <th>本期</th>
-                  <th>QA</th>
-                  <th>正式版</th>
-                  <th className="w-40" aria-label="跳转" />
-                </tr>
-              </thead>
-              <tbody>
-                {gridRows.map(({ app, entry }) => {
-                  const active = entry?.status === "active" ? entry : null;
-                  return (
-                    <tr key={app.id} onClick={() => onJumpToApp(app.id)} title="在 App 工作台中打开"
-                      data-testid={`dashboard-app-row-${app.id}`}>
-                      <td>
-                        <span className="row2 gap-8 nowrap-flex">
-                          <span className="app-ico">{initials(displayName(app))}</span>
-                          <span className="ov-name">{displayName(app)}</span>
-                          {active?.target_version && <span className="ver-tag">{versionTag(active.target_version)}</span>}
-                        </span>
-                      </td>
-                      <td className="muted">{app.type || "—"}</td>
-                      {!userIsOwner && <td className="muted">{usersLabel(app.owners, displayNames)}</td>}
-                      <td><CicdStatusPill app={app} /></td>
-                      <td><EntryPill entry={entry} /></td>
-                      <td>{active ? <QaPill status={active.qa_status} /> : <span className="muted">—</span>}</td>
-                      <td className="muted">{app.official ? `${app.official.version}（${app.official.release_name}）` : "—"}</td>
-                      <td className="ov-jump ta-c">›</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="table-wrap dashboard-owner-wrap">
+              <table className="app-overview-table" data-testid="dashboard-app-table">
+                <thead>
+                  <tr>
+                    <th>App 名称</th>
+                    <th>类型</th>
+                    {!userIsOwner && <th>Owner</th>}
+                    <th>CICD</th>
+                    <th>本期</th>
+                    <th>QA</th>
+                    <th>正式版</th>
+                    <th className="w-40" aria-label="跳转" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {gridRows.map(({ app, entry }) => {
+                    const active = entry?.status === "active" ? entry : null;
+                    return (
+                      <tr key={app.id} onClick={() => onJumpToApp(app.id)} title="在 App 工作台中打开"
+                        data-testid={`dashboard-app-row-${app.id}`}>
+                        <td>
+                          <span className="row2 gap-8 nowrap-flex">
+                            <span className="app-ico">{initials(displayName(app))}</span>
+                            <span className="ov-name">{displayName(app)}</span>
+                            {active?.target_version && <span className="ver-tag">{versionTag(active.target_version)}</span>}
+                          </span>
+                        </td>
+                        <td className="muted">{app.type || "—"}</td>
+                        {!userIsOwner && <td className="muted">{usersLabel(app.owners, displayNames)}</td>}
+                        <td><CicdStatusPill app={app} /></td>
+                        <td><EntryPill entry={entry} /></td>
+                        <td>{active ? <QaPill status={active.qa_status} /> : <span className="muted">—</span>}</td>
+                        <td className="muted num">{app.official ? `${app.official.version}（${app.official.release_name}）` : "—"}</td>
+                        <td className="ov-jump ta-c">›</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Release selector
-// ---------------------------------------------------------------------------
-
-interface ReleaseSelectorProps {
-  releases: ReleaseSummary[];
-  selectedId: string | null;
-  onChange: (id: string) => void;
-}
-
-function ReleaseSelector({ releases, selectedId, onChange }: ReleaseSelectorProps) {
-  if (!releases.length) return <span className="muted small">暂无版本</span>;
-  return (
-    <select className="input select-inline" value={selectedId ?? ""} onChange={(e) => onChange(e.target.value)}
-      aria-label="选择版本">
-      {releases.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-    </select>
   );
 }
 
@@ -323,32 +297,36 @@ export function DashboardPage() {
 
   return (
     <section className="view active">
-      <div className="page-toolbar">
-        <h2>总览</h2>
-        {data && (
-          <ReleaseSelector
-            releases={data.releases ?? []}
-            selectedId={selectedReleaseId ?? data.release?.id ?? null}
-            onChange={handleReleaseChange}
+      <PageHeader
+        title="总览"
+        meta={data ? (
+          <>
+            <ReleaseSelector
+              releases={data.releases ?? []}
+              value={selectedReleaseId ?? data.release?.id ?? ""}
+              onChange={handleReleaseChange}
+              ariaLabel="选择版本"
+            />
+            <ReleaseDeadlines release={data.release} />
+          </>
+        ) : undefined}
+        actions={(
+          <RefreshBar
+            dataUpdatedAt={dataUpdatedAt}
+            onRefresh={handleRefresh}
+            isFetching={isFetching}
           />
         )}
-        <ReleaseDeadlines release={data?.release} />
-        <span className="spacer" />
-        <RefreshBar
-          dataUpdatedAt={dataUpdatedAt}
-          onRefresh={handleRefresh}
-          isFetching={isFetching}
-        />
-      </div>
+      />
 
       {error && (
-        <div className="lerr p-12-16">
-          加载失败：{error instanceof Error ? error.message : String(error)}
-        </div>
+        <Notice tone="error">
+          加载失败：{errorMessage(error)}
+        </Notice>
       )}
 
       {!data && isFetching && (
-        <div className="muted p-1r">加载中…</div>
+        <EmptyState compact title="加载中…" />
       )}
 
       {data && (

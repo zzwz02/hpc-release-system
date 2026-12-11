@@ -1,27 +1,26 @@
 /**
- * AdminPage — 系统管理 tab (index.html:795-847, 2017+, 5044-5065, renderMembers).
+ * AdminPage — 系统管理 tab.
  *
  * Roles: Admin only (enforced by RequireRole in AppRouter).
  *
  * Two sub-panels:
- *   1. 数据库管理
- *      - 清空数据库: confirm text "CLEAR_DATABASE" + admin password → POST /api/platform/admin/clear-db
- *      - 删除单个 App: table from GET /api/state apps + POST /api/apps/delete (prompt)
- *   2. 成员管理
- *      - GET /api/platform/admin/users → table with role dropdowns
- *      - POST /api/platform/admin/users/set-role per row
- *
- * Data for the app-delete table comes from the shared state (GET /api/state).
- * Members are loaded separately on-demand.
+ *   1. 数据库管理 — 清空数据库 / 删除单个 App
+ *   2. 成员管理   — 查看与调整用户角色
  */
 
 import { useState } from "react";
+import "./admin.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { RefreshBar } from "../../components/RefreshBar";
 import { apiGet, apiPost } from "../../api/http";
+import { fetchState } from "../../api/state";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
+import { errorMessage } from "../../lib/errorMessage";
 import { displayName } from "../../lib/identity";
 import { formatGerritUrl } from "../../lib/git";
 import { toast } from "../../lib/toast";
@@ -37,23 +36,12 @@ import type { StatePayload } from "../../types/state";
 import { ALL_ROLES } from "../../lib/accessControl";
 
 // ---------------------------------------------------------------------------
-// Query keys + fetchers
+// Fetchers & constants
 // ---------------------------------------------------------------------------
-
-async function fetchState(releaseId?: string): Promise<StatePayload> {
-  const qs = releaseId
-    ? `?release_id=${encodeURIComponent(releaseId)}`
-    : "";
-  return apiGet<StatePayload>(`/api/state${qs}`);
-}
 
 async function fetchUsers(): Promise<AdminUsersResponse> {
   return apiGet<AdminUsersResponse>("/api/platform/admin/users");
 }
-
-// ---------------------------------------------------------------------------
-// Role constants (mirrors index.html:5162)
-// ---------------------------------------------------------------------------
 
 const ROLE_SOURCE_LABEL: Record<string, string> = {
   local: "内建账号",
@@ -64,10 +52,18 @@ const ROLE_PILL_CLASS: Record<string, string> = {
   RM: "accent",
   Admin: "bad",
   QA: "warn",
-  Guest: "",
-  SPD: "",
-  Owner: "",
+  Guest: "neutral",
+  SPD: "neutral",
+  Owner: "neutral",
 };
+
+const ROLE_DESCRIPTIONS: Array<{ role: string; label: string }> = [
+  { role: "RM", label: "发布管理" },
+  { role: "Owner", label: "App 负责人" },
+  { role: "QA", label: "质量测试" },
+  { role: "Admin", label: "系统管理" },
+  { role: "SPD", label: "交付执行" },
+];
 
 // ---------------------------------------------------------------------------
 // Sub-panel: database management
@@ -110,7 +106,7 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
       setClearConfirm("");
       onStateRefresh();
     } catch (e) {
-      toast.error("清空失败：" + (e instanceof Error ? e.message : String(e)));
+      toast.error("清空失败：" + errorMessage(e));
       setLog("");
     } finally {
       setClearing(false);
@@ -141,36 +137,34 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
       setLog(`已删除 ${appId}，操作完成`);
       onStateRefresh();
     } catch (e) {
-      setLog(
-        "删除失败：" + (e instanceof Error ? e.message : String(e)),
-      );
+      setLog("删除失败：" + errorMessage(e));
     } finally {
       setDeletingId(null);
     }
   }
 
   return (
-    <>
+    <div className="admin-stack">
       {/* Clear database */}
-      <div className="panel mb-18">
-        <div className="panel-head">
+      <div className="panel">
+        <div className="panel-head admin-panel-head">
           <h2>清空数据库</h2>
+          <span className="pill bad">高危操作</span>
         </div>
         <div className="panel-body">
-          <p className="hint mt-0">
-            清空数据库会先备份当前 SQLite 文件，然后删除 app、release、snapshot、artifact
-            和审计数据；默认账号会保留。需重新输入 admin 密码确认。
-          </p>
-          <div className="row mt-11 flex-row gap-8 wrap">
+          <Notice tone="warn" className="mb-12">
+            清空前会自动备份当前 SQLite 文件，随后删除 app、release、snapshot、artifact 与审计数据（保留默认账号）。
+          </Notice>
+          <div className="admin-clear-form">
             <input
-              className="input minw-230"
+              className="input"
               placeholder="输入：CLEAR_DATABASE"
               value={clearConfirm}
               onChange={(e) => setClearConfirm(e.target.value)}
               data-testid="clear-confirm-input"
             />
             <input
-              className="input minw-230"
+              className="input"
               type="password"
               placeholder="再次输入 admin 密码"
               autoComplete="current-password"
@@ -188,7 +182,7 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
             </button>
           </div>
           {log && (
-            <div className="log" data-testid="admin-log">
+            <div className="log mt-12" data-testid="admin-log">
               {log}
             </div>
           )}
@@ -197,21 +191,22 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
 
       {/* Delete single app */}
       <div className="panel">
-        <div className="panel-head">
+        <div className="panel-head admin-panel-head">
           <h2>删除单个 App</h2>
+          <span className="count">{apps.length}</span>
         </div>
         <div className="panel-body">
-          <p className="hint mt-0">
-            删除前会自动备份数据库；已最终锁定的 release 中的 app 不允许删除。
+          <p className="hint mt-0 mb-12">
+            删除前自动备份数据库；已最终锁定 release 中的 App 不可删除。
           </p>
-          <div className="table mt-12">
+          <div className="table-wrap">
             <table data-testid="admin-app-table">
               <thead>
                 <tr>
                   <th>App</th>
                   <th>Owner</th>
                   <th>Gerrit</th>
-                  <th>操作</th>
+                  <th className="ta-r">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -222,17 +217,17 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
                     return (
                       <tr key={app.id}>
                         <td>
-                          <b>{name}</b>
-                          <div className="small muted">{app.id}</div>
+                          <span className="fw-600">{name}</span>
+                          <div className="small muted mono">{app.id}</div>
                         </td>
-                        <td>{owners.join(", ")}</td>
-                        <td>
+                        <td>{owners.join(", ") || "—"}</td>
+                        <td className="cell-wrap">
                           {formatGerritUrl(app.git_url)}
                           <div className="small muted">
                             {app.git_branch || ""}
                           </div>
                         </td>
-                        <td>
+                        <td className="ta-r">
                           <button
                             className="btn danger sm"
                             onClick={() => handleDeleteApp(app.id)}
@@ -247,8 +242,8 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={4} className="muted">
-                      无数据
+                    <td colSpan={4}>
+                      <EmptyState compact title="无数据" />
                     </td>
                   </tr>
                 )}
@@ -257,7 +252,7 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -267,15 +262,11 @@ function DbPanel({ payload, onStateRefresh }: DbPanelProps) {
 
 interface MemberPanelProps {
   users: AdminUser[];
-  isFetching: boolean;
-  dataUpdatedAt: number;
   onRefresh: () => void;
 }
 
 function MemberPanel({
   users,
-  isFetching,
-  dataUpdatedAt,
   onRefresh,
 }: MemberPanelProps) {
   // Local role overrides keyed by username (before save)
@@ -303,9 +294,7 @@ function MemberPanel({
       });
       onRefresh();
     } catch (e) {
-      toast.error(
-        "保存失败：" + (e instanceof Error ? e.message : String(e)),
-      );
+      toast.error("保存失败：" + errorMessage(e));
     } finally {
       setSavingUser(null);
     }
@@ -313,22 +302,21 @@ function MemberPanel({
 
   return (
     <div className="panel">
-      <div className="panel-head">
+      <div className="panel-head admin-panel-head">
         <h2>成员管理</h2>
-        <RefreshBar
-          dataUpdatedAt={dataUpdatedAt}
-          isFetching={isFetching}
-          onRefresh={onRefresh}
-        />
+        <span className="count">{users.length}</span>
       </div>
       <div className="panel-body">
-        <p className="hint mt-0">
-          列出所有内建账号与已通过域账号登录过的用户，可在此调整角色。
-          角色说明：<b>RM</b> — 发布管理；<b>Owner</b> — App 负责人；
-          <b>QA</b> — 质量测试；<b>Admin</b> — 系统管理；
-          <b>SPD</b> — 交付执行。
-        </p>
-        <div className="table mt-12">
+        <div className="admin-role-legend">
+          <span>角色：</span>
+          {ROLE_DESCRIPTIONS.map(({ role, label }) => (
+            <span key={role} className="admin-role-legend-item">
+              <span className={`pill ${ROLE_PILL_CLASS[role] ?? "neutral"}`}>{role}</span>
+              <span>{label}</span>
+            </span>
+          ))}
+        </div>
+        <div className="table-wrap">
           <table data-testid="members-table">
             <thead>
               <tr>
@@ -343,19 +331,19 @@ function MemberPanel({
               {users.length > 0 ? (
                 users.map((u) => {
                   const currentRole = roleOverrides[u.username] ?? u.role;
-                  const pillCls = ROLE_PILL_CLASS[u.role] ?? "";
+                  const pillCls = ROLE_PILL_CLASS[u.role] ?? "neutral";
                   return (
                     <tr key={u.username}>
                       <td>
-                        <b>
+                        <span className="fw-600">
                           {u.display_name
                             ? `${u.display_name} (${u.username})`
                             : u.username}
-                        </b>
+                        </span>
                       </td>
                       <td>
                         <span
-                          className={`pill${u.auth_source === "ldap" ? " accent" : ""}`}
+                          className={`pill ${u.auth_source === "ldap" ? "accent" : "neutral"}`}
                         >
                           {ROLE_SOURCE_LABEL[u.auth_source] ?? u.auth_source}
                         </span>
@@ -383,29 +371,29 @@ function MemberPanel({
                         </select>
                       </td>
                       <td>
-                        <button
-                          className="btn sm primary"
-                          onClick={() => handleSaveRole(u.username)}
-                          disabled={savingUser === u.username}
-                          data-testid={`save-role-${u.username}`}
-                        >
-                          保存
-                        </button>
-                        {saveLog[u.username] && (
-                          <span
-                            className="small muted ml-8"
+                        <div className="row2">
+                          <button
+                            className="btn sm primary"
+                            onClick={() => handleSaveRole(u.username)}
+                            disabled={savingUser === u.username}
+                            data-testid={`save-role-${u.username}`}
                           >
-                            {saveLog[u.username]}
-                          </span>
-                        )}
+                            保存
+                          </button>
+                          {saveLog[u.username] && (
+                            <span className="small muted">
+                              {saveLog[u.username]}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan={5} className="muted">
-                    无数据
+                  <td colSpan={5}>
+                    <EmptyState compact title="无数据" />
                   </td>
                 </tr>
               )}
@@ -469,20 +457,21 @@ export function AdminPage() {
 
   return (
     <section className="view active">
-      <div className="page-toolbar">
-        <h2>系统管理</h2>
-        <span className="spacer" />
-        <RefreshBar
-          dataUpdatedAt={
-            activePane === "members" ? usersUpdatedAt : stateUpdatedAt
-          }
-          isFetching={activePane === "members" ? usersFetching : stateFetching}
-          onRefresh={() => {
-            if (activePane === "members") void refetchUsers();
-            else void refetchState();
-          }}
-        />
-      </div>
+      <PageHeader
+        title="系统管理"
+        actions={(
+          <RefreshBar
+            dataUpdatedAt={
+              activePane === "members" ? usersUpdatedAt : stateUpdatedAt
+            }
+            isFetching={activePane === "members" ? usersFetching : stateFetching}
+            onRefresh={() => {
+              if (activePane === "members") void refetchUsers();
+              else void refetchState();
+            }}
+          />
+        )}
+      />
 
       {/* Sub-tabs */}
       <div className="subtabs">
@@ -504,14 +493,14 @@ export function AdminPage() {
 
       {/* Error banners */}
       {stateError && activePane === "db" && (
-        <div className="pane-error">
-          加载失败：{stateError instanceof Error ? stateError.message : String(stateError)}
-        </div>
+        <Notice tone="error">
+          加载失败：{errorMessage(stateError)}
+        </Notice>
       )}
       {usersError && activePane === "members" && (
-        <div className="pane-error">
-          加载成员失败：{usersError instanceof Error ? usersError.message : String(usersError)}
-        </div>
+        <Notice tone="error">
+          加载成员失败：{errorMessage(usersError)}
+        </Notice>
       )}
 
       {/* Panes */}
@@ -527,8 +516,6 @@ export function AdminPage() {
       {activePane === "members" && (
         <MemberPanel
           users={users}
-          isFetching={usersFetching}
-          dataUpdatedAt={usersUpdatedAt}
           onRefresh={() => void refetchUsers()}
         />
       )}

@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download, FileText, MessageSquare, Paperclip, X } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { downloadTestImport, importTestCase, prepareTestImport, type CaseDraft, type CaseImport } from "./jiraTestingApi";
-
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function TestingImport({ conversation, ready, close }: {
   conversation: string; ready: (draft: CaseDraft) => void; close: () => void;
@@ -15,7 +15,7 @@ export function TestingImport({ conversation, ready, close }: {
     queryFn: () => importTestCase(conversation), retry: false, staleTime: 0, refetchOnMount: "always" });
   return <>
     {source.isPending && <p role="status">正在读取评论和文件列表…</p>}
-    {source.isError && <div role="alert" className="jira-agent-warning">{errorText(source.error)} <button className="btn sm" onClick={() => void source.refetch()}>重试</button> <button className="btn sm" onClick={close}>取消</button></div>}
+    {source.isError && <Notice tone="error" actions={<><button className="btn sm" onClick={() => void source.refetch()}>重试</button><button className="btn sm" onClick={close}>取消</button></>}>{errorMessage(source.error)}</Notice>}
     {source.data && <Selection key={source.data.snapshot} source={source.data} conversation={conversation} ready={ready} close={close} />}
   </>;
 }
@@ -41,7 +41,7 @@ function Selection({ source, conversation, ready, close }: {
       const draft = await prepareTestImport(conversation, { snapshot: source.snapshot,
         comments: source.comments.filter((item) => comments.includes(item.id)).map((item) => ({ id: item.id, body: edits[item.id] ?? item.body })), file_ids: files });
       ready(draft);
-    } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
+    } catch (failure) { setError(errorMessage(failure)); } finally { setBusy(false); }
   }
   async function download(file: CaseImport["files"][number]) {
     setDownloads((previous) => [...previous, file.id]); setError("");
@@ -51,10 +51,10 @@ function Selection({ source, conversation, ready, close }: {
       const link = document.createElement("a"); link.href = url; link.download = file.name;
       document.body.appendChild(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (failure) { setError(errorText(failure)); }
+    } catch (failure) { setError(errorMessage(failure)); }
     finally { setDownloads((previous) => previous.filter((id) => id !== file.id)); }
   }
-  const feedback = error ? <p role="alert" className="jira-agent-warning">{error}</p> : busy ? <p role="status" className="muted">正在整理选中的材料…</p> : null;
+  const feedback = error ? <Notice tone="error" className="mb-8">{error}</Notice> : busy ? <p role="status" className="muted">正在整理选中的材料…</p> : null;
   if (empty) return null;
   return <>
     <ImportDialog title="选择评论" icon={<MessageSquare size={20} />} open={step === "comments"} busy={busy} close={close}

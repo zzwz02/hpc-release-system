@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { EmptyState } from "../../components/EmptyState";
 import { FlatCommandTable, type CommandRow } from "../../components/FlatCommandTable";
+import { Notice } from "../../components/Notice";
 import { QaChipLegend } from "./QaChipLegend";
 import { qaTestCommandsTableMetadata } from "../../lib/domainMetadata";
+import { errorMessage } from "../../lib/errorMessage";
 
 interface TestCommandsResponse {
   hpc_version: string;
@@ -50,15 +53,17 @@ export function QaTestCommandsPane({ releaseId }: { releaseId: string }) {
       })}`);
       if (id === request.value) setResult(data);
     } catch (e) {
-      if (id === request.value) setError(e instanceof Error ? e.message : String(e));
+      if (id === request.value) setError(errorMessage(e));
     } finally {
       if (id === request.value) setBusy(false);
     }
   }
 
   return <div className="panel qa-test-commands">
-    <div className="panel-body">
+    <div className="panel-head">
       <h2>测试命令</h2>
+    </div>
+    <div className="panel-body">
       <form className="row qa-test-command-query" onSubmit={e => { e.preventDefault(); void query(); }}>
         <button className="btn primary" type="submit" disabled={busy || !releaseId}>
           {busy ? "查询中…" : "查询测试命令"}
@@ -69,14 +74,13 @@ export function QaTestCommandsPane({ releaseId }: { releaseId: string }) {
             : result.rows.length ? "未找到可用镜像，已显示占位符命令" : "当前发布周期没有测试命令"
           : `实际 hpc_version：${result.hpc_version}`}</span>}
       </form>
-      <p className="hint">仅查询 MACA 镜像。latest 为每个 App／构建分别选择当前发布周期内最新的 HPC 版本，按版本数字比较。无可用镜像时保留完整测试命令，镜像 tag 中的 HPC 版本使用 {"<hpc_version>"} 占位符。</p>
-      <p className="hint">导出 CSV 与当前表格的列和 GPU 合并结果一致。</p>
-      <QaChipLegend className="hint" />
-      {!releaseId && <p className="muted">请选择发布周期。</p>}
-      {busy && <p role="status">正在读取 Harbor 镜像及 Gerrit 历史配置…</p>}
-      {error && <p className="lerr" role="alert">{error}</p>}
-      {!!result?.errors.length && <div role="alert" className="lerr">以下镜像无法生成命令：{result.errors.map(item =>
-        <p className="small break" key={item.image}>{item.image}：{item.error}</p>)}</div>}
+      <p className="hint mb-4">仅查询 MACA 镜像（按 App／构建取周期内最新 HPC 版本）；无可用镜像时以 {"<hpc_version>"} 占位，导出 CSV 与当前合并结果一致。</p>
+      <QaChipLegend className="hint mb-0" />
+      {!releaseId && <EmptyState compact title="请选择发布周期。" />}
+      {busy && <p className="muted small mt-8 mb-0" role="status">正在读取 Harbor 镜像及 Gerrit 历史配置…</p>}
+      {error && <Notice tone="error" className="mt-8">{error}</Notice>}
+      {!!result?.errors.length && <Notice tone="error" title="以下镜像无法生成命令" className="mt-8">{result.errors.map(item =>
+        <p className="small break m-0 mt-4" key={item.image}>{item.image}：{item.error}</p>)}</Notice>}
     </div>
     {result && <FlatCommandTable columns={result.columns} rows={result.rows}
       hiddenColumns={qaTestCommandsTableMetadata.hidden_columns} groupRows={groupCommandGpus}

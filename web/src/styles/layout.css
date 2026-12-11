@@ -3,16 +3,17 @@
   position: sticky; top: 0; z-index: 20; flex-shrink: 0;
   display: flex; align-items: center; gap: 14px;
   height: var(--topbar-h); padding: 0 22px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border-2);
+  box-shadow: 0 1px 2px rgba(22, 31, 51, .03);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 15px; letter-spacing: -.02em; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: -.02em; color: var(--text); }
 .logo {
   display: grid; place-items: center;
-  width: 30px; height: 30px; border-radius: 7px;
-  color: #fff; font-size: 11px; font-weight: 900; letter-spacing: .5px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #4f46e5 100%);
-  box-shadow: 0 2px 6px rgba(37,99,235,.3);
+  width: 30px; height: 30px; border-radius: var(--r);
+  color: var(--brand-ink); font-size: 11px; font-weight: 900; letter-spacing: .5px;
+  background: var(--brand-gradient);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, .28);
 }
 .spacer { flex: 1; }
 .sessionbox { display: flex; align-items: center; gap: 10px; }
@@ -20,13 +21,13 @@
   display: flex; align-items: center; gap: 8px;
   padding: 4px 12px 4px 4px;
   border: 1px solid var(--border-2); border-radius: var(--r-pill);
-  background: var(--surface);
-  font-size: 12.5px; font-weight: 600;
+  background: var(--surface-2);
+  font-size: 12.5px; font-weight: 600; color: var(--text);
 }
 .avatar {
   width: 25px; height: 25px; border-radius: 50%;
-  display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff;
-  background: linear-gradient(135deg, #3b82f6, #4f46e5);
+  display: grid; place-items: center; font-size: 11px; font-weight: 800; color: var(--brand-ink);
+  background: var(--brand-gradient);
 }
 
 /* ============================ tabs ============================ */
@@ -34,23 +35,24 @@
   position: sticky; top: var(--topbar-h); z-index: 15; flex-shrink: 0;
   display: flex; gap: 2px; flex-wrap: wrap;
   padding: 0 16px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border-2);
 }
 .tab {
   position: relative;
-  padding: 10px 16px 11px; margin-bottom: -1px;
+  padding: 10px 15px 11px; margin-bottom: -1px;
   border: 0; background: none; cursor: pointer;
   font: inherit; font-size: 14px; font-weight: 600; color: var(--muted);
   border-bottom: 2px solid transparent; text-decoration: none;
-  transition: color .14s, background .14s;
+  white-space: nowrap;
+  transition: color .14s, background .14s, border-color .14s;
 }
 .tab:hover { color: var(--text); background: var(--surface-2); text-decoration: none; }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
 .cicd-badge, .badge-dot {
   display: inline-block; min-width: 7px; height: 7px; margin-left: 5px;
-  border-radius: 999px; background: var(--bad-fg); vertical-align: middle;
-  box-shadow: 0 0 0 3px rgba(193,53,42,.16);
+  border-radius: var(--r-pill); background: var(--bad-fg); vertical-align: middle;
+  box-shadow: 0 0 0 3px rgba(193, 53, 42, .16);
 }
 
 /* ============================ page / layout ============================ */
@@ -70,17 +72,31 @@
 }
 
 .page-toolbar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap;
   margin-bottom: 14px;
 }
-.page-toolbar h2 { font-size: 18px; }
+.page-toolbar h1, .page-toolbar h2 {
+  margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35;
+}
 .page-toolbar .spacer { flex: 1; }
+.page-toolbar-title-group {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.page-toolbar-subtitle {
+  margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4;
+}
+.page-toolbar-meta {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.page-toolbar-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto;
+}
 .view--split > .page-toolbar { flex-shrink: 0; margin-bottom: 12px; }
 
 /* Compact release deadlines share the page toolbar with release actions. */
 .release-deadlines {
   display: flex; align-items: center; gap: 10px;
-  max-width: 100%; margin-left: 8px; font-size: 12px;
+  max-width: 100%; margin-left: 6px; font-size: 12px;
 }
 .release-deadlines > .muted { white-space: nowrap; }
 .release-deadlines dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
@@ -103,14 +119,15 @@
 .subtab, .cicd-subtab {
   padding: 6px 14px; border: 0; background: transparent; cursor: pointer;
   font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-2);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-sm); white-space: nowrap;
+  transition: color .12s, background .12s, box-shadow .12s;
 }
 .subtab:hover, .cicd-subtab:hover { color: var(--text); }
 .subtab.active, .cicd-subtab.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
 /* Second-level row under the top tabs for grouped routes (AI助手). Sits outside
    .page so full-height views keep their height. */
 .tab-subnav { flex-shrink: 0; padding: 10px 24px 0; }
-.tab-subnav .subtabs { margin-bottom: 0; }
+.tab-subnav .subtabs { margin-bottom: 0; max-width: 100%; flex-wrap: wrap; }
 .tab-subnav .subtab, .tab-subnav .subtab:hover { text-decoration: none; }
 .qa-tabs .subtabs { max-width: 100%; flex-wrap: wrap; }
 .qa-tabs .subtab, .qa-tabs .subtab:hover { text-decoration: none; }
@@ -146,4 +163,25 @@
 .refresh-bar, .refreshbar {
   display: inline-flex; align-items: center; gap: 9px;
   font-size: 12px; color: var(--muted);
+}
+.page-refresh-meta {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 10px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex-shrink: 0; padding: 9px 12px 10px; font-size: 13px; }
+  .tab-subnav { padding: 8px 12px 0; }
+  .view { padding: 12px 12px 24px; }
+  .page-toolbar-actions { margin-left: 0; width: 100%; }
+  .release-deadlines { margin-left: 0; }
 }

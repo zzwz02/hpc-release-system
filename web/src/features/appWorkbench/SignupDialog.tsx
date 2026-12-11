@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
-import { apiGet, apiPost } from "../../api/http";
+import { apiPost } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { fetchState } from "../../api/state";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { signupOpen } from "../../lib/phase";
 import { toast } from "../../lib/toast";
 import type { App } from "./types";
@@ -40,7 +43,7 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
   const selectRef = useRef<HTMLSelectElement>(null);
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: queryKeys.appWorkbench.signup(user, releaseId),
-    queryFn: () => apiGet<StatePayload>(`/api/state?release_id=${encodeURIComponent(releaseId)}&include_allowed_actions=1`),
+    queryFn: () => fetchState<StatePayload>(releaseId, { includeAllowedActions: true }),
     enabled: !!releaseId,
     staleTime: 0,
     refetchOnMount: "always",
@@ -85,7 +88,7 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
       toast.success(`已报名「${release!.name}」${appId ? "" : `，共 ${ids.length} 个 App`}`);
       onSignedUp(releaseId);
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : String(e));
+      setSubmitError(errorMessage(e));
     } finally {
       setSubmitting(false);
     }
@@ -107,26 +110,33 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
               </option>)}
             </select>
           </label>
-          {!releases.some(signupOpen) && <p className="muted">暂无可报名的版本，等待 RM 新建或调整报名截止时间。</p>}
+          {!releases.some(signupOpen) && (
+            <Notice tone="warn" role="status" className="mb-0">暂无可报名的版本，等待 RM 新建或调整报名截止时间。</Notice>
+          )}
           {isFetching && <p className="muted" role="status">加载版本环境和 App…</p>}
-          {error && <div className="banner bad" role="alert">
-            加载失败：{error instanceof Error ? error.message : String(error)}
-            <button className="btn sm" onClick={() => void refetch()}>重试</button>
-          </div>}
+          {error && (
+            <Notice
+              tone="error"
+              className="mb-0"
+              actions={<button className="btn sm" onClick={() => void refetch()}>重试</button>}
+            >
+              加载失败：{errorMessage(error)}
+            </Notice>
+          )}
           {release && !isFetching && !error && (
             <>
-              <h4 className="mt-12">组件环境（Driver / SDK / PyTorch）</h4>
-              <div className="table" data-testid="signup-environment">
+              <h4 className="mt-8">组件环境（Driver / SDK / PyTorch）</h4>
+              <div className="table-wrap" data-testid="signup-environment">
                 <table>
                   <thead><tr><th>组件</th><th>版本</th><th>说明</th></tr></thead>
                   <tbody>
                     {release.environment.length ? release.environment.map((row, index) => (
-                      <tr key={row.id ?? index}><td>{row.component}</td><td>{row.version || "未设置"}</td><td>{row.note || "—"}</td></tr>
+                      <tr key={row.id ?? index}><td>{row.component}</td><td className="num">{row.version || "未设置"}</td><td>{row.note || "—"}</td></tr>
                     )) : <tr><td colSpan={3} className="muted">RM 尚未填写该版本组件信息。</td></tr>}
                   </tbody>
                 </table>
               </div>
-              <p className="small muted">目标版本取 App 最新 app_info 的版本；默认纳入全部启用的测试项。</p>
+              <p className="small muted m-0">目标版本取最新 app_info，默认纳入全部启用测试项。</p>
               {appId ? (
                 apps.length ? <div data-testid="signup-app-summary">
                   <b>{apps[0].name}</b>
@@ -139,11 +149,11 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
                       disabled={submitting} onChange={(event) => setSearch(event.target.value)} />
                     <button className="btn sm nowrap" disabled={submitting || eligible.length === 0}
                       onClick={() => setSelected(eligible.map((app) => app.id))}>全选可报名 App</button>
-                    <span className="small nowrap">已选 {selected.length} 个</span>
+                    <span className="small nowrap num">已选 {selected.length} 个</span>
                   </div>
-                  <div className="table signup-app-table mt-10">
+                  <div className="table-wrap signup-app-table">
                     <table>
-                      <thead><tr><th>选择</th><th>我的运行中 App</th><th>目标版本</th><th>报名状态</th></tr></thead>
+                      <thead><tr><th className="app-scope-check-col">选择</th><th>我的运行中 App</th><th>目标版本</th><th>报名状态</th></tr></thead>
                       <tbody>
                         {visibleApps.map((app) => {
                           const blocker = signupBlocker(app, release);
@@ -151,7 +161,7 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
                             <td><input type="checkbox" aria-label={`报名 ${app.name}`} checked={selected.includes(app.id)}
                               disabled={submitting || !!blocker} onChange={(event) => setSelected((current) => event.target.checked
                                 ? [...current, app.id] : current.filter((id) => id !== app.id))} /></td>
-                            <td>{app.name}</td><td>{app.latest_app_info?.app_version || "—"}</td><td>{blocker || "可报名"}</td>
+                            <td>{app.name}</td><td className="num">{app.latest_app_info?.app_version || "—"}</td><td>{blocker || "可报名"}</td>
                           </tr>;
                         })}
                         {!visibleApps.length && <tr><td colSpan={4} className="muted">{search ? "没有匹配的 App" : "你名下暂无 CICD 运行中的 App"}</td></tr>}
@@ -162,9 +172,9 @@ export function SignupDialog({ appId, releases, initialReleaseId, onClose, onSig
               )}
             </>
           )}
-          {submitError && <div className="banner bad mt-10" role="alert">{submitError}</div>}
+          {submitError && <Notice tone="error" className="mb-0">{submitError}</Notice>}
         </div>
-        <div className="dialog-actions">
+        <div className="dialog-foot">
           <button className="btn" disabled={submitting} onClick={onClose}>取消</button>
           <button className="btn primary" disabled={!ready || submitting} onClick={() => void submit()} data-testid="signup-confirm">
             {submitting ? "报名中…" : "确认"}

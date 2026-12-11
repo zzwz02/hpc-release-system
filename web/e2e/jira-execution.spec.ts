@@ -70,7 +70,7 @@ test("auto test suite submits directly while custom machines still require autho
   await expect(page.getByLabel("共享数据依赖", { exact: true })).toHaveCount(0);
   await page.getByLabel("选择 执行环境浏览器验证", { exact: true }).check();
   const posted = page.waitForResponse(response => response.url().endsWith("/suites") && response.request().method() === "POST");
-  await page.getByRole("button", { name: "开始测试（1）", exact: true }).click();
+  await page.getByRole("button", { name: "开始测试", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "执行环境检查", exact: true })).toHaveCount(0);
   const response = await posted;
   expect(response.ok()).toBeTruthy();

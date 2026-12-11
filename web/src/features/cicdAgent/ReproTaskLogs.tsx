@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ArrowDownToLine, Download, RefreshCw } from "lucide-react";
 import { apiGet } from "../../api/http";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 
 interface LogPage {
   content: string;
@@ -41,7 +43,7 @@ export function ReproTaskLogs({ taskId, running, initialName = "", auth }: { tas
       {name && <a className="btn ghost sm cicd-repro-icon" title="下载完整脱敏日志" aria-label="下载完整脱敏日志"
         href={`${base}/${encodeURIComponent(name)}/download`} target="_blank" rel="noreferrer"><Download size={16} /></a>}
     </div>
-    {(listing.error || content.error) && <p role="alert" className="error-banner">{String(listing.error || content.error)}</p>}
+    {(listing.error || content.error) && <Notice tone="error">{errorMessage(listing.error || content.error)}</Notice>}
     {(listing.isLoading || content.isLoading) && <p className="muted">正在读取日志...</p>}
     {!listing.isLoading && !listing.error && !logs.length && <p className="muted">{listing.data?.retention
       ? "过程日志已按保留策略清理，最终报告与补丁仍保留。" : "任务日志尚未生成或已清理。"}</p>}

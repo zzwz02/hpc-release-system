@@ -1,7 +1,11 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
+import { useBeforeUnloadGuard } from "../../lib/useBeforeUnloadGuard";
 import { getPermissions, savePermissions, type McpPermissions } from "./mcpApi";
 
 type Draft = {
@@ -30,12 +34,7 @@ export function McpPermissionsPane({ auth, active }: { auth: AuthScope | null | 
     },
   });
 
-  useEffect(() => {
-    if (!draft) return;
-    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", protect);
-    return () => window.removeEventListener("beforeunload", protect);
-  }, [draft]);
+  useBeforeUnloadGuard(Boolean(draft));
 
   function changeDraft(update: (next: Draft) => void) {
     if (!matrix) return;
@@ -93,18 +92,25 @@ export function McpPermissionsPane({ auth, active }: { auth: AuthScope | null | 
         </div>
       </div>
       <div className="panel-body">
-        {error && <div className="pane-error" role="alert">{error.message}</div>}
-        {matrixQuery.isLoading && <p className="hint">正在读取权限矩阵…</p>}
+        {error && <Notice tone="error">{errorMessage(error)}</Notice>}
+        {matrixQuery.isLoading && <EmptyState compact title="正在读取权限矩阵…" />}
         {matrix && (
           <section className="mcp-guest-jira-permissions">
             <h4>Guest JIRA 写入权限</h4>
-            <p className="hint">「允许写入所有 JIRA」授权域账号 Guest 在有浏览权限的工单上评论和上传附件，涵盖其他经办人及未分配工单。</p>
+            <p className="hint mt-0 mb-8">
+              「允许写入所有 JIRA」授权域账号 Guest 在有浏览权限的工单上评论和上传附件，涵盖其他经办人及未分配工单。
+            </p>
             {matrix.guests.length > 0 && (
-              <input type="search" aria-label="搜索 Guest 账号" placeholder="搜索用户名或姓名"
-                value={guestSearch} onChange={(event) => setGuestSearch(event.target.value)} />
+              <input
+                type="search"
+                aria-label="搜索 Guest 账号"
+                placeholder="搜索用户名或姓名"
+                value={guestSearch}
+                onChange={(event) => setGuestSearch(event.target.value)}
+              />
             )}
             {guests.length > 0 ? (
-              <div className="table mcp-guest-jira-table">
+              <div className="table-wrap mcp-guest-jira-table">
                 <table aria-label="Guest JIRA 写入权限">
                   <thead>
                     <tr>
@@ -115,28 +121,40 @@ export function McpPermissionsPane({ auth, active }: { auth: AuthScope | null | 
                   <tbody>
                     {guests.map((guest) => (
                       <tr key={guest.username}>
-                        <th scope="row">{guest.display_name || guest.username}
+                        <th scope="row">
+                          {guest.display_name || guest.username}
                           {guest.display_name && guest.display_name !== guest.username && (
                             <div className="muted small">{guest.username}</div>
                           )}
                         </th>
-                        <td><input type="checkbox" aria-label={`允许 ${guest.username} 写入所有 JIRA`}
-                          checked={draft?.guestWriteAll.get(guest.username) ?? guest.jira_write_all}
-                          disabled={save.isPending}
-                          onChange={(event) => toggleGuest(guest, event.target.checked)} /></td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`允许 ${guest.username} 写入所有 JIRA`}
+                            checked={draft?.guestWriteAll.get(guest.username) ?? guest.jira_write_all}
+                            disabled={save.isPending}
+                            onChange={(event) => toggleGuest(guest, event.target.checked)}
+                          />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            ) : <p className="hint">{matrix.guests.length ? "没有匹配的 Guest 账号" : "暂无 Guest 账号"}</p>}
+            ) : (
+              <EmptyState
+                compact
+                title={matrix.guests.length ? "没有匹配的 Guest 账号" : "暂无 Guest 账号"}
+              />
+            )}
           </section>
         )}
-        <h4>工具权限矩阵</h4>
-        <p className="hint">授权按角色或所属域组匹配。域组列按名称前缀匹配。</p>
-        {matrix && <p className="hint">JIRA 查询按个人 token 所属域账号的浏览权限执行。评论和上传附件还需满足工单写入权限，发评论时需要表单确认。</p>}
+        <h4 className="mcp-permissions-section-title">工具权限矩阵</h4>
+        <p className="hint mt-0 mb-10">
+          按角色或域组（前缀匹配）授权；JIRA 查询按个人 token 所属域账号的浏览权限执行，评论与上传附件需满足写入权限并经表单确认。
+        </p>
         {matrix && (
-          <div className="table mcp-permission-table">
+          <div className="table-wrap mcp-permission-table">
             <table aria-label="MCP 工具权限矩阵">
               <thead>
                 <tr>

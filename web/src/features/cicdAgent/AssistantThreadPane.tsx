@@ -5,6 +5,7 @@ import {
   ThreadPrimitive,
   type AssistantRuntime,
 } from "@assistant-ui/react";
+import { EmptyState } from "../../components/EmptyState";
 import type { AssistantConversation } from "./cicdAgentApi";
 import { AssistantUiMessage } from "./AssistantToolCard";
 import { displayAssistantTime, type UiMessage } from "./useAssistantConversations";
@@ -74,7 +75,7 @@ export function AssistantThreadPane({
             ) : (
               <>
                 <strong>{activeConversation?.title || "新会话"}</strong>
-                <span>
+                <span className="num">
                   {activeConversation
                     ? `${activeConversation.message_count} 条消息 · ${displayAssistantTime(activeConversation.updated_at)}`
                     : "发送消息后自动保存"}
@@ -103,16 +104,15 @@ export function AssistantThreadPane({
             scrollToBottomOnThreadSwitch
           >
             {loadingMessages ? (
-              <div className="cicd-agent-chat-empty">
-                <strong>加载会话中</strong>
-              </div>
+              <EmptyState compact className="cicd-agent-chat-empty" title="加载会话中" />
             ) : (
               <>
                 <ThreadPrimitive.Empty>
-                  <div className="cicd-agent-chat-empty cicd-agent-v2-empty">
-                    <strong>今天想推进哪件 CICD 事情？</strong>
-                    <span>可查询 APP 镜像与测试结果，也可生成发布配置内容建议。</span>
-                  </div>
+                  <EmptyState
+                    className="cicd-agent-chat-empty cicd-agent-v2-empty"
+                    title="今天想推进哪件 CICD 事情？"
+                    description="可查询 APP 镜像与测试结果，或生成发布配置模板。"
+                  />
                 </ThreadPrimitive.Empty>
                 <ThreadPrimitive.Messages>
                   {({ message }) => (

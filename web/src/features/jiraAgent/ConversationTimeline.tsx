@@ -1,4 +1,6 @@
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { Notice } from "../../components/Notice";
 import { CommentPublication } from "./CommentPublication";
 import {
   CommentCard,
@@ -42,10 +44,18 @@ export function ConversationTimeline({
   );
 
   if (detailQuery.isError) {
-    return <div className="panel empty">加载对话失败：{errorMessage(detailQuery.error)}</div>;
+    return (
+      <div className="panel panel-body">
+        <Notice tone="error" className="mb-0">加载对话失败：{errorMessage(detailQuery.error)}</Notice>
+      </div>
+    );
   }
   if (!detail || !conversation) {
-    return <div className="panel empty">加载中...</div>;
+    return (
+      <div className="panel">
+        <EmptyState compact title="加载中..." />
+      </div>
+    );
   }
 
   const timelineEvents = (events.length ? events : detail.events).filter(
@@ -118,7 +128,7 @@ export function ConversationTimeline({
             </div>
           );
         })}
-        {timelineItems.length === 0 && <p className="muted">暂无记录</p>}
+        {timelineItems.length === 0 && <EmptyState compact title="暂无记录" />}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { Check, CircleAlert, Clock3, FileSearch, History, MessageSquareWarning, RotateCcw, Trash2 } from "lucide-react";
+import { EmptyState } from "../../components/EmptyState";
 import {
   jiraReportRestriction,
   type FailureBatchLifecycleResponse,
@@ -114,7 +115,7 @@ export function FailureListTable({
           >
             上一页
           </button>
-          <span className="muted small">{page} / {Math.max(totalPages, 1)}</span>
+          <span className="muted small num">{page} / {Math.max(totalPages, 1)}</span>
           <button
             className="btn sm"
             type="button"
@@ -202,7 +203,7 @@ export function FailureListTable({
                     }
                   />
                 </td>
-                <td>#{record.id}</td>
+                <td className="num">#{record.id}</td>
                 <td>
                   <b>{fmt(record.official_name)}</b>
                   <JiraPill id={record.known_fault?.config?.jira_id} />
@@ -268,7 +269,7 @@ export function FailureListTable({
                     effectiveReason(record) || "暂无摘要"
                   )}
                 </td>
-                <td>{formatDateTime(isTrashed ? record.record_state_updated_at : record.created_at)}</td>
+                <td className="num">{formatDateTime(isTrashed ? record.record_state_updated_at : record.created_at)}</td>
                 <td className="cicd-agent-table-action">
                   <div className="cicd-agent-row-actions">
                     <button
@@ -322,8 +323,8 @@ export function FailureListTable({
             ))}
             {!records.length && (
               <tr>
-                <td colSpan={14} className="muted center">
-                  {isLoading ? "正在加载..." : "没有匹配记录"}
+                <td colSpan={14}>
+                  <EmptyState compact title={isLoading ? "正在加载..." : "没有匹配记录"} />
                 </td>
               </tr>
             )}

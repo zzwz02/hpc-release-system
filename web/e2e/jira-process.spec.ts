@@ -22,7 +22,6 @@ test("process folds by default while steering, results and errors remain visible
   await page.request.post(`${base}/api/_testing/plan?plan=hold`);
   await page.goto(`${base}/jira-agent?issue=MC3-${Date.now()}`);
   await page.getByLabel("交单说明", { exact: true }).fill("验证原始案例并保留日志");
-  await page.getByRole("checkbox", { name: /本轮结论发布到 JIRA 评论/ }).uncheck();
   await page.getByRole("button", { name: "交给 agent", exact: true }).click();
   const processes = page.getByTestId("jira-agent-process");
   await expect(processes).toHaveCount(1);

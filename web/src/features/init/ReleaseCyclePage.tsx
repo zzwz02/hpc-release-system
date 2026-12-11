@@ -5,32 +5,29 @@
  *   发布周期       — new monthly version, dates, environment, base images,
  *                    publish / unlock, cycle list
  *   app_info 同步  — per-App sync state and signup-period bulk sync
- *
- * Data: GET /api/state (shared selectedReleaseId), plus the sync endpoint
- * for its sub-pane.
  */
 import { useEffect, useState } from "react";
 import "./init.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { stripDockerPullPrefix } from "../../lib/containerImage";
 import { DateInput } from "../../components/DateInput";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { RefreshBar } from "../../components/RefreshBar";
+import { ReleaseSelector } from "../../components/ReleaseSelector";
 import { apiGet, apiPost } from "../../api/http";
+import { fetchState } from "../../api/state";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatDateValue, formatServerTime } from "../../lib/time";
 import { releasePhaseLabel, signupOpen } from "../../lib/phase";
 import { cicdStatusLabel } from "../../lib/domainMetadata";
-import type { BaseImage, EnvironmentRow, ReleaseDetail, ReleaseSummary } from "./types";
-import type { StatePayload } from "../../types/state";
+import type { BaseImage, EnvironmentRow, ReleaseDetail, ReleasePhase, ReleaseSummary } from "./types";
 import { toast } from "../../lib/toast";
 import { confirmDialog, promptDialog } from "../../lib/confirm";
-
-async function fetchState(releaseId?: string): Promise<StatePayload> {
-  const qs = releaseId ? `?release_id=${encodeURIComponent(releaseId)}` : "";
-  return apiGet<StatePayload>(`/api/state${qs}`);
-}
 
 interface CycleDates {
   signup_deadline: string;
@@ -45,14 +42,21 @@ function defaultMonth(): string {
   return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function phasePillTone(phase: ReleasePhase): string {
+  if (phase === "signup") return "accent";
+  if (phase === "in_progress") return "warn";
+  if (phase === "qa_closed") return "ok";
+  return "neutral";
+}
+
 // ---------------------------------------------------------------------------
 // Cycle list
 // ---------------------------------------------------------------------------
 
 function ReleasesTable({ releases }: { releases: ReleaseSummary[] }) {
-  if (!releases.length) return <p className="muted small">暂无版本。</p>;
+  if (!releases.length) return <EmptyState compact title="暂无版本。" />;
   return (
-    <div className="table" data-testid="releases-table">
+    <div className="table-wrap" data-testid="releases-table">
       <table>
         <thead>
           <tr><th>版本</th><th>阶段</th><th>报名截止</th><th>QA 截止</th><th>发布日</th><th>报名</th><th>发布</th></tr>
@@ -60,13 +64,13 @@ function ReleasesTable({ releases }: { releases: ReleaseSummary[] }) {
         <tbody>
           {[...releases].reverse().map((r) => (
             <tr key={r.id}>
-              <td>{r.name}</td>
-              <td>{releasePhaseLabel(r.phase)}</td>
-              <td>{formatDateValue(r.signup_deadline) || "—"}</td>
-              <td>{formatDateValue(r.qa_deadline) || "—"}</td>
-              <td>{r.release_date || "—"}</td>
-              <td>{r.entry_count}</td>
-              <td>{r.released_locked ? `已发布 ${r.released_count} 个（${formatServerTime(r.released_locked_at)}）` : "—"}</td>
+              <td className="fw-600">{r.name}</td>
+              <td><span className={`pill ${phasePillTone(r.phase)}`}>{releasePhaseLabel(r.phase)}</span></td>
+              <td className="num">{formatDateValue(r.signup_deadline) || "—"}</td>
+              <td className="num">{formatDateValue(r.qa_deadline) || "—"}</td>
+              <td className="num">{r.release_date || "—"}</td>
+              <td className="num">{r.entry_count}</td>
+              <td className="num">{r.released_locked ? `已发布 ${r.released_count} 个（${formatServerTime(r.released_locked_at)}）` : "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -94,7 +98,7 @@ function NewCyclePanel({ onCreated }: { onCreated: (id: string) => void }) {
         qa_deadline: formatDateValue(d.qa_deadline),
         release_date: d.release_date,
       }))
-      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setErr(errorMessage(e)));
   }, [month]);
 
   async function handleCreate() {
@@ -107,20 +111,20 @@ function NewCyclePanel({ onCreated }: { onCreated: (id: string) => void }) {
       onCreated(r.release_id);
       toast.success(`版本「${name.trim()}」已创建`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "创建失败");
+      setErr(errorMessage(e, "创建失败"));
     } finally {
       setCreating(false);
     }
   }
 
   return (
-    <div className="panel">
+    <div className="panel init-panel">
       <div className="panel-head"><h2>新建版本</h2></div>
       <div className="panel-body">
         <div className="form form-compact">
           <label>版本名 <span className="required" />
             <input className="input" value={name} onChange={(e) => setName(e.target.value)}
-              placeholder="手工填写，例如 2026.12" data-testid="new-release-name" />
+              placeholder="例如 2026.12" data-testid="new-release-name" />
           </label>
           <label>月份
             <input className="input" type="month" value={month} onChange={(e) => setMonth(e.target.value)}
@@ -145,9 +149,8 @@ function NewCyclePanel({ onCreated }: { onCreated: (id: string) => void }) {
           </button>
           {err && <span className="action-err" role="alert" data-testid="create-err">{err}</span>}
         </div>
-        <p className="hint">
-          新版本初始为空，Owner 报名才产生条目。默认报名截止为当月 1 日、QA 截止为当月最后一天减 5、发布日为当月最后一天，
-          均可修改。上个版本的当月环境会复制过来作为起点。
+        <p className="hint init-form-hint">
+          默认日期按所选月份自动填充并可修改；创建时继承上版本环境，Owner 报名后生成条目。
         </p>
       </div>
     </div>
@@ -187,15 +190,18 @@ function CycleSettingsPanel({ release, onMutated }: { release: ReleaseDetail; on
       toast.success("版本设置已更新");
       onMutated();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "保存失败");
+      setErr(errorMessage(e, "保存失败"));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="panel">
-      <div className="panel-head"><h2>当前版本设置</h2><span className="pill">{releasePhaseLabel(release.phase)}</span></div>
+    <div className="panel init-panel">
+      <div className="panel-head">
+        <h2>当前版本设置</h2>
+        <span className={`pill ${phasePillTone(release.phase)}`}>{releasePhaseLabel(release.phase)}</span>
+      </div>
       <div className="panel-body">
         <div className="form form-compact">
           <label>版本名
@@ -252,23 +258,26 @@ function EnvironmentPanel({ release, onMutated }: { release: ReleaseDetail; onMu
       toast.success("当月环境已保存");
       onMutated();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="panel">
-      <div className="panel-head"><h2>当月环境</h2></div>
+    <div className="panel init-panel">
+      <div className="panel-head">
+        <h2>当月环境</h2>
+        <span className="count">{rows.length}</span>
+      </div>
       <div className="panel-body">
-        {!editable && <p className="hint mt-0">报名截止后环境冻结，只读。</p>}
-        <div className="table" data-testid="environment-table">
+        {!editable && <Notice tone="info">报名截止后环境已冻结（只读）。</Notice>}
+        <div className="table-wrap init-env-table" data-testid="environment-table">
           <table>
             <thead><tr><th>组件</th><th>版本</th><th>说明</th>{editable && <th />}</tr></thead>
             <tbody>
               {rows.length === 0 && (
-                <tr><td colSpan={editable ? 4 : 3} className="muted">尚未填写</td></tr>
+                <tr><td colSpan={editable ? 4 : 3}><EmptyState compact title="尚未填写" /></td></tr>
               )}
               {rows.map((row, i) => (
                 <tr key={i}>
@@ -279,7 +288,9 @@ function EnvironmentPanel({ release, onMutated }: { release: ReleaseDetail; onMu
                   <td><input className="input sm" value={row.note} disabled={!editable}
                     onChange={(e) => patchRow(i, "note", e.target.value)} aria-label="说明" /></td>
                   {editable && (
-                    <td><button className="btn ghost sm" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>删除</button></td>
+                    <td className="ta-r">
+                      <button className="btn ghost sm" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>删除</button>
+                    </td>
                   )}
                 </tr>
               ))}
@@ -329,7 +340,7 @@ function BaseImagesPanel({ release, onMutated }: { release: ReleaseDetail; onMut
       toast.success("基础镜像已保存");
       onMutated();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -342,29 +353,34 @@ function BaseImagesPanel({ release, onMutated }: { release: ReleaseDetail; onMut
       if (draft.id === image.id) { setDraft(EMPTY_IMAGE); setError(""); }
       onMutated();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 
   return (
-    <div className="panel">
-      <div className="panel-head"><h2>基础镜像</h2></div>
+    <div className="panel init-panel">
+      <div className="panel-head">
+        <h2>基础镜像</h2>
+        <span className="count">{release.base_images.length}</span>
+      </div>
       <div className="panel-body">
-        <p className="hint mt-0">每行填写一个完整镜像引用和说明，保存时自动解析名称、镜像地址和 digest。</p>
-        <div className="table base-images-table" data-testid="base-images-table">
+        <p className="hint init-panel-hint">填写完整镜像引用与说明，保存时自动解析名称与 digest。</p>
+        <div className="table-wrap base-images-table" data-testid="base-images-table">
           <table>
             <thead><tr><th>完整镜像引用</th><th>说明</th>{editable && <th />}</tr></thead>
             <tbody>
               {release.base_images.map((image) => (
                 <tr key={image.id}>
-                  <td className="mono small break">{baseImageReference(image)}</td>
-                  <td>{image.note}</td>
+                  <td className="mono small cell-wrap">{baseImageReference(image)}</td>
+                  <td>{image.note || "—"}</td>
                   {editable && (
-                    <td className="nowrap">
-                      <button className="btn ghost sm" disabled={saving} onClick={() => {
-                        setDraft({ id: image.id, reference: baseImageReference(image), note: image.note }); setError("");
-                      }}>编辑</button>
-                      <button className="btn ghost sm" disabled={saving} onClick={() => void remove(image)}>删除</button>
+                    <td className="nowrap ta-r">
+                      <div className="cell-actions">
+                        <button className="btn ghost sm" disabled={saving} onClick={() => {
+                          setDraft({ id: image.id, reference: baseImageReference(image), note: image.note }); setError("");
+                        }}>编辑</button>
+                        <button className="btn ghost sm" disabled={saving} onClick={() => void remove(image)}>删除</button>
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -375,20 +391,22 @@ function BaseImagesPanel({ release, onMutated }: { release: ReleaseDetail; onMut
                     disabled={saving} onChange={(e) => setDraft((d) => ({ ...d, reference: stripDockerPullPrefix(e.target.value) }))} aria-label="完整镜像引用" /></td>
                   <td><input className="input sm" placeholder="说明" value={draft.note} disabled={saving}
                     onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} aria-label="说明" /></td>
-                  <td className="nowrap">
-                    <button className="btn primary sm" disabled={saving || !draft.reference.trim()}
-                      onClick={() => void save()} data-testid="save-base-image-btn">
-                      {draft.id ? "保存" : "添加"}
-                    </button>
-                    {(draft.id || draft.reference || draft.note) && <button className="btn ghost sm" disabled={saving}
-                      onClick={() => { setDraft(EMPTY_IMAGE); setError(""); }}>取消</button>}
+                  <td className="nowrap ta-r">
+                    <div className="cell-actions">
+                      <button className="btn primary sm" disabled={saving || !draft.reference.trim()}
+                        onClick={() => void save()} data-testid="save-base-image-btn">
+                        {draft.id ? "保存" : "添加"}
+                      </button>
+                      {(draft.id || draft.reference || draft.note) && <button className="btn ghost sm" disabled={saving}
+                        onClick={() => { setDraft(EMPTY_IMAGE); setError(""); }}>取消</button>}
+                    </div>
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-        {error && <div className="banner bad mt-10" role="alert">{error}</div>}
+        {error && <Notice tone="error" className="mt-10 mb-0">{error}</Notice>}
       </div>
     </div>
   );
@@ -421,7 +439,7 @@ function PublishPanel({ release, releases, onMutated }: {
       toast.success(`已发布：${r.released.length} 个，发布失败 ${r.failed.length} 个`);
       onMutated();
     } catch (e) {
-      toast.error(`发布失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`发布失败：${errorMessage(e)}`);
     }
   }
 
@@ -437,21 +455,26 @@ function PublishPanel({ release, releases, onMutated }: {
       toast.success("已解锁");
       onMutated();
     } catch (e) {
-      toast.error(`解锁失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`解锁失败：${errorMessage(e)}`);
     }
   }
 
   return (
-    <div className="panel">
-      <div className="panel-head"><h2>发布</h2></div>
+    <div className="panel init-panel">
+      <div className="panel-head">
+        <h2>发布</h2>
+        <span className="count">{releases.length} 个周期</span>
+      </div>
       <div className="panel-body">
-        <p className="hint mt-0">
-          QA 截止后由 RM 核对并发布：QA 通过 / 存在问题的报名记为已发布并写入正式版（存在问题的备注进已知问题）；
-          未测试 / 不可发布的记为本期发布失败，App 保持原正式版。
+        <p className="hint init-panel-hint">
+          QA 截止后核对并发布：通过/存在问题的 App 写入正式版，未测试/不可发布记为本期失败并保留原正式版。
         </p>
-        <div className="row mt-11">
-          <span className="small">本期报名 {active.length} 个，可发布 {releasable.length} 个</span>
-          <span className="spacer" />
+        <div className="init-publish-bar">
+          <div className="pill-group">
+            <span className="pill neutral">本期报名 {active.length} 个</span>
+            <span className="pill ok">可发布 {releasable.length} 个</span>
+            {pendingScope > 0 && <span className="pill warn">待审范围 {pendingScope} 条</span>}
+          </div>
           {!release.released_locked ? (
             <button className="btn danger" onClick={() => void handlePublish()} disabled={release.phase !== "qa_closed"}
               title={release.phase !== "qa_closed" ? "QA 截止后才能发布" : undefined} data-testid="final-lock-btn">
@@ -505,7 +528,7 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
       await apiPost("/api/apps/app-info/sync-all", { release_id: release.id });
       void refetch();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setStarting(false);
     }
@@ -518,7 +541,7 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
       else toast.success(r.status === "updated" ? "已更新" : "没有变化");
       void refetch();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 
@@ -526,21 +549,32 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
   const errorCount = (data?.apps ?? []).filter((row) => row.error).length;
   const job = data?.job;
   return (
-    <div className="panel" data-testid="sync-status-pane">
-      <div className="panel-head"><h2>app_info 同步状态</h2></div>
+    <div className="panel init-panel" data-testid="sync-status-pane">
+      <div className="panel-head">
+        <h2>app_info 同步状态</h2>
+        {errorCount > 0 && <span className="pill bad">失败 {errorCount}</span>}
+      </div>
       <div className="panel-body">
-        <p className="hint mt-0">
-          已取消 app_info 每日自动同步。仅可在所选周期报名截止前全量同步所有 CICD 运行中的 App；达到截止时间后停止保存后续结果。单个 App 可手动同步，失败汇总会发到「app_info 同步失败汇总」通知。
+        <p className="hint init-panel-hint">
+          已取消 app_info 每日自动同步；仅可在报名截止前对运行中 App 全量同步，截止后停止保存新结果，单 App 仍可手动同步。
         </p>
-        {!signupOpen(release) && <p className="muted">{release ? `${release.name} 已过报名截止时间或已发布，不允许全量同步 app_info。` : "请先选择发布周期。"}</p>}
-        {error && <p className="lerr" role="alert">{error.message}</p>}
-        <div className="row mt-11">
+        {!signupOpen(release) && (
+          <Notice tone="warn">
+            {release ? `${release.name} 已过报名截止时间或已发布，不允许全量同步 app_info。` : "请先选择发布周期。"}
+          </Notice>
+        )}
+        {error && <Notice tone="error">{errorMessage(error)}</Notice>}
+        <div className="init-sync-bar">
           <label className="check"><input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} />
             只看失败（{errorCount}）</label>
           <span className="spacer" />
-          {job?.running && <span className="small">同步中（{job.release_name} · {job.started_by} · {formatServerTime(job.started_at)} 开始）…</span>}
+          {job?.running && (
+            <span className="init-sync-summary">
+              同步中（{job.release_name} · {job.started_by} · {formatServerTime(job.started_at)} 开始）…
+            </span>
+          )}
           {!job?.running && job?.summary && (
-            <span className="small muted">
+            <span className="init-sync-summary">
               上次手动同步{job.release_name ? `（${job.release_name}）` : ""}：检查 {job.summary.checked ?? 0}，更新 {job.summary.updated ?? 0}，失败 {job.summary.failed ?? 0}
               {job.summary.error ? `，错误：${job.summary.error}` : ""}
             </span>
@@ -548,20 +582,22 @@ function SyncStatusPane({ release }: { release: ReleaseDetail | null }) {
           <button className="btn sm" onClick={() => void refetch()} disabled={isFetching}>刷新</button>
           <button className="btn primary sm" onClick={() => void syncAll()} disabled={starting || job?.running || !signupOpen(release)} title="仅可在所选周期报名截止前全量同步 app_info">立即同步全部</button>
         </div>
-        <div className="table mt-11">
+        <div className="table-wrap">
           <table>
             <thead><tr><th>App</th><th>CICD</th><th>Gerrit</th><th>分支头</th><th>最近检查</th><th>错误</th><th /></tr></thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={7} className="muted">{onlyErrors ? "没有同步失败的 App" : "无数据"}</td></tr>}
+              {rows.length === 0 && (
+                <tr><td colSpan={7}><EmptyState compact title={onlyErrors ? "没有同步失败的 App" : "无数据"} /></td></tr>
+              )}
               {rows.map((row) => (
                 <tr key={row.app_id}>
-                  <td>{row.name}<div className="small muted">{row.app_id}</div></td>
-                  <td>{cicdStatusLabel(row.cicd_status)}</td>
-                  <td className="small break">{row.git_url}@{row.git_branch}</td>
-                  <td className="mono small">{row.head_commit.slice(0, 12)}</td>
-                  <td>{formatServerTime(row.checked_at) || "—"}</td>
-                  <td className="small danger-text break">{row.error}</td>
-                  <td><button className="btn ghost sm" onClick={() => void syncOne(row.app_id)}>同步</button></td>
+                  <td><span className="fw-600">{row.name}</span><div className="small muted">{row.app_id}</div></td>
+                  <td><span className={`pill ${row.cicd_status === "running" ? "ok" : "neutral"}`}>{cicdStatusLabel(row.cicd_status)}</span></td>
+                  <td className="small cell-wrap">{row.git_url}@{row.git_branch}</td>
+                  <td className="mono small num">{row.head_commit.slice(0, 12)}</td>
+                  <td className="num">{formatServerTime(row.checked_at) || "—"}</td>
+                  <td className="small danger-text cell-wrap">{row.error}</td>
+                  <td className="ta-r"><button className="btn ghost sm" onClick={() => void syncOne(row.app_id)}>同步</button></td>
                 </tr>
               ))}
             </tbody>
@@ -617,24 +653,29 @@ export function ReleaseCyclePage() {
   if (error) {
     return (
       <section className="view active" data-testid="release-cycle-page">
-        <p className="muted p-1r">加载失败：{(error as Error).message}</p>
+        <PageHeader
+          title="周期管理"
+          actions={<RefreshBar dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} onRefresh={() => void refetch()} />}
+        />
+        <Notice tone="error">加载失败：{errorMessage(error)}</Notice>
       </section>
     );
   }
 
   return (
     <section className="view active" data-testid="release-cycle-page">
-      <div className="page-toolbar">
-        <h2>周期管理</h2>
-        {releases.length > 0 && (
-          <select className="input select-inline" value={selectedReleaseId ?? release?.id ?? ""}
-            onChange={(e) => setSelectedReleaseId(e.target.value)} aria-label="选择版本">
-            {releases.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        )}
-        <span className="spacer" />
-        <RefreshBar dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} onRefresh={() => void refetch()} />
-      </div>
+      <PageHeader
+        title="周期管理"
+        meta={releases.length > 0 ? (
+          <ReleaseSelector
+            releases={releases}
+            value={selectedReleaseId ?? release?.id ?? ""}
+            onChange={(id) => setSelectedReleaseId(id)}
+            ariaLabel="选择版本"
+          />
+        ) : undefined}
+        actions={<RefreshBar dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} onRefresh={() => void refetch()} />}
+      />
 
       <div className="subtabs">
         <button className={`subtab${subPane === "cycle" ? " active" : ""}`} onClick={() => setSubPane("cycle")} data-testid="subtab-cycle">
@@ -647,13 +688,15 @@ export function ReleaseCyclePage() {
 
       {subPane === "cycle" && (
         isFetching && !data ? (
-          <div className="muted p-1r">加载中…</div>
+          <EmptyState compact title="加载中…" />
         ) : (
-          <div data-testid="release-cycle-pane">
-            <NewCyclePanel onCreated={(id) => handleMutated(id)} />
+          <div className="init-stack" data-testid="release-cycle-pane">
+            <div className="init-cycle-grid">
+              <NewCyclePanel onCreated={(id) => handleMutated(id)} />
+              {release && <CycleSettingsPanel release={release} onMutated={() => handleMutated()} />}
+            </div>
             {release && (
               <>
-                <CycleSettingsPanel release={release} onMutated={() => handleMutated()} />
                 <EnvironmentPanel release={release} onMutated={() => handleMutated()} />
                 <BaseImagesPanel key={release.id} release={release} onMutated={() => handleMutated()} />
                 <PublishPanel release={release} releases={releases} onMutated={() => handleMutated()} />

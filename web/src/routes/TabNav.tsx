@@ -114,7 +114,7 @@ export function TabNav() {
 
   return (
     <>
-      <nav className="tabs">
+      <nav className="tabs" aria-label="主导航">
         {entries.map((entry) => {
           const { route } = entry;
           const groupActive = entry === activeGroup;

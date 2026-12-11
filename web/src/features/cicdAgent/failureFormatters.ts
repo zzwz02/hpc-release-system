@@ -261,9 +261,7 @@ export function rolePayload(
   };
 }
 
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+export { errorMessage } from "../../lib/errorMessage";
 
 export function supportsRepro(record: FailureRecordListItem): boolean {
   return !["test_case_result", "release_gate"].includes(record.record_source || "")
