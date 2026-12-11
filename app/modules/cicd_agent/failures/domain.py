@@ -49,6 +49,18 @@ class FailureReproCreate(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class TestCaseAnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ecc_state: Literal["ON", "OFF"]
+    chip: str = Field(min_length=1, max_length=100)
+    arch: str = Field(min_length=1, max_length=100)
+    platform: str = Field(min_length=1, max_length=255)
+    image_alias: str = Field(min_length=1, max_length=255)
+    name: str = Field(min_length=1, max_length=512)
+    image: str = Field(max_length=2048)
+
+
 class FailureReproContinue(BaseModel):
     reason: str = Field(default="继续上次诊断", max_length=4000)
     agent_mode: Literal["original", "current_default"] = "original"

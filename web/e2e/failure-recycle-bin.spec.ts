@@ -210,7 +210,7 @@ for (const width of [1366, 1920]) {
     await expect(detail).toContainText("回收站（只读）");
     await expect(detail).toContainText("Duplicate failure");
     await expect(detail).toContainText("Dependency failure");
-    for (const name of ["责任反馈", "处理责任", "复议诊断"]) await expect(detail.getByRole("button", { name })).toHaveCount(0);
+    for (const name of ["责任反馈", "处理责任", "失败分析"]) await expect(detail.getByRole("button", { name })).toHaveCount(0);
     expect(fixture.reads.some(url => url.pathname.endsWith("/repro-tasks"))).toBe(false);
     await page.screenshot({ path: info.outputPath(`trash-detail-${width}.png`), fullPage: true, animations: "disabled" });
     await detail.getByRole("button", { name: "关闭" }).click();

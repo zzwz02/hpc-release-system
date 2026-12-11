@@ -1367,6 +1367,27 @@
 .cicd-case-table th:nth-child(2) { width: 10%; }
 .cicd-case-table th:nth-child(3) { width: 12%; }
 .cicd-case-table .case-result-failed { color: var(--bad-fg); font-weight: 600; }
+.cicd-case-table th:nth-child(5) { width: 110px; }
+.cicd-case-table td:nth-child(5) .btn { white-space: nowrap; }
+.case-analysis-row > td { background: var(--surface-2); }
+.case-analysis { display: grid; gap: 8px; padding: 8px; }
+.case-analysis h5, .case-analysis h6, .case-analysis p { margin: 0; }
+.case-analysis h5 { font-size: 15px; }
+.case-analysis h6 { font-size: 13px; }
+.case-analysis pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+.case-analysis details { padding: 6px 0; }
+.case-analysis details pre { margin-top: 6px; }
+.case-analysis a, .case-analysis button { justify-self: start; }
 
 @media (max-width: 640px) {
   .cicd-agent-detail-dialog.p-2r { padding: 0 14px 16px; }

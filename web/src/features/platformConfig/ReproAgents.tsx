@@ -187,8 +187,8 @@ export function ReproAgents() {
     <>
       <PageHeader
         headingLevel={2}
-        title="复议诊断"
-        subtitle="支持多组 Codex / OpenCode 配置，切换仅对新任务生效"
+        title="失败分析"
+        subtitle="配置构建失败分析使用的 Codex / OpenCode Agent，切换仅对新任务生效"
         className="platform-section-heading"
       />
       {error && !draft && <Notice tone="error">{error}</Notice>}
@@ -276,7 +276,7 @@ export function ReproAgents() {
                       expected_selection_revision: data.selection_revision,
                     });
                     await refresh();
-                    setNotice("默认 Agent 已更新，仅新建复议任务使用此版本。");
+                    setNotice("默认 Agent 已更新，仅新建分析任务使用此版本。");
                   })}
                 >
                   设为默认
@@ -291,7 +291,7 @@ export function ReproAgents() {
                 <button
                   className="btn ghost sm"
                   disabled={busy || !!draft || data.default_agent_id === p.id}
-                  title={data.default_agent_id === p.id ? "请先切换默认 Agent，再删除" : "删除平台配置，保留历史复议"}
+                  title={data.default_agent_id === p.id ? "请先切换默认 Agent，再删除" : "删除平台配置，保留历史分析"}
                   onClick={() => {
                     setDeleting(p);
                     setHistory(undefined);
@@ -306,7 +306,7 @@ export function ReproAgents() {
           ))}
         </div>
         <footer className="platform-card-footer">
-          <small className="platform-help">删除仅移除平台配置，保留历史复议与远端实例；默认项需先切换后再删除。</small>
+          <small className="platform-help">删除配置会保留历史分析与远端实例。删除默认项前，请先切换默认 Agent。</small>
         </footer>
       </article>
 
@@ -333,7 +333,7 @@ export function ReproAgents() {
                   setDeleting(undefined);
                   setHistory(undefined);
                   await refresh();
-                  setNotice("Agent 配置已删除，历史复议及远端实例保留。");
+                  setNotice("Agent 配置已删除，历史分析及远端实例保留。");
                 })}
               >
                 确认删除

@@ -147,7 +147,7 @@ export function ReproNodes() {
     <>
       <PageHeader
         headingLevel={2}
-        title="复议节点"
+        title="复现节点"
         subtitle="复现构建资源池；数值越大越优先，不可用时按顺序顺延"
         className="platform-section-heading"
       />
@@ -267,7 +267,7 @@ export function ReproNodes() {
       </article>
 
       {draft && (
-        <form className="platform-card repro-agent-editor" onSubmit={save} aria-label="编辑复议节点">
+        <form className="platform-card repro-agent-editor" onSubmit={save} aria-label="编辑复现节点">
           <header className="platform-card-header">
             <h3>{draft.originalName ? "编辑节点" : "新增节点"}</h3>
           </header>

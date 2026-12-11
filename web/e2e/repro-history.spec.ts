@@ -82,9 +82,9 @@ async function mockReport(page: Page, task = historicalTask, role = "RM", record
   await page.goto("/jenkins-failures?date_from=2026-10-23&date_to=2026-10-23");
   await page.getByRole("button", { name: "查看详情", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "记录详情" });
-  await dialog.getByRole("button", { name: "复议诊断", exact: true }).click();
-  const panel = dialog.getByRole("region", { name: "复议诊断", exact: true });
-  await expect(panel.getByLabel("复议记录")).toBeVisible();
+  await dialog.getByRole("button", { name: "失败分析", exact: true }).click();
+  const panel = dialog.getByRole("region", { name: "失败分析", exact: true });
+  await expect(panel.getByLabel("分析记录")).toBeVisible();
   return { dialog, panel, writes, logReads, errors, setTask: (next: ReproTask) => { currentTask = next; } };
 }
 
@@ -128,7 +128,7 @@ for (const width of [390, 1366]) {
     await page.setViewportSize({ width, height: 900 });
     const { errors, writes } = await mockReport(page, historicalTask, "Owner", { code_owner: "hajiang" });
     await page.keyboard.press("Escape");
-    const toggle = page.getByRole("checkbox", { name: "只看复议（待更新 1）" });
+    const toggle = page.getByRole("checkbox", { name: "只看有构建分析记录（待更新 1）" });
     await expect(toggle).not.toBeChecked();
     await expect(page.getByRole("checkbox", { name: "只看我的", exact: true })).toBeChecked();
     const queryRequest = page.waitForRequest(request => {

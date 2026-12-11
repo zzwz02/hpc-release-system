@@ -62,7 +62,7 @@ export function JenkinsFailuresPage() {
                   checked={Boolean(vm.filters.has_repro)}
                   onChange={(event) => vm.updateFilter("has_repro", event.target.checked)}
                 />
-                只看复议（待更新 {vm.pageInfo?.pending_repro_update_count ?? 0}）
+                只看有构建分析记录（待更新 {vm.pageInfo?.pending_repro_update_count ?? 0}）
               </label>
             )}
             {!vm.isTrashed && vm.filters.pending_rm_review && (

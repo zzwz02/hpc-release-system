@@ -20,6 +20,7 @@ from app.modules.cicd_agent.failures.domain import (
     FailureReproCreate,
     FailureResponsibilityFeedbackCreate,
     FailureResponsibilityResolutionCreate,
+    TestCaseAnalysisRequest,
 )
 
 router = APIRouter(prefix="/api/cicd-agent", tags=["cicd-agent"])
@@ -92,6 +93,15 @@ def failure_detail(
         record_state_count=len(request.query_params.getlist("record_state")),
         user=user,
     )
+
+
+@router.post("/failures/{record_id}/test-case-analysis")
+def analyze_failure_test_case(
+    record_id: int,
+    payload: TestCaseAnalysisRequest,
+    user: dict = Depends(require_jenkins_access),
+) -> JSONResponse:
+    return service.analyze_test_case(record_id, payload, user)
 
 
 @router.post("/failures/{record_id}/trash")

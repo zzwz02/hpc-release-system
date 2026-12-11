@@ -233,7 +233,7 @@ export function FailureResponsibilitySection({
                 }
               >
                 <option value="confirm">确认 AI 判断正确</option>
-                <option value="correct">{!canResolve ? "采纳复议责任结论" : "修正最终责任人"}</option>
+                <option value="correct">{!canResolve ? "采纳分析报告中的责任结论" : "修正最终责任人"}</option>
                 <option value="unresolved">暂无法判定</option>
               </select>
             </label>

@@ -12,6 +12,7 @@ import {
   type FailureResponsibilityResolutionPayload,
 } from "./cicdAgentApi";
 import { FailureReproPanel, type ReproTask } from "./FailureReproPanel";
+import { TestCaseResultRow } from "./TestCaseResultRow";
 import { Detail, FailureResponsibilitySection } from "./FailureResponsibilitySection";
 import {
   DEVOPS_OWNER_ACCOUNT,
@@ -159,7 +160,7 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
       final_owner_account: diagnosis.suggested_role === "DevOps" ? DEVOPS_OWNER_ACCOUNT : record.code_owner || "",
       final_reason_summary: diagnosis.summary,
       final_action_suggestion: diagnosis.action_suggestion,
-      note: `参考复议 ${task.id}: ${diagnosis.responsibility_reason}`,
+      note: `参考失败分析 ${task.id}: ${diagnosis.responsibility_reason}`,
       source_repro_task_id: task.id,
     });
     setReproExpanded(false);
@@ -276,7 +277,7 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
                     setActionMode(null);
                   }}
                 >
-                  复议诊断
+                  失败分析
                 </button>
               )}
               <button
@@ -440,7 +441,7 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
             <section className="cicd-case-results" aria-label="测试 case 结果">
               <h4>测试 case 结果</h4>
               {record.test_summary.groups.map((group) => (
-                <details key={`${group.ecc_state}-${group.chip}-${group.arch}-${group.platform}-${group.image_alias}`}>
+                <details key={`${record.id}-${group.ecc_state}-${group.chip}-${group.arch}-${group.platform}-${group.image_alias}`}>
                   <summary>
                     <b>ECC {group.ecc_state} · {group.chip} · {group.platform} · {group.image_alias}</b>
                     <span>
@@ -456,25 +457,13 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
                         <th>结果</th>
                         <th>耗时</th>
                         <th>测试镜像</th>
+                        {!readOnly && <th>操作</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {group.cases.map((testCase) => (
-                        <tr key={`${testCase.name}-${testCase.image}`}>
-                          <td>{testCase.name}</td>
-                          <td className={testCase.status === "Failed" || testCase.status === "Timeout" ? "case-result-failed" : ""}>
-                            {({
-                              Passed: "通过",
-                              Failed: "失败",
-                              Timeout: "超时",
-                              Aborted: "中止",
-                              CANCEL: "取消",
-                              Exception: "执行异常",
-                            } as Record<string, string>)[testCase.status] || testCase.status}
-                          </td>
-                          <td>{testCase.duration || "N/A"}</td>
-                          <td>{testCase.image}</td>
-                        </tr>
+                        <TestCaseResultRow key={`${testCase.name}-${testCase.image}`}
+                          recordId={record.id} group={group} testCase={testCase} readOnly={readOnly} />
                       ))}
                     </tbody>
                   </table>

@@ -17,7 +17,7 @@ function mount(){return render(<MemoryRouter initialEntries={["/platform-config?
 
 it("opens node settings directly and displays highest priority first",async()=>{
   mount();await screen.findByRole("region",{name:high.name});
-  expect(screen.getByRole("link",{name:/复议节点/})).toHaveAttribute("aria-current","page");
+  expect(screen.getByRole("link",{name:/复现节点/})).toHaveAttribute("aria-current","page");
   expect(apiGet).toHaveBeenCalledWith("/api/cicd-agent/repro-nodes");
   expect(screen.getAllByRole("region").map(el=>el.getAttribute("aria-label")).filter(Boolean)).toEqual([high.name,low.name]);
   expect(screen.queryByText("新增 Agent")).not.toBeInTheDocument();
@@ -48,7 +48,7 @@ it("adds a node with priority, preserves existing nodes, and does not request cr
   const body=JSON.parse(vi.mocked(apiFetch).mock.calls[0][1]!.body as string);
   expect(body.nodes.slice(0,2)).toEqual([low,high]);
   expect(body.nodes[2]).toMatchObject({name:"new-node",priority:300,docker_host:"ssh://bot@10.0.100.85",extra_hosts:{}});
-  expect(screen.queryByRole("form",{name:"编辑复议节点"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"编辑复现节点"})).not.toBeInTheDocument();
 });
 it("preserves edits after a revision conflict and offers explicit refresh",async()=>{
   vi.mocked(apiFetch).mockRejectedValue(new Error("节点配置已被更新，请刷新后重新编辑"));
@@ -58,7 +58,7 @@ it("preserves edits after a revision conflict and offers explicit refresh",async
   expect(await screen.findByRole("alert")).toHaveTextContent("已被更新");
   expect(screen.getByLabelText("使用优先级")).toHaveValue(400);
   await userEvent.click(screen.getByRole("button",{name:"刷新"}));
-  await waitFor(()=>expect(screen.queryByRole("form",{name:"编辑复议节点"})).not.toBeInTheDocument());
+  await waitFor(()=>expect(screen.queryByRole("form",{name:"编辑复现节点"})).not.toBeInTheDocument());
 });
 it("shows no-enabled warning without inventing a local node",async()=>{
   vi.mocked(apiGet).mockResolvedValue({...pool,nodes:[{...high,enabled:false}]});

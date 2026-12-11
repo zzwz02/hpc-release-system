@@ -28,11 +28,11 @@ require_failure_lifecycle = require_roles(
 require_known_fault_manager = require_jenkins_access
 require_repro_manager = require_roles(
     "RM",
-    message="只有 RM 可以配置复议诊断 Agent",
+    message="只有 RM 可以配置失败分析 Agent",
 )
 require_node_manager = require_roles(
     "RM",
-    message="只有 RM 可以配置复议节点",
+    message="只有 RM 可以配置复现节点",
 )
 require_operations_manager = require_roles("RM", message="仅 RM 可以查看运行状态和通知记录")
 

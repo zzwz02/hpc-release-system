@@ -116,7 +116,7 @@ describe("failure recycle bin", () => {
     expect(screen.getByRole("checkbox", { name: "只看我的" })).not.toBeChecked();
     expect(screen.getByLabelText("开始时间")).toHaveValue("");
     expect(screen.getByLabelText("结束时间")).toHaveValue("");
-    expect(screen.queryByRole("checkbox", { name: /只看复议/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /只看有构建分析记录/ })).not.toBeInTheDocument();
     for (const suffix of ["", "/summary", "/filter-options"]) {
       const query = latestQuery(suffix);
       expect(query.get("record_state")).toBe("trashed");
@@ -129,7 +129,7 @@ describe("failure recycle bin", () => {
     expect(screen.getByLabelText("开始时间")).toHaveValue("2026-10-01");
     expect(screen.getByLabelText("结束时间")).toHaveValue("2026-10-31");
     expect(screen.getByRole("checkbox", { name: "只看我的" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /只看复议/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /只看有构建分析记录/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "取消待更新筛选" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "回收站" }));
     expect(screen.getByLabelText("开始时间")).toHaveValue("2025-01-01");
@@ -155,7 +155,7 @@ describe("failure recycle bin", () => {
     expect(dialog).toHaveTextContent("回收站（只读）");
     expect(dialog).toHaveTextContent("Dependency failure");
     expect(dialog).toHaveTextContent("2026-11-02 12:00:00");
-    for (const name of ["责任反馈", "处理责任", "复议诊断", "移入回收站"]) expect(within(dialog).queryByRole("button", { name })).not.toBeInTheDocument();
+    for (const name of ["责任反馈", "处理责任", "失败分析", "移入回收站"]) expect(within(dialog).queryByRole("button", { name })).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "责任链" }));
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
     expect(vi.mocked(apiGet).mock.calls.every(([path]) => !path.includes("repro-tasks"))).toBe(true);
