@@ -1,20 +1,18 @@
 /**
  * MCP — AI助手 sub-tab for the website's MCP server.
- *
- * 接入配置: personal tokens (shown once), Claude Code / Codex setup and the
- * tool list.  使用统计: totals, daily / tool / user counts and the call log.
- * Summary panels share a uniform height with internal scrolling; the call log shows up to
- * ten rows with internal scrolling. RM sees everyone; others see only
- * their own usage (the backend enforces this).
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import "./mcp.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { can } from "../../lib/accessControl";
 import mcpHarnesses from "../../../../shared/mcp_harnesses.json" with { type: "json" };
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import { McpPermissionsPane } from "./McpPermissionsPane";
 import {
@@ -33,7 +31,6 @@ import {
 type Pane = "setup" | "stats" | "permissions";
 const DAY_OPTIONS = [7, 30, 90, 365];
 const STATS_EXCLUDED_USERNAME = "zhawu";
-/** How each harness handles a server-requested confirmation (shared/mcp_harnesses.json). */
 const CONFIRM_MARKS: Record<string, { label: string; pill: string }> = {
   form: { label: "支持域账号验证表单", pill: "ok" },
   none: { label: "不支持 JIRA 评论确认", pill: "bad" },
@@ -43,10 +40,6 @@ const KIND_LABELS: Record<string, string> = { connection: "连接", tool: "工�
 
 function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function copyText(text: string) {
@@ -76,6 +69,7 @@ export function McpPage() {
 
   return (
     <section className="view active mcp-page">
+      <PageHeader title="MCP" />
       <div className="subtabs">
         <button className={`subtab${pane === "setup" ? " active" : ""}`} onClick={() => setPane("setup")}>
           接入配置
@@ -89,11 +83,16 @@ export function McpPage() {
           </button>
         )}
       </div>
-      {infoQuery.error && pane !== "permissions" && <div className="pane-error">{errorMessage(infoQuery.error)}</div>}
+      {infoQuery.error && pane !== "permissions" && (
+        <Notice tone="error">{errorMessage(infoQuery.error)}</Notice>
+      )}
       {(pane === "setup" || (pane === "permissions" && !canManagePermissions)) && (
-        <SetupPane auth={user} tools={infoQuery.data?.tools ?? []}
+        <SetupPane
+          auth={user}
+          tools={infoQuery.data?.tools ?? []}
           jiraWriteAll={infoQuery.data?.guest_jira_write_all ?? false}
-          accessWarnings={infoQuery.data?.access_warnings ?? []} />
+          accessWarnings={infoQuery.data?.access_warnings ?? []}
+        />
       )}
       {pane === "stats" && (
         <StatsPane key={`stats:${viewer}`} auth={user} canViewAll={infoQuery.data?.can_view_all ?? false} />
@@ -177,20 +176,19 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
       <div className="panel">
         <div className="panel-head"><h3>一键配置（推荐，无需登录网站）</h3></div>
         <div className="panel-body">
-          <p className="mt-0">
+          <p className="mt-0 mb-8">
             在目标机器终端运行对应命令，按提示输入<strong>域账号用户名和密码</strong>。
           </p>
-          <div role="group" aria-labelledby="mcp-setup-bash">
-            <strong id="mcp-setup-bash">Linux / macOS / WSL（Bash）</strong>
+          <div role="group" aria-labelledby="mcp-setup-bash" className="mcp-setup-group">
+            <strong id="mcp-setup-bash" className="mcp-setup-group-label">Linux / macOS / WSL（Bash）</strong>
             <CodeBlock text={bashSetupCommand} />
           </div>
-          <div role="group" aria-labelledby="mcp-setup-powershell" className="mt-12">
-            <strong id="mcp-setup-powershell">Windows（PowerShell）</strong>
+          <div role="group" aria-labelledby="mcp-setup-powershell" className="mcp-setup-group">
+            <strong id="mcp-setup-powershell" className="mcp-setup-group-label">Windows（PowerShell）</strong>
             <CodeBlock text={powershellSetupCommand} />
           </div>
-          <div className="mcp-token-notice">
-            <p><strong>⚠️ 重要提醒（多机共用规则）：</strong></p>
-            <ul>
+          <Notice tone="warn" title="重要提醒（多机共用规则）" className="mcp-token-notice">
+            <ul className="mcp-notice-list">
               <li>
                 每人仅保留 <strong>1 个有效 Token</strong>，支持多台机器共用；配置新机器时<strong>粘贴已有 Token 即可复用</strong>。
               </li>
@@ -198,25 +196,25 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
                 若<strong>重新生成 Token</strong>，其他机器上正在使用的旧 Token 将<strong>立即失效</strong>。
               </li>
             </ul>
-          </div>
+          </Notice>
         </div>
       </div>
 
       <div className="panel">
         <div className="panel-head"><h3>我的 token</h3></div>
         <div className="panel-body">
-          {tokensQuery.error && <div className="pane-error">{errorMessage(tokensQuery.error)}</div>}
+          {tokensQuery.error && <Notice tone="error">{errorMessage(tokensQuery.error)}</Notice>}
           {active ? (
             <div className="mcp-active-token">
               <code className="mcp-active-prefix">{active.token_prefix}…</code>
               <span className="pill ok">有效</span>
-              <span className="muted small">
+              <span className="muted small num">
                 {active.name} · 创建于 {active.created_at} · 最近使用 {active.last_used_at || "未使用"}
                 {active.last_client ? ` · ${active.last_client}` : ""}
               </span>
             </div>
           ) : (
-            <p className="muted mt-0">还没有有效 token。</p>
+            <p className="muted mt-0 mb-0">还没有有效 token。</p>
           )}
           <div className="flex-row gap-8 wrap mt-12">
             <input
@@ -236,15 +234,18 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
             )}
           </div>
           {created?.token && (
-            <div className="mcp-new-token">
-              <strong>新 token（只显示这一次，请立即保存；下方配置已自动填入）：</strong>
+            <Notice
+              tone="warn"
+              title="新 token（只显示这一次，请立即保存；下方配置已自动填入）："
+              className="mcp-new-token"
+            >
               <CodeBlock text={created.token} />
-            </div>
+            </Notice>
           )}
           {history.length > 0 && (
             <details className="mt-12">
-              <summary className="small muted">已失效的 token（{history.length}）</summary>
-              <div className="table mt-12">
+              <summary className="small muted pointer">已失效的 token（{history.length}）</summary>
+              <div className="table-wrap mt-10">
                 <table>
                   <thead><tr><th>token</th><th>备注</th><th>创建</th><th>最近使用</th><th>失效于</th></tr></thead>
                   <tbody>
@@ -252,9 +253,9 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
                       <tr key={token.id}>
                         <td><code>{token.token_prefix}…</code></td>
                         <td>{token.name}</td>
-                        <td className="nowrap">{token.created_at}</td>
-                        <td className="nowrap">{token.last_used_at || <span className="muted">未使用</span>}</td>
-                        <td className="nowrap">{token.revoked_at}</td>
+                        <td className="nowrap num">{token.created_at}</td>
+                        <td className="nowrap num">{token.last_used_at || <span className="muted">未使用</span>}</td>
+                        <td className="nowrap num">{token.revoked_at}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -268,12 +269,11 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
       <div className="panel">
         <div className="panel-head"><h3>手动配置（CLI 与 VS Code 扩展通用）</h3></div>
         <div className="panel-body">
-          <p className="hint mt-0">
-            展开对应的客户端，将配置内容合并到指定文件。
-            {!created?.token && <>使用已有 MCP token 替换 <code>&lt;你的 token&gt;</code>。</>}
-            保存后重启客户端。VS Code 扩展可执行「Developer: Reload Window」。
+          <p className="hint mt-0 mb-12">
+            展开对应客户端，合并配置并重启（VS Code 扩展可执行「Developer: Reload Window」）。
+            {!created?.token && <>请将 <code>&lt;你的 token&gt;</code> 替换为已有 Token。</>}
           </p>
-          <details className="mt-12">
+          <details className="mcp-manual-details">
             <summary>Claude Code</summary>
             <p className="hint">将 <code>release-system</code> 条目合并到 <code>~/.claude.json</code> 的 <code>mcpServers</code> 中。</p>
             <CodeBlock text={JSON.stringify({
@@ -282,9 +282,9 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
               },
             }, null, 2)} />
           </details>
-          <details className="mt-12">
+          <details className="mcp-manual-details">
             <summary>Codex</summary>
-            <p className="hint">在 <code>~/.codex/config.toml</code> 中添加或替换同名配置段。设置了 <code>CODEX_HOME</code> 时使用该目录。</p>
+            <p className="hint">在 <code>~/.codex/config.toml</code>（或 <code>CODEX_HOME</code> 目录）中添加或替换以下配置段。</p>
             <CodeBlock text={[
               "[mcp_servers.release-system]",
               `url = "${url}"`,
@@ -292,34 +292,28 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
               "enabled = true", "startup_timeout_sec = 30",
             ].join("\n")} />
             <p className="hint">
-              Codex 的 <code>approval_policy = "never"</code> 可能自动拒绝用户名输入表单，导致没有弹窗。
-              完全访问下可通过细粒度审批单独允许 MCP 表单。
+              若 <code>approval_policy = "never"</code> 导致无用户名确认弹窗，可在完全访问下通过细粒度审批允许 MCP 表单。
             </p>
             <details className="mcp-codex-permissions">
               <summary className="small muted">完全访问下保留用户名弹窗</summary>
               <p className="hint">
-                在实际运行 Codex 的机器上修改 <code>~/.codex/config.toml</code>（设置了 CODEX_HOME 时使用该目录），
-                以下键放在文件顶层、所有表头之前，替换已有同名键：
+                在运行 Codex 的机器上修改 <code>~/.codex/config.toml</code>，将以下键放在文件顶层、所有表头之前：
               </p>
               <CodeBlock text={[
                 'sandbox_mode = "danger-full-access"',
                 'approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_elicitations = true } }',
               ].join("\n")} />
               <p className="hint">
-                仅需恢复弹窗时保留原 <code>sandbox_mode</code>，只调整审批策略。
-                重启 Codex 或重载 VS Code 后开启新会话；命令行参数、profile、项目配置及客户端权限预设可能覆盖该设置，
-                请核对会话实际生效的策略，避免 <code>--yolo</code> 或“完全访问”预设再次将其改回 <code>never</code>。
-                若客户端不支持细粒度策略，可使用 <code>approval_policy = "on-request"</code>。
-                已有 MCP 连接和 token 可继续使用。
+                仅需恢复弹窗时保留原 <code>sandbox_mode</code>；修改后重启 Codex 并避免 <code>--yolo</code> 覆盖。
+                不支持细粒度策略时可用 <code>approval_policy = "on-request"</code>。
                 <a href="https://developers.openai.com/codex/config-reference/" target="_blank" rel="noreferrer">Codex 官方配置说明</a>
               </p>
             </details>
           </details>
-          <details className="mt-12">
+          <details className="mcp-manual-details">
             <summary>Antigravity</summary>
             <p className="hint">
-              将 <code>release-system</code> 条目合并到 <code>~/.gemini/config/mcp_config.json</code> 的 <code>mcpServers</code> 中。
-              旧版 IDE 可通过「MCP Servers → Manage MCP Servers → View raw config」确认使用的文件。
+              将 <code>release-system</code> 条目合并到 <code>~/.gemini/config/mcp_config.json</code> 的 <code>mcpServers</code> 中（旧版可通过「Manage MCP Servers → View raw config」查看路径）。
             </p>
             <CodeBlock text={JSON.stringify({
               mcpServers: {
@@ -327,7 +321,7 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
               },
             }, null, 2)} />
           </details>
-          <details className="mt-12">
+          <details className="mcp-manual-details">
             <summary>其他 harness</summary>
             <p className="hint">
               各客户端配置格式不同，请按对应文档添加 HTTP（Streamable HTTP）MCP：
@@ -352,21 +346,21 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
         </div>
       </div>
 
-
       <div className="panel">
         <div className="panel-head"><h3>可用工具</h3></div>
         <div className="panel-body">
           <p className="hint mt-0">JIRA 查询和附件下载按个人 token 所属域账号的浏览权限执行。只有发评论时会弹出表单。</p>
           {jiraWriteAll && <p className="hint mt-0">可在本人有浏览权限的 JIRA 工单上评论和上传附件。</p>}
-          {accessWarnings.map(warning => <p className="hint" key={warning}>{warning}</p>)}
-          <p className="hint mt-0">
-            用自然语言即可，例如「MC3-7672 当前是什么状态」「把 MC3-7672 下载到本地」「搜索我名下未关闭的 JIRA」。
-            查询只返回工单信息，不保存本地文件或下载附件；明确要求下载或保存时才落盘，优先使用指定目录，未指定时使用 <code>jira/&lt;KEY&gt;/</code>。
-            {tools.some(tool => tool.name === "jira_add_comment") && <>可要求「把这个结论评论到 MC3-7672」。{!jiraWriteAll && "评论需为该单经办人或 RM。"}评论以发布系统 JIRA 账号发出并注明你的名字。</>}
-            {tools.some(tool => tool.name === "jira_upload_attachment") && <>可要求「把 build.log 上传到 MC3-7672」。{!jiraWriteAll && "上传附件需为该单经办人或 RM。"}</>}
-            问到 cu-bridge、CUDA 迁移 MACA 的问题时，客户端会自动调用 <code>skill_load</code> 取内部方法再作答，不必自己提。
+          {accessWarnings.map((warning) => (
+            <Notice tone="warn" key={warning}>{warning}</Notice>
+          ))}
+          <p className="hint mt-0 mb-12">
+            查询只返回工单信息，明确要求下载时才落盘（默认 <code>jira/&lt;KEY&gt;/</code>）。
+            {tools.some((tool) => tool.name === "jira_add_comment") && <>可要求「把这个结论评论到 MC3-7672」{!jiraWriteAll && "（需为经办人或 RM）"}，评论以发布系统账号发出并署名。</>}
+            {tools.some((tool) => tool.name === "jira_upload_attachment") && <>支持上传附件{!jiraWriteAll && "（需为经办人或 RM）"}。</>}
+            涉及 cu-bridge / CUDA 迁移 MACA 时会自动调用 <code>skill_load</code>。
           </p>
-          <div className="table">
+          <div className="table-wrap">
             <table>
               <thead><tr><th>工具</th><th>分类</th><th>类型</th><th>说明</th></tr></thead>
               <tbody>
@@ -374,7 +368,7 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
                   <tr key={tool.name}>
                     <td className="nowrap"><strong>{tool.title}</strong><div className="muted small"><code>{tool.name}</code></div></td>
                     <td>{tool.category}</td>
-                    <td>{tool.read_only ? <span className="pill">只读</span> : <span className="pill warn">写入 · 需验证</span>}</td>
+                    <td>{tool.read_only ? <span className="pill neutral">只读</span> : <span className="pill warn">写入 · 需验证</span>}</td>
                     <td className="small">{tool.description}</td>
                   </tr>
                 ))}
@@ -392,7 +386,7 @@ function SetupPane({ auth, tools, jiraWriteAll, accessWarnings }: {
 // ─────────────────────────────────────────────────────────────
 
 /** Cap each viewport at ten data rows, including rows that wrap onto several lines. */
-function StatsRows({ children, className = "table" }: { children: ReactNode; className?: string }) {
+function StatsRows({ children, className = "table-wrap" }: { children: ReactNode; className?: string }) {
   const container = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = container.current;
@@ -418,7 +412,6 @@ function StatsRows({ children, className = "table" }: { children: ReactNode; cla
   return <div ref={container} className={`${className} mcp-stats-scroll`}>{children}</div>;
 }
 
-/** The token's first characters identify it; the name is only a hint. */
 function tokenPrefix(prefix: string, tokenId: number | null) {
   return prefix ? `${prefix}…` : tokenId === null ? "-" : `#${tokenId}`;
 }
@@ -507,7 +500,7 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
         <span className="muted small">{stats?.scope === "mine" ? "仅显示你本人的使用记录" : "全部用户"}</span>
         <button className="btn sm" onClick={() => void statsQuery.refetch()}>刷新</button>
       </div>
-      {statsQuery.error && <div className="pane-error">{errorMessage(statsQuery.error)}</div>}
+      {statsQuery.error && <Notice tone="error">{errorMessage(statsQuery.error)}</Notice>}
       {stats && (
         <>
           <div className="stats">
@@ -526,7 +519,7 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
             <div className="panel">
               <div className="panel-head"><h3>每日调用</h3></div>
               <div className="panel-body mcp-days mcp-stats-scroll">
-                {byDay.length === 0 && <div className="muted">暂无记录</div>}
+                {byDay.length === 0 && <EmptyState compact title="暂无记录" />}
                 {byDay.map((day) => (
                   <div key={day.day} className="mcp-day" title={`${day.day}：${day.calls} 次，失败 ${day.errors}，${day.users} 人`}>
                     <span className="mcp-day-label">{day.day.slice(5)}</span>
@@ -541,7 +534,7 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
 
             <div className="panel">
               <div className="panel-head"><h3>按工具</h3></div>
-              <div className="table mcp-stats-scroll">
+              <div className="table-wrap mcp-stats-scroll">
                 <table>
                   <thead><tr><th>分类</th><th>工具</th><th>调用</th><th>失败</th><th>人数</th><th>平均耗时</th></tr></thead>
                   <tbody>
@@ -549,10 +542,10 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
                       <tr key={`${row.kind}:${row.category}:${row.tool}`}>
                         <td>{row.category || KIND_LABELS[row.kind] || row.kind}</td>
                         <td><code>{row.tool}</code></td>
-                        <td>{row.calls}</td>
-                        <td className={row.errors ? "mcp-err" : ""}>{row.errors}</td>
-                        <td>{row.users}</td>
-                        <td className="nowrap">{row.avg_ms} ms</td>
+                        <td className="num">{row.calls}</td>
+                        <td className={row.errors ? "mcp-err num" : "num"}>{row.errors}</td>
+                        <td className="num">{row.users}</td>
+                        <td className="nowrap num">{row.avg_ms} ms</td>
                       </tr>
                     ))}
                   </tbody>
@@ -563,7 +556,7 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
             {canViewAll && (
               <div className="panel">
                 <div className="panel-head"><h3>按用户</h3></div>
-                <div className="table mcp-stats-scroll">
+                <div className="table-wrap mcp-stats-scroll">
                   <table>
                     <thead><tr><th>用户</th><th>调用</th><th>工具调用</th><th>失败</th><th>最近使用</th></tr></thead>
                     <tbody>
@@ -575,10 +568,10 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
                             </button>
                             <span className="muted small"> {row.username}</span>
                           </td>
-                          <td>{row.calls}</td>
-                          <td>{row.tool_calls}</td>
-                          <td className={row.errors ? "mcp-err" : ""}>{row.errors}</td>
-                          <td className="nowrap">{row.last_at}</td>
+                          <td className="num">{row.calls}</td>
+                          <td className="num">{row.tool_calls}</td>
+                          <td className={row.errors ? "mcp-err num" : "num"}>{row.errors}</td>
+                          <td className="nowrap num">{row.last_at}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -586,8 +579,6 @@ function StatsPane({ auth, canViewAll }: { auth: AuthScope | null | undefined; c
                 </div>
               </div>
             )}
-
-
           </div>
         </>
       )}
@@ -642,8 +633,8 @@ function LogsPanel({ auth, days, username, tokenId, includeZhawu, offset, setOff
           onChange={(event) => resetting(setTarget)(event.target.value)}
         />
       </div>
-      {logsQuery.error && <div className="pane-error">{errorMessage(logsQuery.error)}</div>}
-      <StatsRows>
+      {logsQuery.error && <Notice tone="error" className="mt-12 mb-0">{errorMessage(logsQuery.error)}</Notice>}
+      <StatsRows className="table-wrap">
         <table>
           <thead>
             <tr><th>时间</th><th>用户</th><th>Token</th><th>客户端</th><th>工具</th><th>对象</th><th>结果</th><th>耗时</th></tr>
@@ -653,7 +644,7 @@ function LogsPanel({ auth, days, username, tokenId, includeZhawu, offset, setOff
               <LogRow key={log.id} log={log} open={expanded === log.id} onToggle={() => setExpanded(expanded === log.id ? null : log.id)} />
             ))}
             {logsQuery.data && logsQuery.data.items.length === 0 && (
-              <tr><td colSpan={8} className="muted">暂无记录</td></tr>
+              <tr><td colSpan={8} className="empty">暂无记录</td></tr>
             )}
           </tbody>
         </table>
@@ -682,7 +673,7 @@ function LogRow({ log, open, onToggle }: { log: McpLog; open: boolean; onToggle:
   return (
     <>
       <tr className="mcp-log-row" onClick={onToggle}>
-        <td className="nowrap">{log.created_at}</td>
+        <td className="nowrap num">{log.created_at}</td>
         <td className="nowrap">{log.display_name || log.username}</td>
         <td className="nowrap small" title={log.token_name}>
           <code>{tokenPrefix(log.token_prefix, log.token_id)}</code>
@@ -697,7 +688,7 @@ function LogRow({ log, open, onToggle }: { log: McpLog; open: boolean; onToggle:
             : <span className="pill bad" title={log.error}>失败</span>}
           <span className="small muted"> {log.status === "ok" ? log.result_summary : log.error}</span>
         </td>
-        <td className="nowrap">{log.duration_ms} ms</td>
+        <td className="nowrap num">{log.duration_ms} ms</td>
       </tr>
       {open && (
         <tr className="mcp-log-detail">

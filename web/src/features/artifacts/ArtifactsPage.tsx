@@ -1,33 +1,32 @@
 /**
  * ArtifactsPage — 发布文档 tab.
  *
- * Mirrors index.html:738-787 (HTML) + index.html:3344-3575 (JS).
- *
  * Five artifact kinds:
- *   release_note  — Markdown  → source/render toggle + outline
- *   manual        — Markdown  → source/render toggle + outline
- *   ai4sci        — Markdown  → source/render toggle + outline
- *   data          — plain text → source only
- *   manager_review — CSV      → source/table toggle
+ *   release_note   — Markdown   → source/render toggle + outline
+ *   manual         — Markdown   → source/render toggle + outline
+ *   ai4sci         — Markdown   → source/render toggle + outline
+ *   data           — plain text → source only
+ *   manager_review — CSV        → source/table toggle
  *
- * Actions (role-gated):
- *   刷新 (RM/Owner) — POST /api/artifacts/generate then reload active kind
- *   Manager Review CSV (RM) — show field picker pane, POST /api/artifacts/manager-review
- *   Download test-scope.csv (RM) — GET /api/artifacts/test-scope.csv
- *   Download manager_review CSV — click triggers browser download of current text
- *
- * R2: staleTime:Infinity, no polling.  Explicit refetch only.
+ * R2: staleTime:Infinity, no polling. Explicit refetch only.
  */
 
-import React, { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, type ReactNode } from "react";
 import "./artifacts.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BookOpen, Cpu, Database, FileText, FolderOpen, Table2 } from "lucide-react";
 import { useAuth } from "../../api/AuthContext";
-import { apiGet } from "../../api/http";
+import { fetchState } from "../../api/state";
 import { queryKeys } from "../../api/queryKeys";
 import { useUiStore } from "../../store/uiStore";
-import { RefreshBar } from "../../components/RefreshBar";
+import { EmptyState } from "../../components/EmptyState";
 import { Markdown } from "../../components/Markdown";
+import { MarkdownOutline } from "../../components/MarkdownOutline";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { RefreshBar } from "../../components/RefreshBar";
+import { ReleaseSelector } from "../../components/ReleaseSelector";
+import { errorMessage } from "../../lib/errorMessage";
 import type { MarkdownOutlineItem } from "../../lib/markdown";
 import { formatServerTime } from "../../lib/time";
 import { canGenerateMarkdown } from "../../lib/roles";
@@ -36,7 +35,6 @@ import { downloadCsvText, parseCsvRows } from "../../lib/csv";
 import { toast } from "../../lib/toast";
 import { MANAGER_REVIEW_FIELD_OPTIONS } from "../../lib/domainMetadata";
 import type { ArtifactKind } from "./types";
-import type { StatePayload } from "../../types/state";
 import {
   fetchArtifact,
   fetchTestScopeCsv,
@@ -46,7 +44,7 @@ import {
 } from "./artifactsApi";
 
 // ---------------------------------------------------------------------------
-// Constants (mirrors index.html:1219-1225)
+// Constants
 // ---------------------------------------------------------------------------
 
 const MARKDOWN_KINDS = new Set<ArtifactKind>(["release_note", "manual", "ai4sci"]);
@@ -60,13 +58,27 @@ const KIND_LABELS: Record<ArtifactKind, string> = {
   manager_review: "Manager Review CSV",
 };
 
-// Short descriptions for the landing empty-state tiles.
-const KIND_DESC: Record<ArtifactKind, { icon: string; desc: string }> = {
-  release_note: { icon: "📝", desc: "本轮发布的整体说明，Markdown 渲染 / 源码切换 + 大纲。" },
-  manual:       { icon: "📘", desc: "HPC 应用使用手册，按 app 聚合，支持渲染与大纲导航。" },
-  ai4sci:       { icon: "🤖", desc: "AI4Sci 应用手册，AI4Sci 类型 app 的使用文档。" },
-  data:         { icon: "🗃️", desc: "结构化的 release-data 纯文本，便于核对原始字段。" },
-  manager_review: { icon: "📊", desc: "管理评审导出：自选字段生成可下载的 CSV 汇总表。" },
+const KIND_DESC: Record<ArtifactKind, { icon: ReactNode; desc: string }> = {
+  release_note: {
+    icon: <FileText size={18} />,
+    desc: "本轮发布整体说明，支持渲染与大纲导航。",
+  },
+  manual: {
+    icon: <BookOpen size={18} />,
+    desc: "HPC 应用使用手册，按 App 聚合。",
+  },
+  ai4sci: {
+    icon: <Cpu size={18} />,
+    desc: "AI4Sci 类型应用的使用文档。",
+  },
+  data: {
+    icon: <Database size={18} />,
+    desc: "结构化 release-data 原始文本。",
+  },
+  manager_review: {
+    icon: <Table2 size={18} />,
+    desc: "自选字段生成可下载的管理评审 CSV。",
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -77,14 +89,12 @@ function CsvTable({ text }: { text: string }) {
   const rows = parseCsvRows(text).filter((r) => r.some((c) => c.trim()));
   if (!rows.length) {
     return (
-      <div className="artifact-csv-empty muted p-24-12">
-        暂无 CSV 内容，请点击刷新生成。
-      </div>
+      <EmptyState compact title="暂无 CSV 内容，请点击刷新生成。" />
     );
   }
   const [header, ...body] = rows;
   return (
-    <div className="table scroll-x">
+    <div className="table-wrap scroll-x">
       <table className="report-table artifact-csv-report">
         <thead>
           <tr>
@@ -108,40 +118,6 @@ function CsvTable({ text }: { text: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// OutlineNav — sticky narrow ToC for a rendered Markdown doc (mirrors wiki)
-// ---------------------------------------------------------------------------
-
-function OutlineNav({ outline }: { outline: MarkdownOutlineItem[] }) {
-  return (
-    <div className="wiki-outline" data-testid="artifact-outline">
-      <div className="wiki-outline-head">目录</div>
-      <div className="wiki-outline-list">
-        {outline.length === 0 ? (
-          <div className="small muted p-6-8">
-            这份文档暂无小标题。
-          </div>
-        ) : (
-          <div className="wiki-outline-tree">
-            {outline.map((item, idx) => {
-              const indent = Math.max(0, Math.min(item.level, 4) - 1) * 10;
-              return (
-                <div
-                  key={idx}
-                  className={`wiki-outline-row lv${Math.min(item.level, 4)}`}
-                  style={{ "--wiki-outline-indent": `${indent}px` } as React.CSSProperties}
-                >
-                  <a href={`#${item.id}`} title={item.title}>{item.title}</a>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // ArtifactViewer — source/render/table toggle for one kind
 // ---------------------------------------------------------------------------
 
@@ -155,11 +131,9 @@ function ArtifactViewer({ kind, result }: ArtifactViewerProps) {
   const isCsv = CSV_KINDS.has(kind);
   const renderable = isMarkdown || isCsv;
 
-  // Default to render mode for renderable kinds; source mode for plain text
   const [mode, setMode] = useState<"source" | "render">(renderable ? "render" : "source");
   const [outline, setOutline] = useState<MarkdownOutlineItem[]>([]);
 
-  // Reset to render when kind changes
   useEffect(() => {
     setMode(renderable ? "render" : "source");
   }, [kind, renderable]);
@@ -168,8 +142,8 @@ function ArtifactViewer({ kind, result }: ArtifactViewerProps) {
   const modeText = isMarkdown
     ? sourceMode ? "Markdown 源码" : "Markdown 渲染预览"
     : isCsv
-    ? sourceMode ? "CSV 源码" : "CSV 表格预览"
-    : "源码";
+      ? sourceMode ? "CSV 源码" : "CSV 表格预览"
+      : "源码";
 
   const metaText = result.generatedAt
     ? `${modeText} · 存档于 ${formatServerTime(result.generatedAt)}`
@@ -193,7 +167,6 @@ function ArtifactViewer({ kind, result }: ArtifactViewerProps) {
         )}
       </div>
 
-      {/* Source textarea */}
       {sourceMode && (
         <textarea
           className="artifact block"
@@ -202,7 +175,6 @@ function ArtifactViewer({ kind, result }: ArtifactViewerProps) {
         />
       )}
 
-      {/* Rendered: Markdown — content wide (first) + sticky narrow outline (G + H) */}
       {!sourceMode && isMarkdown && (
         <div className="artifact-reader-grid">
           <div className="artifact-reader-main">
@@ -213,11 +185,10 @@ function ArtifactViewer({ kind, result }: ArtifactViewerProps) {
               onOutline={setOutline}
             />
           </div>
-          <OutlineNav outline={outline} />
+          <MarkdownOutline items={outline} data-testid="artifact-outline" />
         </div>
       )}
 
-      {/* Rendered: CSV table */}
       {!sourceMode && isCsv && <CsvTable text={result.text} />}
     </div>
   );
@@ -260,20 +231,18 @@ function ManagerReviewPane({ releaseId, onGenerated }: ManagerReviewPaneProps) {
       await generateManagerReview(releaseId, fields);
       onGenerated();
     } catch (e) {
-      setError("生成失败：" + (e instanceof Error ? e.message : String(e)));
+      setError(`生成失败：${errorMessage(e)}`);
     } finally {
       setGenerating(false);
     }
   }
 
   return (
-    <div className="manager-review-pane mt-12">
-      <p className="hint mt-0">
-        Manager Review CSV 包含当前版本的所有报名 App。请选择需要输出的字段。
+    <div className="manager-review-pane">
+      <p className="hint mt-0 mb-0">
+        包含当前版本所有报名 App，请选择需要输出的字段。
       </p>
-      <div
-        className="form grid-4col mt-12"
-      >
+      <div className="manager-review-fields">
         {MANAGER_REVIEW_FIELD_OPTIONS.map((f) => (
           <label key={f.key} className="check">
             <input
@@ -293,8 +262,12 @@ function ManagerReviewPane({ releaseId, onGenerated }: ManagerReviewPaneProps) {
         >
           {generating ? "生成中…" : "生成并刷新 CSV"}
         </button>
-        {error && <span className="action-err" role="alert">{error}</span>}
       </div>
+      {error && (
+        <Notice tone="error" className="mt-12 mb-0">
+          {error}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -313,32 +286,31 @@ export function ArtifactsPage() {
 
   const releaseId = selectedReleaseId;
 
-  // Releases list for the version selector (shared cache key with the other
-  // tabs).  R2: staleTime Infinity, no polling — explicit refetch only.
   const { data: stateData } = useQuery({
     queryKey: queryKeys.state.summary(user, releaseId || undefined),
-    queryFn: () =>
-      apiGet<StatePayload>(
-        releaseId ? `/api/state?release_id=${encodeURIComponent(releaseId)}` : "/api/state",
-      ),
+    queryFn: () => fetchState(releaseId || undefined),
     staleTime: Infinity,
     refetchInterval: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchOnMount: true,
   });
+
+  useEffect(() => {
+    if (stateData?.release?.id && !releaseId && typeof setSelectedReleaseId === "function") {
+      queryClient.setQueryData(queryKeys.state.summary(user, stateData.release.id), stateData);
+      setSelectedReleaseId(stateData.release.id);
+    }
+  }, [stateData, releaseId, setSelectedReleaseId, queryClient, user]);
   const releases = stateData?.releases ?? [];
-  const canGenerate = canGenerateMarkdown(user);  // RM or Owner
+  const canGenerate = canGenerateMarkdown(user);
   const canManagerReview = can(user?.role, "artifact.generate.manager_review");
   const canExportTestScope = can(user?.role, "artifact.export.test_scope");
 
-  // Which artifact kind is currently shown (null = nothing → picker cards)
   const [activeKind, setActiveKind] = useState<ViewKind>(null);
-  // Generating spinner for the main 刷新 button
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
 
-  // Fetch the active artifact (plain text)
   const {
     data: artifactResult,
     isFetching: artifactFetching,
@@ -356,11 +328,10 @@ export function ArtifactsPage() {
     refetchOnMount: true,
   });
 
-  // Pre-fetch test-scope CSV (lazy — only queried when downloaded)
   const { refetch: refetchTestScope } = useQuery({
     queryKey: queryKeys.artifacts.testScope(user, releaseId),
     queryFn: () => fetchTestScopeCsv(releaseId),
-    enabled: false,  // fetched on demand only
+    enabled: false,
     staleTime: 0,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -368,23 +339,18 @@ export function ArtifactsPage() {
     refetchInterval: false,
   });
 
-  // When kind changes, scroll to top (best-effort — jsdom silently ignores)
   useEffect(() => {
     try { window.scrollTo({ top: 0 }); } catch { /* no-op in test env */ }
   }, [activeKind]);
 
-  // Cards ARE the picker — selecting a card opens that doc in the viewer.
   function handleSelectKind(kind: ArtifactKind) {
     setActiveKind(kind);
   }
 
-  // Contextual "← 文档列表" — return to the card picker.
   function handleBackToPicker() {
     setActiveKind(null);
   }
 
-  // 刷新 button: generate draft artifacts then reload the active kind.
-  // Mirrors refreshArtifactsView().  Stable ref via useCallback.
   const handleRefresh = useCallback(async () => {
     if (!releaseId) return;
     setRefreshing(true);
@@ -393,19 +359,17 @@ export function ArtifactsPage() {
       if (canGenerate) {
         await generateArtifacts(releaseId);
       }
-      // Invalidate all artifact queries for this release so next fetch is fresh
       await queryClient.invalidateQueries({ queryKey: queryKeys.artifacts.root(user, releaseId) });
       if (activeKind) {
         await refetchArtifact();
       }
     } catch (e) {
-      setRefreshError("刷新失败：" + (e instanceof Error ? e.message : String(e)));
+      setRefreshError(`刷新失败：${errorMessage(e)}`);
     } finally {
       setRefreshing(false);
     }
   }, [releaseId, canGenerate, queryClient, activeKind, refetchArtifact, user]);
 
-  // After manager-review CSV is generated, reload it in the viewer
   async function handleManagerGenerated() {
     await queryClient.invalidateQueries({
       queryKey: queryKeys.artifacts.byKind(user, releaseId, "manager_review"),
@@ -417,7 +381,6 @@ export function ArtifactsPage() {
     }
   }
 
-  // Download test-scope.csv by fetching on demand and triggering a save
   async function handleDownloadTestScope() {
     if (!releaseId) return;
     try {
@@ -425,11 +388,10 @@ export function ArtifactsPage() {
       const text = res.data ?? "";
       downloadCsvText(`test-scope-${releaseId}.csv`, text);
     } catch (e) {
-      toast.error("下载失败：" + (e instanceof Error ? e.message : String(e)));
+      toast.error(`下载失败：${errorMessage(e)}`);
     }
   }
 
-  // Download the currently displayed manager_review CSV text
   function handleDownloadManagerCsv() {
     if (!artifactResult?.text) return;
     downloadCsvText(artifactResult.name || "manager_review.csv", artifactResult.text);
@@ -439,40 +401,40 @@ export function ArtifactsPage() {
 
   return (
     <section className="view active">
-      <div className="page-toolbar">
-        <h2>发布文档</h2>
-        {releases.length > 0 && (
-          <select
-            className="input select-inline"
-            value={releaseId || ""}
-            onChange={(e) => setSelectedReleaseId(e.target.value)}
-            aria-label="选择 release"
-          >
-            {releases.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <span className="spacer" />
-        {refreshError && (
-          <span className="small danger-text">{refreshError}</span>
-        )}
-        {releaseId && canExportTestScope && (
-          <button
-            className="btn sm"
-            onClick={() => void handleDownloadTestScope()}
-          >
-            下载 test-scope.csv
-          </button>
-        )}
-        <RefreshBar
-          dataUpdatedAt={dataUpdatedAt}
-          onRefresh={() => void handleRefresh()}
-          isFetching={isFetching}
-        />
-      </div>
+      <PageHeader
+        title="发布文档"
+        meta={
+          releases.length > 0 ? (
+            <ReleaseSelector
+              releases={releases}
+              value={releaseId || ""}
+              onChange={setSelectedReleaseId}
+              ariaLabel="选择 release"
+            />
+          ) : undefined
+        }
+        actions={
+          <>
+            {releaseId && canExportTestScope && (
+              <button
+                className="btn sm"
+                onClick={() => void handleDownloadTestScope()}
+              >
+                下载 test-scope.csv
+              </button>
+            )}
+            <RefreshBar
+              dataUpdatedAt={dataUpdatedAt}
+              onRefresh={() => void handleRefresh()}
+              isFetching={isFetching}
+            />
+          </>
+        }
+      />
+
+      {refreshError && (
+        <Notice tone="error">{refreshError}</Notice>
+      )}
 
       <div className="panel">
         <div className="panel-head">
@@ -480,22 +442,20 @@ export function ArtifactsPage() {
         </div>
         <div className="panel-body">
           {!releaseId && (
-            <p className="muted">请先在顶部选择一个 Release。</p>
+            <EmptyState compact title="请先在顶部选择一个 Release。" />
           )}
 
           {releaseId && (
             <>
-              {/* Landing — the 5 doc-kind cards ARE the picker (no redundant
-                  button row). Shown until a document is selected. */}
               {!activeKind && (
                 <div className="artifact-empty" data-testid="artifact-empty">
                   <div className="artifact-empty-head">
-                    <span className="artifact-empty-ic">📂</span>
+                    <span className="artifact-empty-ic" aria-hidden="true">
+                      <FolderOpen size={20} />
+                    </span>
                     <div>
                       <h3>选择一份发布文档查看</h3>
-                      <p className="muted small">
-                        点击下方任一文档卡片，在此处渲染对应内容。
-                      </p>
+                      <p className="muted small">点击下方卡片直接查看或导出。</p>
                     </div>
                   </div>
                   <div className="artifact-kind-grid">
@@ -506,7 +466,7 @@ export function ArtifactsPage() {
                         className="artifact-kind-card"
                         onClick={() => handleSelectKind(kind)}
                       >
-                        <span className="ak-ic">{KIND_DESC[kind].icon}</span>
+                        <span className="ak-ic" aria-hidden="true">{KIND_DESC[kind].icon}</span>
                         <span className="ak-title">{KIND_LABELS[kind]}</span>
                         <span className="ak-desc muted small">{KIND_DESC[kind].desc}</span>
                       </button>
@@ -517,7 +477,7 @@ export function ArtifactsPage() {
                         className="artifact-kind-card"
                         onClick={() => handleSelectKind("manager_review")}
                       >
-                        <span className="ak-ic">{KIND_DESC.manager_review.icon}</span>
+                        <span className="ak-ic" aria-hidden="true">{KIND_DESC.manager_review.icon}</span>
                         <span className="ak-title">管理评审导出</span>
                         <span className="ak-desc muted small">{KIND_DESC.manager_review.desc}</span>
                       </button>
@@ -526,7 +486,6 @@ export function ArtifactsPage() {
                 </div>
               )}
 
-              {/* Document view — contextual actions bar + viewer */}
               {activeKind && (
                 <>
                   <div className="artifact-context-bar">
@@ -551,7 +510,6 @@ export function ArtifactsPage() {
                     )}
                   </div>
 
-                  {/* Manager review field picker (contextual to the manager kind) */}
                   {activeKind === "manager_review" && canManagerReview && (
                     <ManagerReviewPane
                       releaseId={releaseId}
@@ -561,11 +519,11 @@ export function ArtifactsPage() {
 
                   <div id="artifactViewer">
                     {artifactError ? (
-                      <p className="log danger-text mt-12">
-                        加载失败：{(artifactError as Error).message}
-                      </p>
+                      <Notice tone="error" className="mt-12 mb-0">
+                        加载失败：{errorMessage(artifactError)}
+                      </Notice>
                     ) : artifactFetching ? (
-                      <p className="muted mt-12">加载中…</p>
+                      <EmptyState compact title="加载中…" />
                     ) : artifactResult ? (
                       <ArtifactViewer kind={activeKind} result={artifactResult} />
                     ) : null}
