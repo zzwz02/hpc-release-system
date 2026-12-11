@@ -1,4 +1,7 @@
 import "./cicdAgent.css";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { errorMessage } from "../../lib/errorMessage";
 import { FailureNotificationToggle } from "./FailureNotificationToggle";
 import { DingTalkNotificationSetting } from "./DingTalkNotificationSetting";
 import { FailureLifecycleDialog } from "./FailureLifecycleDialog";
@@ -6,7 +9,6 @@ import { KnownFaultDialog } from "./KnownFaultRules";
 import { FailureFilterBar } from "./FailureFilterBar";
 import { FailureListTable } from "./FailureListTable";
 import { FailureDetailDrawer } from "./FailureDetailDrawer";
-import { errorText } from "./failureFormatters";
 import { useJenkinsFailures } from "./useJenkinsFailures";
 
 export function JenkinsFailuresPage() {
@@ -37,58 +39,65 @@ export function JenkinsFailuresPage() {
         </div>
       )}
 
-      <div className="page-toolbar">
-        <h2>Jenkins失败查询</h2>
-        <span className="muted small">
-          匹配记录：{vm.pageInfo?.total ?? vm.summaryQuery.data?.total_records ?? 0}
-        </span>
-        <label className="check cicd-agent-own-toggle">
-          <input
-            type="checkbox"
-            checked={vm.onlyMine}
-            disabled={!vm.currentUsername}
-            onChange={(event) => vm.toggleOnlyMine(event.target.checked)}
-          />
-          只看我的
-        </label>
-        {!vm.isTrashed && (
-          <label className="check cicd-agent-review-toggle">
-            <input
-              type="checkbox"
-              checked={Boolean(vm.filters.has_repro)}
-              onChange={(event) => vm.updateFilter("has_repro", event.target.checked)}
-            />
-            只看复议（待更新 {vm.pageInfo?.pending_repro_update_count ?? 0}）
-          </label>
-        )}
-        {!vm.isTrashed && vm.filters.pending_rm_review && (
-          <button
-            className="btn ghost sm"
-            type="button"
-            onClick={() => vm.updateFilter("pending_rm_review", false)}
-            title="取消旧链接带入的待更新筛选"
-          >
-            取消待更新筛选
-          </button>
-        )}
-        <div className="spacer" />
-        {!vm.isTrashed && (
-          <FailureNotificationToggle
-            key={vm.currentUsername}
-            username={vm.currentUsername}
-            role={vm.currentRole}
-          />
-        )}
-        {!vm.isTrashed && (
-          <DingTalkNotificationSetting
-            key={`dingtalk:${vm.currentUsername}`}
-            username={vm.currentUsername}
-            role={vm.currentRole}
-          />
-        )}
-        <button className="btn sm" type="button" onClick={vm.refresh}>刷新</button>
-        <button className="btn ghost sm" type="button" onClick={vm.resetFilters}>重置</button>
-      </div>
+      <PageHeader
+        title="Jenkins失败查询"
+        meta={
+          <>
+            <span className="muted small num">
+              匹配记录：{vm.pageInfo?.total ?? vm.summaryQuery.data?.total_records ?? 0}
+            </span>
+            <label className="check cicd-agent-own-toggle">
+              <input
+                type="checkbox"
+                checked={vm.onlyMine}
+                disabled={!vm.currentUsername}
+                onChange={(event) => vm.toggleOnlyMine(event.target.checked)}
+              />
+              只看我的
+            </label>
+            {!vm.isTrashed && (
+              <label className="check cicd-agent-review-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(vm.filters.has_repro)}
+                  onChange={(event) => vm.updateFilter("has_repro", event.target.checked)}
+                />
+                只看复议（待更新 {vm.pageInfo?.pending_repro_update_count ?? 0}）
+              </label>
+            )}
+            {!vm.isTrashed && vm.filters.pending_rm_review && (
+              <button
+                className="btn ghost sm"
+                type="button"
+                onClick={() => vm.updateFilter("pending_rm_review", false)}
+                title="取消旧链接带入的待更新筛选"
+              >
+                取消待更新筛选
+              </button>
+            )}
+          </>
+        }
+        actions={
+          <>
+            {!vm.isTrashed && (
+              <FailureNotificationToggle
+                key={vm.currentUsername}
+                username={vm.currentUsername}
+                role={vm.currentRole}
+              />
+            )}
+            {!vm.isTrashed && (
+              <DingTalkNotificationSetting
+                key={`dingtalk:${vm.currentUsername}`}
+                username={vm.currentUsername}
+                role={vm.currentRole}
+              />
+            )}
+            <button className="btn sm" type="button" onClick={vm.refresh}>刷新</button>
+            <button className="btn ghost sm" type="button" onClick={vm.resetFilters}>重置</button>
+          </>
+        }
+      />
 
       <FailureFilterBar
         filters={vm.filters}
@@ -132,14 +141,14 @@ export function JenkinsFailuresPage() {
       />
 
       {vm.recordsQuery.error && (
-        <div className="error-banner">
-          加载失败：{vm.recordsQuery.error instanceof Error ? vm.recordsQuery.error.message : String(vm.recordsQuery.error)}
-        </div>
+        <Notice tone="error">
+          加载失败：{errorMessage(vm.recordsQuery.error)}
+        </Notice>
       )}
       {(vm.optionsQuery.error || vm.summaryQuery.error) && (
-        <div className="error-banner" role="alert">
-          加载失败：{errorText(vm.optionsQuery.error || vm.summaryQuery.error)}
-        </div>
+        <Notice tone="error">
+          加载失败：{errorMessage(vm.optionsQuery.error || vm.summaryQuery.error)}
+        </Notice>
       )}
 
       {vm.isRm && vm.lifecycle && (

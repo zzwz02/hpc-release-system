@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Copy, Link2, Pause, Play, RefreshCw, Unlink, X } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 
 const ENDPOINT = "/api/cicd-agent/failure-notifications/dingtalk";
 type Binding = {
@@ -117,7 +119,7 @@ function BindingDialog({ username, role, binding, error, onRefresh, onClose }: {
               onClick={() => issue.mutate()}><Link2 size={15} />{issue.isPending ? "生成中..." : code ? "重新生成" : "生成绑定码"}</button>
           </div>
         </>}
-        {failure && <p className="action-err" role="alert">{failure.message}</p>}
+        {failure && <Notice tone="error">{errorMessage(failure)}</Notice>}
         <button className="btn ghost sm" type="button" disabled={busy} onClick={onRefresh}><RefreshCw size={14} />刷新状态</button>
       </div>
     </div>

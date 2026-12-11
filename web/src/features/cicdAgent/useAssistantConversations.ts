@@ -5,6 +5,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { useAuth } from "../../api/AuthContext";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import {
   createAssistantConversation,
@@ -203,7 +204,7 @@ export function useAssistantConversations() {
         })
         .catch((err) => {
           if (cancelled) return;
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         })
         .finally(() => {
           if (!cancelled) setLoadingConversations(false);
@@ -240,7 +241,7 @@ export function useAssistantConversations() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(errorMessage(err));
       })
       .finally(() => {
         if (!cancelled) setLoadingMessages(false);
@@ -433,7 +434,7 @@ export function useAssistantConversations() {
         );
         return;
       }
-      const messageText = err instanceof Error ? err.message : String(err);
+      const messageText = errorMessage(err);
       setError(messageText);
       setMessages((current) => [
         ...current.filter((item) => item.id !== tempId && item.id !== assistantTempId),
@@ -489,7 +490,7 @@ export function useAssistantConversations() {
         );
         return;
       }
-      const messageText = err instanceof Error ? err.message : String(err);
+      const messageText = errorMessage(err);
       setError(messageText);
       setMessages((current) =>
         current.map((item) =>
@@ -531,7 +532,7 @@ export function useAssistantConversations() {
     try {
       await createConversation();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -550,7 +551,7 @@ export function useAssistantConversations() {
         setConversationState(EMPTY_STATE);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setDeleting(false);
     }
@@ -584,7 +585,7 @@ export function useAssistantConversations() {
       setEditingTitle(false);
       toast.success("会话标题已更新");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setRenaming(false);
     }
@@ -596,7 +597,7 @@ export function useAssistantConversations() {
       await writeClipboard(text);
       toast.success("已复制回答");
     } catch (err) {
-      toast.error(`复制失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`复制失败：${errorMessage(err)}`);
     }
   }
 

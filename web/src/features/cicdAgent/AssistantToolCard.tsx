@@ -4,6 +4,7 @@ import {
   type TextMessagePartComponent,
 } from "@assistant-ui/react";
 import { Markdown } from "../../components/Markdown";
+import { Notice } from "../../components/Notice";
 
 const ROUTE_LABELS: Record<string, string> = {
   static_publish_overview: "发布概要",
@@ -131,8 +132,8 @@ export function AssistantUiMessage({
       className={`cicd-agent-chat-message ${message.role}${customFlag(message, "error") ? " bad" : ""}`}
     >
       <div className="cicd-agent-chat-role">
-        {message.role === "user" ? "你" : "CICD助手"}
-        <span>{displayMessageTime(message.createdAt)}</span>
+        <span>{message.role === "user" ? "你" : "CICD助手"}</span>
+        <span className="num">{displayMessageTime(message.createdAt)}</span>
       </div>
       {content ? (
         <MessagePrimitive.Parts
@@ -160,17 +161,22 @@ export function AssistantUiMessage({
         </div>
       ) : null}
       {tools.length ? (
-        <small>{message.status?.type === "running" ? "正在使用工具" : "使用工具"}：{tools.join(", ")}</small>
+        <div className="cicd-agent-chat-tools">
+          <span className="muted small">{message.status?.type === "running" ? "正在使用工具" : "使用工具"}：</span>
+          {tools.map((toolName) => (
+            <span key={toolName} className="pill neutral">{toolName}</span>
+          ))}
+        </div>
       ) : null}
       {message.role === "assistant" && (route || timingItems.length) ? (
-        <small className="cicd-agent-chat-observation">
+        <small className="cicd-agent-chat-observation num">
           {route ? `路线：${routeLabel(route)}` : ""}
           {route && timingItems.length ? " · " : ""}
           {timingItems.join(" · ")}
         </small>
       ) : null}
-      {toolError ? <small className="danger-text">查询工具不可用：{toolError}</small> : null}
-      {agentError ? <small className="danger-text">助手调用异常：{agentError}</small> : null}
+      {toolError ? <Notice tone="error" className="cicd-agent-chat-notice">查询工具不可用：{toolError}</Notice> : null}
+      {agentError ? <Notice tone="error" className="cicd-agent-chat-notice">助手调用异常：{agentError}</Notice> : null}
     </MessagePrimitive.Root>
   );
 }

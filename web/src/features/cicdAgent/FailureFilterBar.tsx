@@ -1,3 +1,4 @@
+import { EmptyState } from "../../components/EmptyState";
 import type {
   FailureFilterOptionsResponse,
   FailureRecordFilters,
@@ -156,11 +157,11 @@ export function FailureFilterBar({
               onClick={() => onApplySummaryFilter(group.group)}
             >
               <span>{summaryDisplayValue(summaryGroup, group.group, displayNames)}</span>
-              <strong>{group.failure_count}</strong>
-              <small>{group.job_count} jobs · {group.project_count} projects</small>
+              <strong className="num">{group.failure_count}</strong>
+              <small className="num">{group.job_count} jobs · {group.project_count} projects</small>
             </button>
           )) : (
-            <div className="panel muted center p-2r">暂无聚合数据</div>
+            <EmptyState compact className="panel grid-span-all" title="暂无聚合数据" />
           )}
         </div>
         {allSummaryGroupsCount > SUMMARY_COLLAPSED_LIMIT && (

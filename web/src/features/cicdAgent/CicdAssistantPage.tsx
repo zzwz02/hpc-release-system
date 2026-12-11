@@ -1,4 +1,5 @@
 import "./cicdAgent.css";
+import { Notice } from "../../components/Notice";
 import { AssistantSidebar } from "./AssistantSidebar";
 import { AssistantThreadPane } from "./AssistantThreadPane";
 import { useAssistantConversations } from "./useAssistantConversations";
@@ -8,7 +9,7 @@ export function CicdAssistantPage() {
 
   return (
     <section className="view active cicd-agent-chat-view cicd-agent-v2-view">
-      {assistant.error && <div className="error-banner">调用失败：{assistant.error}</div>}
+      {assistant.error && <Notice tone="error">调用失败：{assistant.error}</Notice>}
 
       <section className="cicd-agent-chat-shell cicd-agent-v2-shell">
         <AssistantSidebar

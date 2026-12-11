@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import type { FailureLifecycleAction, FailureRecordListItem } from "./cicdAgentApi";
 
 const LABELS = { trash: "移入回收站", restore: "恢复记录", purge: "彻底删除" };
@@ -39,7 +41,7 @@ export function FailureLifecycleDialog({ records, batch = false, action, onSubmi
       await onSubmit(reason.trim());
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setSubmitting(false);
     }
@@ -51,7 +53,7 @@ export function FailureLifecycleDialog({ records, batch = false, action, onSubmi
       await onRefresh();
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setSubmitting(false);
     }
@@ -108,7 +110,7 @@ export function FailureLifecycleDialog({ records, batch = false, action, onSubmi
           <input type="text" value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
             autoComplete="off" disabled={submitting} />
         </label>}
-        {error && <p className="action-err" role="alert">{error}</p>}
+        {error && <Notice tone="error">{error}</Notice>}
       </div>
       <div className="dialog-actions">
         {error && <button className="btn" type="button" disabled={submitting} onClick={() => void refresh()}>刷新记录</button>}

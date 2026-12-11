@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, History, Pencil, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
 import { apiFetch, apiGet, apiPost } from "../../api/http";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { confirmDialog, getActiveConfirm } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import { todayString, type FailureRecordListItem } from "./cicdAgentApi";
 import "./knownFaultRules.css";
@@ -25,7 +28,6 @@ type RuleHistory = { rule?: Rule; hit_count: number; versions: { revision: numbe
 const endpoint = "/api/cicd-agent/known-fault-rules";
 const stateLabel: Record<string, string> = { active: "生效中", disabled: "已停用", expired: "已到期", scheduled: "待生效", deleted: "已删除" };
 const split = (value: string) => value.split(/[\n,，]/).map(s => s.trim()).filter(Boolean);
-const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const localTime = (date: Date) => date.toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" }).replace(" ", "T").slice(0, 16);
 
 function initialConfig(records: FailureRecordListItem[]): Config {
@@ -99,13 +101,13 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
       .then(result => { if (cancelled) return; setScope(result);
         if (!scopeRule && scopeIds) setEditor(previous => previous ? { ...previous, config: { ...previous.config, ...result.defaults,
           test_statuses: result.defaults.test_statuses.length ? result.defaults.test_statuses : ["Failed"] } } : previous);
-      }).catch(e => { if (!cancelled) setError(errorText(e)); }).finally(() => { if (!cancelled) setScopeLoading(false); });
+      }).catch(e => { if (!cancelled) setError(errorMessage(e)); }).finally(() => { if (!cancelled) setScopeLoading(false); });
     return () => { cancelled = true; };
   }, [scopeMode, scopeRule, scopeIds]);
 
   async function run(task: () => Promise<void>) {
     setError(""); setMessage(""); setBusy(true);
-    try { await task(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    try { await task(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   function update<K extends keyof Config>(key: K, value: Config[K]) {
     setEditor(previous => previous ? { ...previous, config: { ...previous.config, [key]: value } } : previous);
@@ -181,9 +183,9 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
       <button className="btn primary" disabled={busy || (!manager && !selectedRecords.length)} onClick={() => { setEditor({ config: initialConfig(selectedRecords) }); clearPreview(); setHistory(null); }}><Plus size={16} />{manager ? "新增规则" : "上报 JIRA 故障"}</button>
       <button className="btn" disabled={busy} aria-label="刷新规则" title="刷新规则" onClick={() => void query.refetch()}><RefreshCw size={16} /></button>
     </div></div>
-    {(error || query.error) && <div className="error-banner" role="alert">{error || errorText(query.error)}</div>}
-    {message && <div className="known-fault-notice" role="status"><Check size={16} />{message}</div>}
-    {!manager && <p className="muted small">仅管理本人上报的规则。可从自己的构建或测试失败记录进入上报；Job、APP、失败阶段与 Code Owner 由系统锁定。</p>}
+    {(error || query.error) && <Notice tone="error">{error || errorMessage(query.error)}</Notice>}
+    {message && <Notice tone="ok">{message}</Notice>}
+    {!manager && <p className="muted small">仅管理本人上报的规则；Job、APP、失败阶段与 Code Owner 由系统锁定。</p>}
     {editor && c && <form key={`${editor.rule?.id || 'new'}:${editor.rule?.revision || 0}:${c.mode}`} className="known-fault-editor" onSubmit={e => { e.preventDefault(); void save(); }}>
       <div className="known-fault-form-grid">
         {manager && <label>规则名称<input className="input" required maxLength={120} value={c.name} onChange={e => update("name", e.target.value)} /></label>}
@@ -200,14 +202,14 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
         {c.owner_role === "DevOps" && <label>跟进域账号<input className="input" required value={c.owner_account} onChange={e => update("owner_account", e.target.value)} /></label>}
       </div>
       {c.mode === "test_incident" && <>
-        <p className="muted small">同一条件多选为“或”，不同条件之间为“且”。全部仅取消该条件的限制。按结构化结果关联 JIRA，不代表系统读取并确认了测试日志根因。</p>
+        <p className="muted small">同条件多选为“或”，跨条件为“且”；按结构化结果关联 JIRA，不代表确认日志根因。</p>
         {scopeLoading && <p role="status">正在读取测试条件…</p>}
         <div className="known-fault-form-grid">{([['chips', 'Chip'], ['platforms', '平台'], ['ecc_states', 'ECC'], ['case_names', 'Case'], ['test_statuses', '异常状态']] as const).map(([key, label]) =>
           <ScopeSelect key={key} label={label} values={c[key] || []} options={scope?.options[key] || (key === "test_statuses" ? ["Failed", "Timeout", "Exception"] : key === "ecc_states" ? ["ON", "OFF"] : [])} allowAll={key !== "test_statuses"} onChange={v => update(key, v)} />)}</div>
       </>}
       {c.mode === "signature" && <><label>关键错误（全部匹配）<textarea className="input" required rows={4} value={c.error_patterns.join("\n")}
         title="每行一条；支持 * 和 ? 通配符，匹配实际失败步骤；历史记录无步骤日志时使用已保存的关键错误" onChange={e => update("error_patterns", e.target.value.split("\n"))} /></label>
-        <p className="muted small">已带入记录中保存的关键错误，可修改为稳定的 SDK 报错片段，去掉步骤编号、耗时等易变内容。每行一个条件，全部命中才关联；填写 JIRA 或原因说明本身不会触发匹配。保存后先预览确认范围。</p>
+        <p className="muted small">每行一个错误片段，全部命中才关联；建议去除编号、耗时等易变内容并保存后预览范围。</p>
         <label className="known-fault-check"><input type="checkbox" checked={c.ignore_versions} onChange={e => update("ignore_versions", e.target.checked)} />忽略错误中的数字版本</label></>}
       <div className="known-fault-form-grid"><label>原因摘要<textarea className="input" required rows={3} maxLength={2000} value={c.summary} onChange={e => update("summary", e.target.value)} /></label>
         {manager && <label>处理建议<textarea className="input" required rows={3} maxLength={2000} value={c.action} onChange={e => update("action", e.target.value)} /></label>}</div>
@@ -230,7 +232,7 @@ export function KnownFaultRules({ selectedRecords = [], onApplied, showHeading =
           <button className="btn sm" disabled={busy} onClick={() => { setTarget(rule); clearPreview(); setHistory(null); }}><Search size={15} />历史匹配</button></>}
           <button className="btn sm" disabled={busy} title={`历史 ${rule.config.name}`} aria-label={`历史 ${rule.config.name}`} onClick={() => void run(async () => { setHistory({ rule, data: await apiGet<RuleHistory>(`${endpoint}/${rule.id}/history`) }); setTarget(null); clearPreview(); })}><History size={15} /></button>
           {rule.state !== "deleted" && <button className="btn sm known-fault-delete" disabled={busy} title={`删除 ${rule.config.name}`} aria-label={`删除 ${rule.config.name}`} onClick={() => void deleteRule(rule)}><Trash2 size={15} />删除</button>}</div></td>
-      </tr>)}{!visibleRules.length && <tr><td colSpan={6}>{query.isLoading ? "加载中..." : "暂无规则"}</td></tr>}</tbody></table></div>
+      </tr>)}{!visibleRules.length && <tr><td colSpan={6}><EmptyState compact title={query.isLoading ? "加载中..." : "暂无规则"} /></td></tr>}</tbody></table></div>
     {target && <section className="known-fault-preview"><h3>历史匹配 · {target.config.name}</h3>
       <div className="known-fault-actions">
         {selectedRecords.length > 0 && <label className="known-fault-check"><input type="checkbox" disabled={busy} checked={useSelected} onChange={e => { setUseSelected(e.target.checked); clearPreview(); }} />仅已选 {selectedRecords.length} 条</label>}
