@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { apiGet } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
+import { errorMessage } from "../../lib/errorMessage";
 
 interface EnvironmentPreview {
   environment: string;
@@ -60,7 +61,7 @@ export function QaEnvironmentPreview({ reportId, environment }: { reportId: numb
     {open && createPortal(<div id={id} ref={popup} className="qa-env-preview" role="tooltip" style={position}>
       <strong>{environment}</strong>
       {preview.isPending && <p className="muted">正在读取环境页…</p>}
-      {preview.error && <p className="lerr">{preview.error.message}</p>}
+      {preview.error && <p className="lerr">{errorMessage(preview.error)}</p>}
       {preview.data && <>
         <div className="qa-env-preview-content">
           {preview.data.rows.length ? <table><tbody>{preview.data.rows.map((row, index) => <tr key={index}>

@@ -36,10 +36,9 @@ export function QaFailureDetails({ failures }: { failures: QaFailure[] }) {
     group.tests.push(row.test_name);
     groups.set(key, group);
   }
-  return <ul className="p-0" data-testid="qa-failure-details">
-    {[...groups].map(([key, { row, tests }]) => <li key={key} className="mt-6 break">
-      <b>{row.GPU || "未指定 GPU"}</b>{" "}<code>{tests.join("、")}</code>：
-      <span>{row.qa_comment || "测试失败（QA log 未填写 QA comment）"}</span>
+  return <ul className="qa-failure-list" data-testid="qa-failure-details">
+    {[...groups].map(([key, { row, tests }]) => <li key={key} className="qa-failure-item">
+      <div><b>{row.GPU || "未指定 GPU"}</b>{" "}<code>{tests.join("、")}</code>：{row.qa_comment || "测试失败（QA log 未填写 QA comment）"}</div>
       <div className="small muted">HPC {row.hpc_version || "未记录"} · App {row.app_version || "未记录"} · {row.OS} · {row.arch}
         {[row.py_label, row.torch_label, row.qa_env].filter(Boolean).map(value => ` · ${value}`)}</div>
     </li>)}

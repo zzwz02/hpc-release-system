@@ -4,12 +4,15 @@ import { useAuth } from "../../api/AuthContext";
 import { apiPost } from "../../api/http";
 import { queryKeys } from "../../api/queryKeys";
 import { DeliveryImages } from "../../components/DeliveryImages";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { RefreshBar } from "../../components/RefreshBar";
 import { TestScopeTable } from "../../components/TestScopeTable";
 import { can } from "../../lib/accessControl";
 import { recordedImages } from "../../lib/deliveryImages";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatGerritUrl } from "../../lib/git";
-import { displayName } from "../../lib/identity";
+import { displayName, initials, usersLabel } from "../../lib/identity";
 import { qaStatusLabels, qaStatusOptions } from "../../lib/labels";
 import { canEditQa } from "../../lib/roles";
 import { formatServerTime } from "../../lib/time";
@@ -43,24 +46,6 @@ function qaRows(payload: StatePayload): Array<{ app: App; entry: Entry }> {
     .filter((entry) => entry.status === "active" && apps.has(entry.app_id))
     .map((entry) => ({ app: apps.get(entry.app_id)!, entry }))
     .sort((a, b) => displayName(a.app).localeCompare(displayName(b.app), "zh-CN"));
-}
-
-function initials(name: string): string {
-  const s = String(name || "").replace(/[^a-zA-Z0-9一-龥]/g, "");
-  return (s.slice(0, 2) || "··").toUpperCase();
-}
-
-function usersLabel(
-  usernames: string[] | null | undefined,
-  displayNames: Record<string, string>,
-): string {
-  const items = (usernames ?? [])
-    .map((u) => {
-      const dn = displayNames[u];
-      return dn && dn !== u ? dn : u;
-    })
-    .filter(Boolean);
-  return items.join(",") || "无 owner";
 }
 
 export function QaMarkPane({
@@ -177,7 +162,7 @@ export function QaMarkPane({
       toast.success(entry.build_locked ? "已解锁本 App 在当前版本的构建" : "已锁定本 App 在当前版本的构建");
     } catch (error) {
       if (generation === saveGeneration.value) {
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(errorMessage(error));
       }
     } finally {
       if (generation === saveGeneration.value) setLockingApp(null);
@@ -211,7 +196,7 @@ export function QaMarkPane({
       toast.success(`已${locked ? "锁定" : "解锁"}本版本 ${result.updated} 个 App 的构建`);
     } catch (error) {
       if (generation === saveGeneration.value) {
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(errorMessage(error));
       }
     } finally {
       if (generation === saveGeneration.value) setLockingAll(null);
@@ -259,7 +244,7 @@ export function QaMarkPane({
       if (generation === saveGeneration.value) {
         toast.error(
           "保存失败，未保存任何改动，请修正后重试：\n\n" +
-            (error instanceof Error ? error.message : String(error)),
+            errorMessage(error),
         );
       }
     } finally {
@@ -271,7 +256,7 @@ export function QaMarkPane({
     return (
       <div className="panel">
         <div className="panel-body">
-          <p className="muted">请选择版本。</p>
+          <EmptyState compact title="请选择版本。" />
         </div>
       </div>
     );
@@ -306,8 +291,8 @@ export function QaMarkPane({
     <div id="qaPanel">
       <ScopeRequestsPanel payload={payload} onDecided={onStateRefresh} />
       {actionBar}
-      {deliveryView.isFetching && <p className="muted small" role="status">正在补全历史交付镜像的 tag…</p>}
-      {deliveryView.error && <p className="lerr" role="alert">交付镜像 tag 读取失败：{deliveryView.error.message}</p>}
+      {deliveryView.isFetching && <Notice tone="info" role="status">正在补全历史交付镜像的 tag…</Notice>}
+      {deliveryView.error && <Notice tone="error">交付镜像 tag 读取失败：{errorMessage(deliveryView.error)}</Notice>}
       <div className="panel" data-testid="qa-failure-summary">
         <div className="panel-head qa-failure-summary-head">
           <h2>QA log 失败汇总</h2>
@@ -345,19 +330,19 @@ export function QaMarkPane({
           <RefreshBar dataUpdatedAt={summary.dataUpdatedAt} isFetching={summary.isFetching} onRefresh={onStateRefresh} />
         </div>
         <div className="panel-body">
-          <p className="hint">
-            来自本版本当前 QA log，按 App、分支、GPU 和测试项汇总 fail 结果，保留具体 HPC/App 版本与 QA log 的 QA comment。汇总不自动修改 App 的 QA 结论；每个 App 的手填 QA comment 位于卡片末尾。
+          <p className="hint mt-0 mb-8">
+            汇总本版本 QA log 的 fail 结果（不自动修改 App 结论，手填 QA comment 位于卡片末尾）。
           </p>
-          {summary.error && <p className="lerr" role="alert">失败汇总加载失败：{summary.error.message}</p>}
-          {summary.isFetching && <p className="muted" role="status">正在读取 QA log 失败项…</p>}
+          {summary.error && <Notice tone="error">失败汇总加载失败：{errorMessage(summary.error)}</Notice>}
+          {summary.isFetching && <p className="muted small m-0" role="status">正在读取 QA log 失败项…</p>}
           {summaryAvailable && !summary.data?.total_rows && (
-            <p className="muted">本版本尚无 QA log 测试结果，请在 QA log 上传 Excel。</p>
+            <EmptyState compact title="本版本尚无 QA log 测试结果，请在 QA log 上传 Excel。" />
           )}
           {summaryAvailable && !!summary.data?.total_rows && !summary.data.failed_rows && (
-            <p className="muted">当前 QA log 没有标为 fail 的测试结果。</p>
+            <EmptyState compact title="当前 QA log 没有标为 fail 的测试结果。" />
           )}
           {unmatched.length > 0 && (
-            <details open>
+            <details className="qa-unmatched-failures" open>
               <summary>未关联本期有效报名的失败记录</summary>
               {unmatched.map((group) => (
                 <section key={JSON.stringify([group.reported_app_id, group.app_name, group.git_branch])}>
@@ -372,9 +357,13 @@ export function QaMarkPane({
           )}
         </div>
       </div>
-      {editMode && <div className="banner warnp mt-14">编辑中 · 刷新前请先保存或取消。QA 状态、交付镜像和手填 comment 在保存后生效。</div>}
+      {editMode && <Notice tone="warn" role="status">编辑中 · 刷新前请先保存或取消，修改将在保存后生效。</Notice>}
       {rows.length === 0 ? (
-        <div className="banner mt-14">本版本暂无报名的 App。</div>
+        <div className="panel">
+          <div className="panel-body">
+            <EmptyState compact title="本版本暂无报名的 App。" />
+          </div>
+        </div>
       ) : (
         <div className="qa-grid">
           {rows.map(({ app, entry }) => {
@@ -413,7 +402,7 @@ export function QaMarkPane({
                       {displayName(app)} {entry.target_version && <span className="ver-tag">{versionTag(entry.target_version)}</span>}{" "}
                       {entry.pending_scope_request && <span className="pill warnp">范围扩大待审批</span>}
                     </div>
-                    <div className="sub">{usersLabel(app.owners, payload.user_display_names ?? {})}</div>
+                    <div className="sub">{usersLabel(app.owners, payload.user_display_names ?? {}, ",")}</div>
                   </div>
                   <span className="qa-cur">
                     <span className={`pill ${pillClass}`}>{qaStatusLabels[status] ?? status}</span>
@@ -461,12 +450,12 @@ export function QaMarkPane({
                     )}
                   </div>
                   {summaryAvailable && (
-                    <details className="mt-6 mb-6" data-testid={`qa-app-failures-${app.id}`}>
+                    <details className="qa-card-details" data-testid={`qa-app-failures-${app.id}`}>
                       <summary><b>QA log 失败项（{failed.length}）</b></summary>
-                      {failed.length ? <QaFailureDetails failures={failed} /> : <p className="muted small">QA log 未记录本 App 的失败项。</p>}
+                      {failed.length ? <QaFailureDetails failures={failed} /> : <p className="muted small mb-0 mt-6">QA log 未记录本 App 的失败项。</p>}
                     </details>
                   )}
-                  <details key={releaseId} className="qa-delivery-images" data-testid={`qa-app-delivery-${app.id}`}>
+                  <details key={releaseId} className="qa-delivery-images qa-card-details" data-testid={`qa-app-delivery-${app.id}`}>
                     <summary title="已填写 / 应交付（按报名 app_info 的 app_build）">
                       <b>交付镜像（{filledBuilds}/{builds.length}）</b>
                     </summary>
@@ -493,18 +482,18 @@ export function QaMarkPane({
                           </p>
                         ))}
                     {!editMode && imageView && !matchingImages && (
-                      <p className="muted small">交付镜像记录已变化，请刷新当前页。</p>
+                      <p className="muted small mb-0 mt-6">交付镜像记录已变化，请刷新当前页。</p>
                     )}
                   </details>
-                  <details className="mt-6">
+                  <details className="qa-card-details">
                     <summary className="small muted">
                       测试范围 {inScope.length} 项{entry.planned_features ? " · 计划 feature" : ""}
                     </summary>
                     {entry.planned_features && <p className="small">{entry.planned_features}</p>}
                     <TestScopeTable tests={inScope} />
                   </details>
-                  <p className="small muted">Gerrit: {formatGerritUrl(app.git_url)} {app.git_branch || ""}</p>
-                  <label>
+                  <p className="qa-card-meta small muted">Gerrit: {formatGerritUrl(app.git_url)} {app.git_branch || ""}</p>
+                  <label className="qa-comment-field">
                     QA comment (可选)
                     <textarea
                       aria-label={`${app.official_name?.trim() || displayName(app)} QA comment`}

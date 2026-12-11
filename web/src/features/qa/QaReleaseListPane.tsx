@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
 import { downloadCsv } from "../../lib/csv";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatGerritUrl } from "../../lib/git";
 import { formatServerTime } from "../../lib/time";
 import type { QaReportRowMeta, StatePayload } from "../../types";
@@ -95,7 +98,7 @@ export function QaReleaseListPane({
     return (
       <div className="panel">
         <div className="panel-body">
-          <p className="muted">请选择 release。</p>
+          <EmptyState compact title="请选择 release。" />
         </div>
       </div>
     );
@@ -110,21 +113,21 @@ export function QaReleaseListPane({
       </div>
       <div className="panel-body">
         {error && (
-          <div className="lerr mb-8">
-            加载失败：{error instanceof Error ? error.message : String(error)}
-          </div>
+          <Notice tone="error">加载失败：{errorMessage(error)}</Notice>
         )}
         {!rawData && !isFetching && (
-          <>
-            <p className="muted small">{hint}</p>
-            <div className="row mt-9">
+          <EmptyState
+            compact
+            title="点击加载当前版本报告"
+            description={hint}
+            action={
               <button className="btn primary" onClick={() => void refetch()} disabled={isFetching}>
                 加载报告
               </button>
-            </div>
-          </>
+            }
+          />
         )}
-        {isFetching && <p className="muted small">加载中…</p>}
+        {isFetching && <EmptyState compact title="加载中…" />}
         {rawData && data && (
           <ReportTable
             kind={kind}

@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { apiPost } from "../../api/http";
 import { useAuth } from "../../api/AuthContext";
+import { EmptyState } from "../../components/EmptyState";
 import { can } from "../../lib/accessControl";
 import { confirmDialog, promptDialog } from "../../lib/confirm";
 import { scopeRequestStatusLabel } from "../../lib/domainMetadata";
+import { errorMessage } from "../../lib/errorMessage";
 import { displayName } from "../../lib/identity";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
@@ -180,7 +182,7 @@ export function ScopeRequestsPanel({
       toast.success(approve ? "已同意" : "已拒绝");
       onDecided();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 
@@ -197,10 +199,10 @@ export function ScopeRequestsPanel({
       </div>
       <div className="panel-body">
         <p className="hint mt-0">
-          报名截止后 app_info 扩大了测试范围（新增芯片、测试项、构建等）时自动生成；同意前报名条目按原版本测试。
+          报名截止后 app_info 扩大测试范围时生成；同意前按原版本测试。
         </p>
         {shown.length === 0 ? (
-          <p className="muted small">没有待处理的申请。</p>
+          <EmptyState compact title="没有待处理的申请。" />
         ) : (
           <div className="table">
             <table>
