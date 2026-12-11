@@ -6,7 +6,9 @@
  */
 import { useState } from "react";
 import { DateInput } from "../../components/DateInput";
+import { Notice } from "../../components/Notice";
 import { confirmDialog } from "../../lib/confirm";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatLlmProgress } from "../../lib/llmProgress";
 import { toast } from "../../lib/toast";
 import {
@@ -26,7 +28,7 @@ export function MappingTable({
   rows: { sheet: string; username: string; display_name: string; note: string }[];
 }) {
   return (
-    <div className="table-scroll weekly-report-mapping-table">
+    <div className="table-wrap weekly-report-mapping-table">
       <table data-testid="weekly-report-mapping">
         <thead>
           <tr>
@@ -49,10 +51,6 @@ export function MappingTable({
       </table>
     </div>
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function UploadDialog({
@@ -139,10 +137,12 @@ export function UploadDialog({
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="上传周报" hidden={!open}>
       <div className="dialog-card maxw-660">
-        <h3>上传周报</h3>
+        <div className="dialog-head">
+          <h3>上传周报</h3>
+        </div>
         <div className="dialog-body">
           <label className="weekly-report-field">
-            <span>周报文件（PDE HPC Project Plan .xlsx，不超过 20 MB；只在内存中解析，不保存）</span>
+            <span>周报文件（.xlsx，≤ 20 MB，仅内存解析不落盘）</span>
             <input
               type="file"
               aria-label="周报文件"
@@ -152,10 +152,10 @@ export function UploadDialog({
             />
           </label>
           {uploading && <p className="muted">正在上传并解析...</p>}
-          {error && <p className="weekly-report-warning" role="alert">{error}</p>}
+          {error && <Notice tone="error">{error}</Notice>}
           {preview && (
             <>
-              <dl className="weekly-report-facts" data-testid="weekly-report-preview">
+              <dl className="fact-grid" data-testid="weekly-report-preview">
                 <dt>文件</dt>
                 <dd>{preview.filename}（{formatFileSize(preview.size)}）</dd>
                 <dt>识别到的周</dt>
@@ -168,7 +168,7 @@ export function UploadDialog({
                     <dd>
                       {preview.unmapped_sheets.join("、")}
                       <div className="hint">
-                        这些页在“手工对应”里没有登记，只检查是否写了 JIRA ID；可先去“手工对应”补上再分析。
+                        未在“手工对应”登记，仅检查是否填写 JIRA ID；可先补充映射后再分析。
                       </div>
                     </dd>
                   </>
@@ -176,7 +176,7 @@ export function UploadDialog({
                 {preview.undated_sheets.length > 0 && (
                   <>
                     <dt>没有日期的页</dt>
-                    <dd>{preview.undated_sheets.join("、")}（A 列没有日期，不检查）</dd>
+                    <dd>{preview.undated_sheets.join("、")}（A 列无日期，跳过）</dd>
                   </>
                 )}
               </dl>
@@ -221,11 +221,11 @@ export function UploadDialog({
                   分析 JIRA 更新与周报是否一致
                 </label>
               </div>
-              {!weekKey && <p className="weekly-report-warning">报告日期格式应为 YYYY-MM-DD。</p>}
+              {!weekKey && <Notice tone="warn">报告日期格式应为 YYYY-MM-DD。</Notice>}
               {existing && !jobId && (
-                <p className="weekly-report-warning" data-testid="weekly-report-overwrite">
+                <Notice tone="warn" data-testid="weekly-report-overwrite">
                   将覆盖 {existing.label} 的现有结果。
-                </p>
+                </Notice>
               )}
             </>
           )}
@@ -239,15 +239,15 @@ export function UploadDialog({
                 </span>
               )}
               {failed ? (
-                <p className="weekly-report-warning" role="alert">
+                <Notice tone="error">
                   分析失败：{failed}
                   <br />
-                  已有结果没有改动，可以修正后重新点“分析”。
-                </p>
+                  已有结果未改动，可修正后重新点击“分析”。
+                </Notice>
               ) : cancelled ? (
-                <p className="weekly-report-warning" role="status">
+                <Notice tone="warn" role="status">
                   分析已中止，已有结果没有改动；可以重新点“分析”。
-                </p>
+                </Notice>
               ) : (
                 <>
                   <div className="bar">
@@ -274,7 +274,7 @@ export function UploadDialog({
             </div>
           )}
         </div>
-        <div className="dialog-actions">
+        <div className="dialog-foot">
           <button type="button" className="btn" onClick={onClose}>
             {running ? "在后台继续" : "关闭"}
           </button>

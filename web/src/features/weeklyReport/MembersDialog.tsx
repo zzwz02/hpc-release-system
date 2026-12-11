@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys, type AuthScope } from "../../api/queryKeys";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { toast } from "../../lib/toast";
 import {
   getMembers,
@@ -9,10 +11,6 @@ import {
   saveMembers,
   type Member,
 } from "./weeklyReportApi";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function MembersDialog({ auth, onClose }: { auth?: AuthScope | null; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -60,14 +58,15 @@ export function MembersDialog({ auth, onClose }: { auth?: AuthScope | null; onCl
 
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="手工对应">
-      <div className="dialog-card maxw-660">
-        <h3>手工对应</h3>
+      <div className="dialog-card dialog-lg">
+        <div className="dialog-head">
+          <h3>手工对应</h3>
+        </div>
         <div className="dialog-body">
-          <p className="muted">
-            周报页对应哪个 JIRA 用户名只看这张表，页名不分大小写。Project、Template 这类不是个人的页登记后勾选“不检查”。
-            周报里有、这里没有的页会提示“找不到对应的用户”，只检查是否写了 JIRA ID。
+          <p className="hint m-0">
+            按周报页名匹配 JIRA 账号（不区分大小写）；非个人页勾选“不检查”，未登记页仅检查是否填写 JIRA ID。
           </p>
-          {membersQuery.isError && <p className="weekly-report-warning">{errorMessage(membersQuery.error)}</p>}
+          {membersQuery.isError && <Notice tone="error">{errorMessage(membersQuery.error)}</Notice>}
           <div className="table-wrap">
             <table className="weekly-report-member-table" data-testid="weekly-report-member-table">
               <thead>
@@ -145,7 +144,7 @@ export function MembersDialog({ auth, onClose }: { auth?: AuthScope | null; onCl
             </button>
           </div>
           <label className="weekly-report-field">
-            <span>批量导入：每行“页名,JIRA 用户名”，不检查的页写“页名,,不检查”；已有的页名会被更新</span>
+            <span>批量导入（每行“页名,JIRA 用户名”或“页名,,不检查”，同名覆盖）</span>
             <textarea
               aria-label="批量导入手工对应"
               rows={3}
@@ -160,7 +159,7 @@ export function MembersDialog({ auth, onClose }: { auth?: AuthScope | null; onCl
             </button>
           </div>
         </div>
-        <div className="dialog-actions">
+        <div className="dialog-foot">
           <button type="button" className="btn" onClick={onClose}>
             取消
           </button>
