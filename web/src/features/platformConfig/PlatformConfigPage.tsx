@@ -1,5 +1,6 @@
 import { Activity, ArrowLeft, Bell, Bot, CalendarClock, Mail, ScanSearch, Server, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { PageHeader } from "../../components/PageHeader";
 import { LlmSettings } from "./LlmSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { ReproAgents } from "./ReproAgents";
@@ -21,36 +22,93 @@ export function PlatformConfigPage() {
   const records = section === "notification-records";
   const weeklyReport = section === "weekly-report";
   const repro = !nodes && !jira && !llm && !notifications && !weeklyReport && !operations && !records;
-  return <section className="view active platform-config" aria-labelledby="platform-config-title">
-    <header className="platform-config-header">
-      <div className="platform-config-title"><span className="platform-config-icon"><SlidersHorizontal size={24} /></span>
-        <div><h1 id="platform-config-title">平台配置</h1><p>管理数字员工、复议诊断、构建节点、通用大模型、自动周报与通知设置</p></div>
+
+  return (
+    <section className="view active platform-config" aria-labelledby="platform-config-title">
+      <PageHeader
+        headingLevel={1}
+        className="platform-config-header"
+        title={
+          <span className="platform-config-title-inner">
+            <span className="platform-config-icon" aria-hidden="true">
+              <SlidersHorizontal size={18} />
+            </span>
+            <span id="platform-config-title">平台配置</span>
+          </span>
+        }
+        subtitle="集中管理系统运行状态、数字员工、模型与通知配置"
+        meta={
+          <span className="pill accent">
+            <ShieldCheck size={13} aria-hidden="true" />
+            RM 管理
+          </span>
+        }
+        actions={
+          <Link
+            className="btn sm"
+            to={jira ? "/jira-agent" : weeklyReport ? "/weekly-report?tab=auto" : "/jenkins-failures"}
+          >
+            <ArrowLeft size={15} />
+            {jira ? "返回 Jira agent" : weeklyReport ? "返回自动周报" : "返回失败查询"}
+          </Link>
+        }
+      />
+      <div className="platform-config-layout">
+        <nav className="platform-config-nav" aria-label="平台配置分类">
+          <span className="platform-config-nav-label">配置分类</span>
+          <Link to="?section=operations" aria-current={operations ? "page" : undefined}>
+            <Activity size={18} aria-hidden="true" />
+            <span><strong>运行状态</strong><small>服务状态与任务积压</small></span>
+          </Link>
+          <Link to="?section=notification-records" aria-current={records ? "page" : undefined}>
+            <Mail size={18} aria-hidden="true" />
+            <span><strong>通知记录</strong><small>发送回执与补发</small></span>
+          </Link>
+          <Link to="?section=jira-agent" aria-current={jira ? "page" : undefined}>
+            <Bot size={18} aria-hidden="true" />
+            <span><strong>Jira agent</strong><small>服务与默认模型</small></span>
+          </Link>
+          <Link to="?section=repro" aria-current={repro ? "page" : undefined}>
+            <ScanSearch size={18} aria-hidden="true" />
+            <span><strong>复议诊断</strong><small>诊断服务与模型</small></span>
+          </Link>
+          <Link to="?section=nodes" aria-current={nodes ? "page" : undefined}>
+            <Server size={18} aria-hidden="true" />
+            <span><strong>复议节点</strong><small>构建资源与优先级</small></span>
+          </Link>
+          <Link to="?section=llm" aria-current={llm ? "page" : undefined}>
+            <Sparkles size={18} aria-hidden="true" />
+            <span><strong>通用大模型</strong><small>QA 分析与周报共用</small></span>
+          </Link>
+          <Link to="?section=weekly-report" aria-current={weeklyReport ? "page" : undefined}>
+            <CalendarClock size={18} aria-hidden="true" />
+            <span><strong>自动周报</strong><small>定时生成与统计窗口</small></span>
+          </Link>
+          <Link to="?section=notifications" aria-current={notifications ? "page" : undefined}>
+            <Bell size={18} aria-hidden="true" />
+            <span><strong>通知设置</strong><small>钉钉机器人与提醒</small></span>
+          </Link>
+        </nav>
+        <div className="platform-config-main">
+          {operations ? (
+            <OperationsStatus />
+          ) : records ? (
+            <NotificationRecords />
+          ) : jira ? (
+            <JiraAgentDefaults />
+          ) : llm ? (
+            <LlmSettings />
+          ) : weeklyReport ? (
+            <WeeklyReportScheduleSettings />
+          ) : notifications ? (
+            <NotificationSettings />
+          ) : nodes ? (
+            <ReproNodes />
+          ) : (
+            <ReproAgents />
+          )}
+        </div>
       </div>
-      <div className="platform-config-header-actions"><span className="platform-config-access"><ShieldCheck size={15} />RM 管理</span>
-        <Link
-          className="btn ghost sm"
-          to={jira ? "/jira-agent" : weeklyReport ? "/weekly-report?tab=auto" : "/jenkins-failures"}
-        >
-          <ArrowLeft size={15} />
-          {jira ? "返回 Jira agent" : weeklyReport ? "返回自动周报" : "返回失败查询"}
-        </Link>
-      </div>
-    </header>
-    <div className="platform-config-layout">
-      <nav className="platform-config-nav" aria-label="平台配置分类">
-        <span className="platform-config-nav-label">配置分类</span>
-        <Link to="?section=operations" aria-current={operations ? "page" : undefined}><Activity size={19} /><span><strong>运行状态</strong><small>服务状态与任务积压</small></span></Link>
-        <Link to="?section=notification-records" aria-current={records ? "page" : undefined}><Mail size={19} /><span><strong>通知记录</strong><small>发送回执与补发</small></span></Link>
-        <Link to="?section=jira-agent" aria-current={jira ? "page" : undefined}><Bot size={19} /><span><strong>Jira agent</strong><small>服务与默认模型</small></span></Link>
-        <Link to="?section=repro" aria-current={repro ? "page" : undefined}><ScanSearch size={19} /><span><strong>复议诊断</strong><small>诊断服务与模型</small></span></Link>
-        <Link to="?section=nodes" aria-current={nodes ? "page" : undefined}><Server size={19} /><span><strong>复议节点</strong><small>构建资源与优先级</small></span></Link>
-        <Link to="?section=llm" aria-current={llm ? "page" : undefined}><Sparkles size={19} /><span><strong>通用大模型</strong><small>QA 分析与周报共用</small></span></Link>
-        <Link to="?section=weekly-report" aria-current={weeklyReport ? "page" : undefined}><CalendarClock size={19} /><span><strong>自动周报</strong><small>定时生成与统计窗口</small></span></Link>
-        <Link to="?section=notifications" aria-current={notifications ? "page" : undefined}><Bell size={19} /><span><strong>通知设置</strong><small>钉钉机器人与提醒</small></span></Link>
-      </nav>
-      <div className="platform-config-main">
-        {operations ? <OperationsStatus /> : records ? <NotificationRecords /> : jira ? <JiraAgentDefaults /> : llm ? <LlmSettings /> : weeklyReport ? <WeeklyReportScheduleSettings /> : notifications ? <NotificationSettings /> : nodes ? <ReproNodes /> : <ReproAgents />}
-      </div>
-    </div>
-  </section>;
+    </section>
+  );
 }

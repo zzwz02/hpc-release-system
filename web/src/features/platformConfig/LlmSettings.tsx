@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { RefreshCw } from "lucide-react";
 import { apiGet, apiPost } from "../../api/http";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
 
@@ -54,7 +58,7 @@ export function LlmSettings() {
       const data = await apiGet<LlmSettingsData>(API_BASE);
       applyLoaded(data);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setBusy("");
     }
@@ -69,7 +73,7 @@ export function LlmSettings() {
         if (active) applyLoaded(data);
       })
       .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+        if (active) setError(errorMessage(cause));
       })
       .finally(() => {
         if (active) setBusy("");
@@ -105,7 +109,7 @@ export function LlmSettings() {
       applyLoaded(updated);
       toast.success("通用大模型配置已保存");
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const message = errorMessage(cause);
       setError(message);
       toast.error(message);
     } finally {
@@ -124,7 +128,7 @@ export function LlmSettings() {
     } catch (cause) {
       setTestResult({
         ok: false,
-        message: cause instanceof Error ? cause.message : String(cause),
+        message: errorMessage(cause),
         latency_ms: null,
         model: trimmedModel,
         via_proxy: false,
@@ -142,21 +146,17 @@ export function LlmSettings() {
     ? "正在加载配置…"
     : saved.configured
       ? `已生效 · ${saved.via_proxy ? "经共享代理访问" : "直连"}`
-      : "尚未配置，请在下方填写 OpenAI 兼容接口地址与模型名";
+      : "尚未配置，请填写 OpenAI 兼容接口地址与模型名";
 
   return (
     <>
-      <div className="platform-section-heading">
-        <h2>通用大模型</h2>
-        <p>
-          QA AI 分析、周报等所有调用通用大模型的功能共用此配置。保存后立即生效，无需重启网站。
-        </p>
-      </div>
-      {error && (
-        <div role="alert" className="platform-error">
-          {error}
-        </div>
-      )}
+      <PageHeader
+        headingLevel={2}
+        title="通用大模型"
+        subtitle="QA 分析与周报共用，保存后立即生效"
+        className="platform-section-heading"
+      />
+      {error && <Notice tone="error">{error}</Notice>}
       <form
         className="platform-card"
         data-testid="llm-settings-pane"
@@ -172,10 +172,11 @@ export function LlmSettings() {
             {saved && <span className={badge.className}>{badge.label}</span>}
             <button
               type="button"
-              className="btn"
+              className="btn sm"
               disabled={!!busy}
               onClick={() => void load()}
             >
+              <RefreshCw size={14} />
               刷新
             </button>
           </div>
@@ -183,109 +184,109 @@ export function LlmSettings() {
 
         <div className="platform-card-body">
           <fieldset className="platform-form-fields" disabled={!!busy}>
-          <div className="repro-form-field repro-form-wide">
-            <label htmlFor="llm-base-url">BASE_URL</label>
-            <input
-              id="llm-base-url"
-              className="input"
-              type="url"
-              required
-              value={baseUrl}
-              onChange={(event) => {
-                setBaseUrl(event.target.value);
-                setClearApiKey(false);
-                setTestResult(undefined);
-              }}
-              placeholder="http://10.x.x.x:8000/v1"
-              aria-describedby="llm-base-url-help"
-            />
-            <small id="llm-base-url-help" className="platform-help">
-              OpenAI 兼容接口地址（通常以 /v1 结尾）。公司内网域名直连，其余地址按 [proxy] 配置走代理。
-            </small>
-          </div>
+            <div className="repro-form-field repro-form-wide">
+              <label htmlFor="llm-base-url">BASE_URL</label>
+              <input
+                id="llm-base-url"
+                className="input"
+                type="url"
+                required
+                value={baseUrl}
+                onChange={(event) => {
+                  setBaseUrl(event.target.value);
+                  setClearApiKey(false);
+                  setTestResult(undefined);
+                }}
+                placeholder="http://10.x.x.x:8000/v1"
+                aria-describedby="llm-base-url-help"
+              />
+              <small id="llm-base-url-help" className="platform-help">
+                通常以 /v1 结尾；内网域名直连，其余地址按 [proxy] 配置走代理。
+              </small>
+            </div>
 
-          <div className="repro-form-field">
-            <label htmlFor="llm-model">MODEL</label>
-            <input
-              id="llm-model"
-              className="input"
-              required
-              value={model}
-              onChange={(event) => {
-                setModel(event.target.value);
-                setTestResult(undefined);
-              }}
-              placeholder="例如 deepseek-chat 或 qwen-max"
-              aria-describedby="llm-model-help"
-            />
-            <small id="llm-model-help" className="platform-help">
-              调用 Chat Completions 时传递的模型名称。
-            </small>
-          </div>
+            <div className="repro-form-field">
+              <label htmlFor="llm-model">MODEL</label>
+              <input
+                id="llm-model"
+                className="input"
+                required
+                value={model}
+                onChange={(event) => {
+                  setModel(event.target.value);
+                  setTestResult(undefined);
+                }}
+                placeholder="例如 deepseek-chat 或 qwen-max"
+                aria-describedby="llm-model-help"
+              />
+              <small id="llm-model-help" className="platform-help">
+                用于 Chat Completions 请求的模型名。
+              </small>
+            </div>
 
-          <div className="repro-form-field">
-            <label htmlFor="llm-api-key">API_KEY（可选）</label>
-            <input
-              id="llm-api-key"
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              disabled={clearApiKey}
-              value={apiKey}
-              onChange={(event) => {
-                setApiKey(event.target.value);
-                setTestResult(undefined);
-              }}
-              placeholder={
-                clearApiKey
-                  ? "保存时将清空已保存的 API_KEY"
-                  : canReuseStoredKey
-                    ? saved?.api_key_mask || "已设置（留空保留原值）"
-                    : saved?.has_api_key
-                      ? "已更换地址，如需鉴权请重新填写"
-                      : "可选，无需鉴权可留空"
-              }
-              aria-describedby="llm-api-key-help"
-            />
-            <small id="llm-api-key-help" className="platform-help">
-              {canReuseStoredKey
-                ? "留空保留当前已保存的 API_KEY；输入新值则替换。"
-                : saved?.has_api_key
-                  ? "接口地址已变化，不会自动复用原 API_KEY；如需鉴权请填写新 Key。"
-                  : "可选，仅在服务端需要 Bearer Token 时填写。"}
-            </small>
-            {canReuseStoredKey && (
-              <label className="platform-checkbox">
-                <input
-                  type="checkbox"
-                  checked={clearApiKey}
-                  onChange={(event) => {
-                    setClearApiKey(event.target.checked);
-                    if (event.target.checked) setApiKey("");
-                    setTestResult(undefined);
-                  }}
-                />
-                清空已保存的 API_KEY
-              </label>
+            <div className="repro-form-field">
+              <label htmlFor="llm-api-key">API_KEY（可选）</label>
+              <input
+                id="llm-api-key"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                disabled={clearApiKey}
+                value={apiKey}
+                onChange={(event) => {
+                  setApiKey(event.target.value);
+                  setTestResult(undefined);
+                }}
+                placeholder={
+                  clearApiKey
+                    ? "保存时将清空已保存的 API_KEY"
+                    : canReuseStoredKey
+                      ? saved?.api_key_mask || "已设置（留空保留原值）"
+                      : saved?.has_api_key
+                        ? "已更换地址，如需鉴权请重新填写"
+                        : "可选，无需鉴权可留空"
+                }
+                aria-describedby="llm-api-key-help"
+              />
+              <small id="llm-api-key-help" className="platform-help">
+                {canReuseStoredKey
+                  ? "留空保留原值，输入新值则替换。"
+                  : saved?.has_api_key
+                    ? "接口地址已变化，不自动复用原 API_KEY。"
+                    : "仅服务端需要 Bearer Token 时填写。"}
+              </small>
+              {canReuseStoredKey && (
+                <label className="platform-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={clearApiKey}
+                    onChange={(event) => {
+                      setClearApiKey(event.target.checked);
+                      if (event.target.checked) setApiKey("");
+                      setTestResult(undefined);
+                    }}
+                  />
+                  清空已保存的 API_KEY
+                </label>
+              )}
+            </div>
+
+            {testResult && (
+              <Notice
+                tone={testResult.ok ? "ok" : "error"}
+                className="repro-form-wide m-0"
+              >
+                {testResult.ok ? testResult.message : `连接测试失败：${testResult.message}`}
+              </Notice>
             )}
-          </div>
-
-          {testResult && (
-            <p
-              className={`repro-form-wide platform-inline-status ${testResult.ok ? "ok" : "failed"}`}
-              role={testResult.ok ? "status" : "alert"}
-            >
-              {testResult.ok ? `✓ ${testResult.message}` : `连接测试失败：${testResult.message}`}
-            </p>
-          )}
           </fieldset>
         </div>
 
         <footer className="platform-card-footer">
-          <span className="platform-help">
+          <span className="platform-help num">
             {saved?.updated_at
               ? `最近保存：${saved.updated_by} · ${formatServerTime(saved.updated_at)}`
-              : "保存后立即生效，无需重启网站。"}
+              : "保存后立即生效"}
           </span>
           <div className="platform-footer-actions">
             <button
