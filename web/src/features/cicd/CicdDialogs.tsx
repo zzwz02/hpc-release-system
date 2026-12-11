@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/AuthContext";
 import { queryKeys } from "../../api/queryKeys";
+import { EmptyState } from "../../components/EmptyState";
+import { Notice } from "../../components/Notice";
+import { errorMessage } from "../../lib/errorMessage";
 import { formatServerTime } from "../../lib/time";
 import { toast } from "../../lib/toast";
 import type { CicdRequest, CicdTask } from "../../types";
@@ -83,7 +86,7 @@ export function ApproveDialog({ req, tasks, onDone, onClose }: ApproveDialogProp
       onDone();
       onClose();
     } catch (e) {
-      setError("审批失败：" + (e instanceof Error ? e.message : String(e)));
+      setError("审批失败：" + errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -101,7 +104,7 @@ export function ApproveDialog({ req, tasks, onDone, onClose }: ApproveDialogProp
       onDone();
       onClose();
     } catch (e) {
-      setError("拒绝失败：" + (e instanceof Error ? e.message : String(e)));
+      setError("拒绝失败：" + errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -109,25 +112,32 @@ export function ApproveDialog({ req, tasks, onDone, onClose }: ApproveDialogProp
 
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true">
-      <div className="dialog-card maxw-580">
-        <h2>审批申请 #{req.id}</h2>
+      <div className="dialog-card dialog-md cicd-dialog-card">
+        <div className="dialog-head">
+          <h2>审批申请 #{req.id}</h2>
+        </div>
         <div className="dialog-body">
-          <div className="small muted mb-8">
-            提交人：{userLabel(req.submitter, req.submitter_display)}
-            {isSelfApproval && (
-              <span className="pill accent fs-11 ml-4">本人提交</span>
-            )}{" "}
-            &nbsp;|&nbsp; 类型：{REQ_TYPE_LABEL[req.request_type] ?? req.request_type}
-            <OriginBadge origin={req.origin} /> &nbsp;|&nbsp;
-            {req.task_id ? `任务：${req.task_id}` : "新建任务"}
+          <div className="cicd-detail-meta">
+            <span>
+              提交人：<b>{userLabel(req.submitter, req.submitter_display)}</b>
+              {isSelfApproval && <span className="pill accent ml-4">本人提交</span>}
+            </span>
+            <span>
+              类型：{REQ_TYPE_LABEL[req.request_type] ?? req.request_type}
+              <OriginBadge origin={req.origin} />
+            </span>
+            <span>{req.task_id ? `任务：${req.task_id}` : "新建任务"}</span>
           </div>
+
           <DiffTable payload={payload} reqType={req.request_type} />
+
           {!rejectAllowed && (
-            <div className="small muted mt-8">
-              该申请来自 release/cicd_only → stopped 的 release 决策，停止是 App owner 的决定，CICD 审批不能拒绝或取消。
-            </div>
+            <Notice tone="info">
+              该申请来自 release/cicd_only → stopped 的 release 决策，CICD 审批不能拒绝或取消。
+            </Notice>
           )}
-          <div className="mt-12">
+
+          <div className="cicd-form-section">
             <div className="field-label">审批意见（拒绝时必填）</div>
             <textarea
               className="input w-full resize-v"
@@ -136,35 +146,39 @@ export function ApproveDialog({ req, tasks, onDone, onClose }: ApproveDialogProp
               onChange={(e) => setNote(e.target.value)}
             />
           </div>
-          <div className="mt-8">
+
+          <div className="cicd-form-section">
             <div className="field-label">审批模式</div>
-            <label className="check">
-              <input
-                type="radio"
-                name="approvalMode"
-                value="immediate"
-                checked={approvalMode === "immediate"}
-                onChange={() => setApprovalMode("immediate")}
-              />{" "}
-              立即生效
-            </label>{" "}
-            <label className="check">
-              <input
-                type="radio"
-                name="approvalMode"
-                value="dispatch_spd"
-                checked={approvalMode === "dispatch_spd"}
-                onChange={() => setApprovalMode("dispatch_spd")}
-              />{" "}
-              下发 SPD
-            </label>
-          </div>
-          {approvalMode === "immediate" && (
-            <div className="mt-8">
-              <label className="field-label">
-                Jira ID（选填）
+            <div className="cicd-radio-row">
+              <label className="check">
                 <input
-                  className="input sm ml-8 w-160"
+                  type="radio"
+                  name="approvalMode"
+                  value="immediate"
+                  checked={approvalMode === "immediate"}
+                  onChange={() => setApprovalMode("immediate")}
+                />
+                立即生效
+              </label>
+              <label className="check">
+                <input
+                  type="radio"
+                  name="approvalMode"
+                  value="dispatch_spd"
+                  checked={approvalMode === "dispatch_spd"}
+                  onChange={() => setApprovalMode("dispatch_spd")}
+                />
+                下发 SPD
+              </label>
+            </div>
+          </div>
+
+          {approvalMode === "immediate" && (
+            <div className="cicd-form-section">
+              <label className="field-label cicd-inline-field">
+                <span>Jira ID（选填）</span>
+                <input
+                  className="input sm"
                   value={jiraIdImmediate}
                   placeholder="例：HPC-123"
                   onChange={(e) => setJiraIdImmediate(e.target.value)}
@@ -172,55 +186,61 @@ export function ApproveDialog({ req, tasks, onDone, onClose }: ApproveDialogProp
               </label>
             </div>
           )}
+
           {approvalMode === "dispatch_spd" && (
-            <div className="mt-8">
+            <div className="cicd-form-section">
               <div className="field-label">Jira 处理方式</div>
-              <label className="check">
-                <input
-                  type="radio"
-                  name="jiraMode"
-                  value="none"
-                  checked={jiraMode === "none"}
-                  onChange={() => setJiraMode("none")}
-                />{" "}
-                不创建
-              </label>{" "}
-              <label className="check">
-                <input
-                  type="radio"
-                  name="jiraMode"
-                  value="auto"
-                  checked={jiraMode === "auto"}
-                  onChange={() => setJiraMode("auto")}
-                />{" "}
-                自动创建
-              </label>{" "}
-              <label className="check">
-                <input
-                  type="radio"
-                  name="jiraMode"
-                  value="manual"
-                  checked={jiraMode === "manual"}
-                  onChange={() => setJiraMode("manual")}
-                />{" "}
-                手动填写
-              </label>
+              <div className="cicd-radio-row">
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="jiraMode"
+                    value="none"
+                    checked={jiraMode === "none"}
+                    onChange={() => setJiraMode("none")}
+                  />
+                  不创建
+                </label>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="jiraMode"
+                    value="auto"
+                    checked={jiraMode === "auto"}
+                    onChange={() => setJiraMode("auto")}
+                  />
+                  自动创建
+                </label>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="jiraMode"
+                    value="manual"
+                    checked={jiraMode === "manual"}
+                    onChange={() => setJiraMode("manual")}
+                  />
+                  手动填写
+                </label>
+              </div>
               {jiraMode === "auto" && (
-                <div className="small muted mt-4">将自动创建 Jira：{jiraTitle}</div>
+                <div className="small muted">将自动创建 Jira：{jiraTitle}</div>
               )}
               {jiraMode === "manual" && (
-                <input
-                  className="input sm mt-4 w-160"
-                  value={jiraIdManual}
-                  placeholder="例：HPC-123"
-                  onChange={(e) => setJiraIdManual(e.target.value)}
-                />
+                <div className="cicd-inline-field">
+                  <input
+                    className="input sm"
+                    value={jiraIdManual}
+                    placeholder="例：HPC-123"
+                    onChange={(e) => setJiraIdManual(e.target.value)}
+                  />
+                </div>
               )}
             </div>
           )}
-          {error && <div className="lerr mt-8">{error}</div>}
+
+          {error && <Notice tone="error">{error}</Notice>}
         </div>
-        <div className="row dialog-actions justify-end gap-8 mt-12">
+        <div className="dialog-foot">
           <button className="btn" onClick={onClose} disabled={saving}>
             取消
           </button>
@@ -261,32 +281,34 @@ export function HistoryDialog({
 
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true">
-      <div className="dialog-card maxw-660 scroll-y-80vh">
-        <h2>{title}</h2>
+      <div className="dialog-card dialog-lg cicd-dialog-card">
+        <div className="dialog-head">
+          <h2>{title}</h2>
+        </div>
         <div className="dialog-body">
           {isLoading && <div className="muted">加载中…</div>}
-          {error && (
-            <div className="lerr">
-              加载失败：{error instanceof Error ? error.message : String(error)}
-            </div>
+          {Boolean(error) && (
+            <Notice tone="error">加载失败：{errorMessage(error)}</Notice>
           )}
           {!isLoading && !error && !history.length && (
-            <div className="muted empty">暂无历史记录</div>
+            <EmptyState compact title="暂无历史记录" />
           )}
           {[...history].reverse().map((h) => (
             <div key={h.id} className="cicd-history-entry">
               <div className="cicd-history-meta">
                 <b>{REQ_TYPE_LABEL[h.request_type] ?? h.request_type}</b>
                 <OriginBadge origin={h.origin} />
-                &nbsp;·&nbsp; 提交人：{userLabel(h.submitter, h.submitter_display)}
-                &nbsp;·&nbsp; {formatServerTime(h.reviewed_at || h.submitted_at || "")}
+                <span>· 提交人：{userLabel(h.submitter, h.submitter_display)}</span>
+                <span className="num">· {formatServerTime(h.reviewed_at || h.submitted_at || "")}</span>
                 {h.is_self_approved ? (
-                  <>&nbsp;·&nbsp;<span className="pill accent fs-11">RM 本人提交</span></>
+                  <span className="pill accent">RM 本人提交</span>
                 ) : h.reviewer ? (
-                  <>&nbsp;·&nbsp; 审批人：{h.reviewer}</>
+                  <span>· 审批人：{h.reviewer}</span>
                 ) : null}
                 {h.review_note && (
-                  <>&nbsp;·&nbsp; 备注：<b>{h.review_note}</b></>
+                  <span>
+                    · 备注：<b>{h.review_note}</b>
+                  </span>
                 )}
               </div>
               <DiffTable
@@ -296,7 +318,7 @@ export function HistoryDialog({
             </div>
           ))}
         </div>
-        <div className="row dialog-actions justify-end mt-12">
+        <div className="dialog-foot">
           <button className="btn" onClick={onClose}>
             关闭
           </button>
@@ -323,8 +345,10 @@ export function DetailDialog({
 
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true">
-      <div className="dialog-card maxw-720">
-        <h2>申请详情 #{req.id}</h2>
+      <div className="dialog-card dialog-lg cicd-dialog-card">
+        <div className="dialog-head">
+          <h2>申请详情 #{req.id}</h2>
+        </div>
         <div className="dialog-body">
           <div className="cicd-detail-meta">
             <span>
@@ -356,7 +380,7 @@ export function DetailDialog({
           {req.reviewer && (
             <div className="cicd-detail-meta secondary">
               <span>审批人：{req.reviewer}</span>
-              <span>审批时间：{formatServerTime(req.reviewed_at || "")}</span>
+              <span className="num">审批时间：{formatServerTime(req.reviewed_at || "")}</span>
               {req.review_note && (
                 <span>
                   备注：<b>{req.review_note}</b>
@@ -380,7 +404,7 @@ export function DetailDialog({
             <DiffTable payload={payload} reqType={req.request_type} />
           </div>
         </div>
-        <div className="row dialog-actions justify-end mt-12">
+        <div className="dialog-foot">
           <button className="btn" onClick={onClose}>
             关闭
           </button>

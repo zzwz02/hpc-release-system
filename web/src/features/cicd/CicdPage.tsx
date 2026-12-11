@@ -1,4 +1,5 @@
 import "./cicd.css";
+import { PageHeader } from "../../components/PageHeader";
 import { RefreshBar } from "../../components/RefreshBar";
 import { can } from "../../lib/accessControl";
 import { KnownFaultRules } from "../cicdAgent/KnownFaultRules";
@@ -52,22 +53,27 @@ export function CicdPage() {
         />
       )}
 
-      <div className="page-toolbar">
-        <h2>CICD 工作台</h2>
-        {vm.notifCount > 0 && (
-          <span className="cicd-badge ml-6">
-            {vm.notifCount > 99 ? "99+" : vm.notifCount}
-          </span>
-        )}
-        <span className="spacer" />
-        <RefreshBar
-          dataUpdatedAt={
-            vm.activePane === "recent" ? vm.recentRequests.dataUpdatedAt : vm.dataUpdatedAt
-          }
-          onRefresh={vm.handleRefresh}
-          isFetching={vm.activePane === "recent" ? vm.recentRequests.isFetching : vm.isFetching}
-        />
-      </div>
+      <PageHeader
+        title={
+          <>
+            CICD 工作台
+            {vm.notifCount > 0 && (
+              <span className="cicd-badge ml-6">
+                {vm.notifCount > 99 ? "99+" : vm.notifCount}
+              </span>
+            )}
+          </>
+        }
+        actions={
+          <RefreshBar
+            dataUpdatedAt={
+              vm.activePane === "recent" ? vm.recentRequests.dataUpdatedAt : vm.dataUpdatedAt
+            }
+            onRefresh={vm.handleRefresh}
+            isFetching={vm.activePane === "recent" ? vm.recentRequests.isFetching : vm.isFetching}
+          />
+        }
+      />
 
       <div className="cicd-subtabs cicd-workbench-tabs">
         {vm.availablePanes.map((pane) => {

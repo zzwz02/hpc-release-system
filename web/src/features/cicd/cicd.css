@@ -1,67 +1,397 @@
-/* cicd task / request / delivery status colors */
-.cicd-status-Running,  .cicd-req-status-approved, .cicd-delivery-status-delivered {
-  color: var(--ok-fg); background: var(--ok-bg); border: 1px solid var(--ok-bd);
-  padding: 1px 9px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700; display: inline-block;
-}
-.cicd-status-Stopped, .cicd-req-status-pending, .cicd-delivery-status-pending {
-  color: var(--warn-fg); background: var(--warn-bg); border: 1px solid var(--warn-bd);
-  padding: 1px 9px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700; display: inline-block;
-}
-.cicd-req-status-rejected, .cicd-req-status-cancelled, .cicd-delivery-status-returned {
-  color: var(--bad-fg); background: var(--bad-bg); border: 1px solid var(--bad-bd);
-  padding: 1px 9px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700; display: inline-block;
-}
-.cicd-id { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--ink-2); font-weight: 650; }
+/* ==========================================================================
+   CICD Workbench — scoped layout, table wrappers, filters, dialogs & gate
+   All colors come from tokens.css variables (zero raw hex/rgba literals).
+   ========================================================================== */
 
-.release-gate-form { padding: 12px 14px; margin-bottom: 0; gap: 12px; align-items: end; }
-.release-gate-form > label { display: grid; gap: 4px; flex: 0 1 200px; min-width: 0; max-width: 100%; }
-.release-gate-form > label:last-of-type { flex: 1 1 240px; }
-.release-gate-form .input { width: 100%; min-width: 0; }
-.release-gate-pane .table { min-width: 720px; }
-.release-gate-actions { display: flex; gap: 6px; align-items: center; }
-.cicd-workbench-tabs { max-width: 100%; flex-wrap: wrap; }
-.cicd-workbench-tabs > button { white-space: nowrap; flex-shrink: 0; }
-@media (max-width: 520px) {
-  .release-gate-form > label { flex-basis: 100%; }
+.page-toolbar .cicd-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--brand-ink);
+  background: var(--bad-fg);
+  box-shadow: 0 0 0 2px var(--bad-bg);
 }
+
+.cicd-id {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cicd-workbench-tabs {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.cicd-workbench-tabs > button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cicd-pane {
+  overflow: hidden;
+}
+
+.cicd-pane .panel-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cicd-pane-body {
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.cicd-pane-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.cicd-pane-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.cicd-search-input {
+  flex: 0 1 260px;
+  min-width: 180px;
+  max-width: 100%;
+}
+
+.cicd-summary-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cicd-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cicd-returned-reason {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--bad-fg);
+  overflow-wrap: anywhere;
+}
+
+/* Recent requests time filter pills */
 .cicd-filter-btn {
-  padding: 5px 12px; border-radius: var(--r-pill);
-  border: 1px solid var(--border-2); background: var(--surface);
-  font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-2);
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
 }
-.cicd-filter-btn:hover { background: var(--surface-2); }
-.cicd-filter-btn.active { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-bd); }
+
+.cicd-filter-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.cicd-filter-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent-bd);
+}
+
+.cicd-filters {
+  margin-bottom: 0;
+}
+
+/* Release gate form & table */
+.release-gate-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  padding: 14px 16px;
+  margin-bottom: 0;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.release-gate-form > label {
+  display: grid;
+  gap: 4px;
+  flex: 0 1 200px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.release-gate-form > label:last-of-type {
+  flex: 1 1 240px;
+}
+
+.release-gate-form .input {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.release-gate-content {
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.release-gate-pane .table {
+  min-width: 720px;
+}
+
+.release-gate-note-cell {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.release-gate-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.release-gate-toggle input {
+  width: auto;
+  margin: 0;
+}
+
+.release-gate-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* Dialogs: approval, detail & history */
+.cicd-dialog-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cicd-dialog-card .dialog-head {
+  flex: none;
+  padding: 15px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cicd-dialog-card .dialog-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.cicd-dialog-card .dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cicd-dialog-card .dialog-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.cicd-dialog-card .table-wrap {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.cicd-dialog-card .dialog-foot {
+  flex: none;
+  background: var(--surface-2);
+}
+
+.cicd-form-section {
+  display: grid;
+  gap: 6px;
+}
+
+.cicd-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.cicd-inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cicd-inline-field .input {
+  width: 180px;
+  max-width: 100%;
+}
 
 .cicd-detail-meta {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
-  color: var(--ink-2); font-size: 12.5px; line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
-.cicd-detail-meta.secondary { margin-top: -4px; color: var(--muted); }
-.cicd-detail-meta span {
-  display: inline-flex; align-items: center; gap: 4px; min-height: 22px;
+
+.cicd-detail-meta.secondary {
+  background: var(--surface);
+  color: var(--muted);
 }
+
+.cicd-detail-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+}
+
 .cicd-context-title {
-  margin-bottom: 7px; color: var(--ink-2); font-size: 12.5px; font-weight: 700;
+  margin-bottom: 7px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 700;
 }
+
 .cicd-context-grid {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px; overflow: hidden;
-  border: 1px solid var(--border); border-radius: var(--r);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
   background: var(--border);
 }
+
 .cicd-context-item {
-  display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px;
-  align-items: start; min-width: 0; padding: 9px 11px;
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+  padding: 9px 11px;
   background: var(--surface);
 }
+
 .cicd-context-label {
-  color: var(--muted); font-size: 12px; line-height: 1.45;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
+
 .cicd-context-value {
-  min-width: 0; color: var(--text); font-weight: 650;
-  line-height: 1.45; overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
+
+.cicd-history-entry {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.cicd-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .cicd-pane-body,
+  .release-gate-content {
+    padding: 12px;
+  }
+
+  .release-gate-form {
+    padding: 12px;
+  }
+}
+
 @media (max-width: 620px) {
-  .cicd-context-grid { grid-template-columns: 1fr; }
-  .cicd-context-item { grid-template-columns: 72px minmax(0, 1fr); }
+  .cicd-context-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cicd-context-item {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .cicd-search-input {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .cicd-pane-toolbar-left {
+    flex-basis: 100%;
+  }
+
+  .cicd-inline-field .input {
+    width: 100%;
+  }
+
+  .cicd-dialog-card .dialog-head {
+    padding: 13px 14px 10px;
+  }
+
+  .cicd-dialog-card .dialog-body {
+    padding: 12px 14px;
+  }
+}
+
+@media (max-width: 520px) {
+  .release-gate-form > label,
+  .release-gate-form > label:last-of-type {
+    flex-basis: 100%;
+  }
 }
