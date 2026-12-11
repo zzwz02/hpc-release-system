@@ -26,17 +26,17 @@ import { JiraPill } from "./KnownFaultRules";
 function ReproEntry({ record, onClick }: { record: FailureRecordDetail; onClick: () => void }) {
   const state = record.repro_review_state || "none";
   const choices = {
-    none: { label: "复议诊断", icon: FileSearch, title: "发起复议诊断" },
-    running: { label: "复议中", icon: Clock3, title: "查看最新复议进度" },
+    none: { label: "失败分析", icon: FileSearch, title: "开始失败分析" },
+    running: { label: "分析中", icon: Clock3, title: "查看最新分析进度" },
     pending_review: {
-      label: record.repro_manual_review ? "需人工复核" : "复议待更新",
+      label: record.repro_manual_review ? "需人工复核" : "待更新责任",
       icon: CircleAlert,
       title: record.repro_manual_review ? "需要人工复核诊断证据" : "待发起人确认并更新责任认定",
     },
-    reviewed: { label: "复议已处理", icon: Check, title: "查看报告与实际处理人；不代表补丁构建通过" },
-    exception: { label: "复议异常", icon: CircleAlert, title: "查看执行失败或环境阻塞原因" },
-    stale: { label: "历史复议", icon: History, title: "责任认定已变化，旧报告仅供参考" },
-    cancelled: { label: "复议已取消", icon: History, title: "查看已取消的复议，可重新发起" },
+    reviewed: { label: "已处理", icon: Check, title: "查看报告与实际处理人；不代表补丁构建通过" },
+    exception: { label: "分析异常", icon: CircleAlert, title: "查看执行失败或环境阻塞原因" },
+    stale: { label: "历史分析", icon: History, title: "责任认定已变化，旧报告仅供参考" },
+    cancelled: { label: "分析已取消", icon: History, title: "查看已取消的分析，可重新发起" },
   };
   const { label, icon: Icon, title } = choices[state] || choices.none;
   return (

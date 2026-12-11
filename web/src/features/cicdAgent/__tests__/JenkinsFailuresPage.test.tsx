@@ -120,7 +120,7 @@ describe("JenkinsFailuresPage", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("发布准入规则分配")).toBeInTheDocument();
     expect(within(dialog).queryByText("AI建议")).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole("button", { name: "复议诊断" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "失败分析" })).not.toBeInTheDocument();
   });
 
   it("shows a single build with ECC case groups and rule-assigned responsibility", async () => {
@@ -138,8 +138,25 @@ describe("JenkinsFailuresPage", () => {
     expect(within(dialog).queryByText("AI建议")).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByText("ECC ON · c500 · ub24_x86 · default"));
     expect(within(dialog).getByText("unit-ON")).toBeVisible();
-    expect(within(dialog).queryByRole("button", {name: "复议诊断"})).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", {name: "失败分析"})).not.toBeInTheDocument();
     expect(within(dialog).getByText("MACA_VERSION（镜像版本）")).toBeInTheDocument();
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      status: "analyzed", summary: "用例进程发生段错误", uncertainty: "尚无调用栈",
+      archive_status: "complete", evidence_source: "archive", archived_at: "2026-12-10T12:47:08",
+      binding: { platform: "ub24_x86", ecc_state: "ON", agent_host: "test-5", step_id: "613",
+        step_log_url: "https://jenkins.example/step/613" },
+      evidence: [{ line: 12, text: "Segmentation fault" }], log_excerpt: [],
+    });
+    const failedRow = within(dialog).getByRole("row", { name: /unit-ON/ });
+    await userEvent.click(within(failedRow).getByRole("button", { name: "分析此用例" }));
+    const analysis = await within(dialog).findByRole("region", { name: "用例日志分析" });
+    expect(await within(analysis).findByText("用例进程发生段错误")).toBeVisible();
+    expect(within(analysis).getByText(/已归档/)).toBeVisible();
+    expect(within(analysis).getByText(/Segmentation fault/)).toBeVisible();
+    expect(apiPost).toHaveBeenCalledWith("/api/cicd-agent/failures/101/test-case-analysis", {
+      name: "unit-ON", ecc_state: "ON", chip: "c500", arch: "amd64",
+      platform: "ub24_x86", image_alias: "default", image: "registry/app:version",
+    });
   });
 
   beforeEach(() => {
@@ -353,7 +370,7 @@ describe("JenkinsFailuresPage", () => {
     expect(screen.getByLabelText("开始时间")).toHaveValue("2026-10-20");
     expect(screen.getByLabelText("结束时间")).toHaveValue("2026-10-26");
     expect(screen.getByRole("checkbox", { name: "只看我的" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /只看复议/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /只看有构建分析记录/ })).not.toBeChecked();
     expect(screen.queryByRole("button", { name: "取消待更新筛选" })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(latestQuery().has("code_owner")).toBe(false);
@@ -374,10 +391,10 @@ describe("JenkinsFailuresPage", () => {
 
   it("filters all repro records while preserving my owner, dates and summary scope", async () => {
     renderPage("/jenkins-failures?date_from=2026-10-01&date_to=2026-10-23");
-    const toggle = await screen.findByRole("checkbox", { name: /只看复议/ });
+    const toggle = await screen.findByRole("checkbox", { name: /只看有构建分析记录/ });
     await userEvent.click(screen.getByRole("checkbox", { name: "只看我的" }));
     expect(screen.getByRole("checkbox", { name: "只看我的" })).toBeChecked();
-    await waitFor(() => expect(toggle.closest("label")).toHaveTextContent("只看复议（待更新 2）"));
+    await waitFor(() => expect(toggle.closest("label")).toHaveTextContent("只看有构建分析记录（待更新 2）"));
     expect(screen.queryByRole("button", { name: /待更新 2/ })).not.toBeInTheDocument();
     await userEvent.click(toggle);
     expect(screen.getByRole("checkbox", { name: "只看我的" })).toBeChecked();
@@ -400,18 +417,18 @@ describe("JenkinsFailuresPage", () => {
 
   it.each(["Owner", "SPD", "RM"])("restores all repro history from a link for %s", async role => {
     renderPage("/jenkins-failures?has_repro=true", role);
-    expect(screen.getByRole("checkbox", { name: /只看复议/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /只看有构建分析记录/ })).toBeChecked();
     await waitFor(() => {
       expect(latestQuery().get("has_repro")).toBe("true");
       expect(latestQuery().get("code_owner")).toBe(role === "Owner" ? "alice" : null);
     });
     await userEvent.click(screen.getByRole("button", { name: "重置" }));
-    expect(screen.getByRole("checkbox", { name: /只看复议/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /只看有构建分析记录/ })).not.toBeChecked();
   });
 
   it("preserves old pending links with a removable filter, without pretending they show all repros", async () => {
     renderPage("/jenkins-failures?pending_rm_review=true");
-    expect(screen.getByRole("checkbox", { name: /只看复议/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /只看有构建分析记录/ })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "只看我的" })).not.toBeChecked();
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith(expect.stringMatching(/failures\?.*pending_rm_review=true/)));
     await userEvent.click(screen.getByRole("button", { name: "取消待更新筛选" }));
@@ -438,8 +455,8 @@ describe("JenkinsFailuresPage", () => {
   });
 
   it.each([
-    ["none", "复议诊断"], ["running", "复议中"], ["pending_review", "复议待更新"],
-    ["reviewed", "复议已处理"], ["exception", "复议异常"], ["stale", "历史复议"], ["cancelled", "复议已取消"],
+    ["none", "失败分析"], ["running", "分析中"], ["pending_review", "待更新责任"],
+    ["reviewed", "已处理"], ["exception", "分析异常"], ["stale", "历史分析"], ["cancelled", "分析已取消"],
   ] as const)("uses the latest %s state on the existing action button", async (state, label) => {
     currentRecord = { ...failureRecord, repro_review_state: state };
     renderPage();
@@ -448,7 +465,7 @@ describe("JenkinsFailuresPage", () => {
     expect(button).toHaveAttribute("title");
     await userEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
-    expect(within(dialog).getByRole("region", { name: "复议诊断" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("region", { name: "失败分析" })).toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
   });
 
@@ -460,7 +477,7 @@ describe("JenkinsFailuresPage", () => {
     expect(dialog).toHaveTextContent("反馈建议责任人");
     expect(dialog).toHaveTextContent("命中 build image push 规则");
     expect(within(dialog).queryByLabelText("反馈原因")).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole("region", { name: "复议诊断" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("region", { name: "失败分析" })).not.toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
   });
 
@@ -474,20 +491,20 @@ describe("JenkinsFailuresPage", () => {
     currentRecord = { ...failureRecord, owner_role, normalized_stage, failed_stage, responsibility_status };
     renderPage();
     const table = await screen.findByRole("table");
-    expect(await within(table).findByRole("button", { name: "复议诊断" })).toBeInTheDocument();
+    expect(await within(table).findByRole("button", { name: "失败分析" })).toBeInTheDocument();
     await userEvent.click(within(table).getByRole("button", { name: "查看详情" }));
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "复议诊断" }));
-    expect(await within(dialog).findByLabelText("复议原因")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "失败分析" }));
+    expect(await within(dialog).findByLabelText("分析原因")).toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
   });
 
   it("lets SPD submit reconsideration for a DevOps record without RM actions", async () => {
     renderPage("/jenkins-failures", "SPD");
-    await userEvent.click(await screen.findByRole("button", { name: "复议诊断" }));
+    await userEvent.click(await screen.findByRole("button", { name: "失败分析" }));
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
-    await userEvent.type(await within(dialog).findByLabelText("复议原因"), "请复核是否为业务依赖问题");
-    await userEvent.click(within(dialog).getByRole("button", { name: "提交复议" }));
+    await userEvent.type(await within(dialog).findByLabelText("分析原因"), "请复核是否为业务依赖问题");
+    await userEvent.click(within(dialog).getByRole("button", { name: "提交分析" }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith(
       "/api/cicd-agent/failures/101/repro-tasks", { reason: "请复核是否为业务依赖问题" },
     ));
@@ -501,12 +518,12 @@ describe("JenkinsFailuresPage", () => {
     renderPage("/jenkins-failures", role);
     const table = await screen.findByRole("table");
     const details = await within(table).findByRole("button", { name: "查看详情" });
-    expect(within(table).queryByRole("button", { name: "复议诊断" })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: "失败分析" })).not.toBeInTheDocument();
     await userEvent.click(details);
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "复议诊断" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "失败分析" }));
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/api/cicd-agent/failures/101/repro-tasks"));
-    expect(within(dialog).queryByLabelText("复议原因")).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("分析原因")).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "带入责任处理" })).not.toBeInTheDocument();
   });
 
@@ -521,7 +538,7 @@ describe("JenkinsFailuresPage", () => {
             responsibility_reason: "失败步骤的代理无响应", action_suggestion: "恢复代理连通性", limitations: [] } } }],
     } : original(path));
     renderPage("/jenkins-failures", role);
-    await userEvent.click(await screen.findByRole("button", { name: "复议诊断" }));
+    await userEvent.click(await screen.findByRole("button", { name: "失败分析" }));
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
     expect(within(dialog).queryByRole("button", { name: "处理责任" })).not.toBeInTheDocument();
     await userEvent.click(await within(dialog).findByRole("button", { name: "带入责任处理" }));
@@ -538,10 +555,10 @@ describe("JenkinsFailuresPage", () => {
     currentRecord = { ...failureRecord, normalized_stage: "install maca" };
     renderPage();
     const table = await screen.findByRole("table");
-    expect(within(table).queryByRole("button", { name: "复议诊断" })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: "失败分析" })).not.toBeInTheDocument();
     await userEvent.click(await within(table).findByRole("button", { name: "查看详情" }));
     const dialog = await screen.findByRole("dialog", { name: "记录详情" });
-    expect(within(dialog).queryByRole("button", { name: "复议诊断" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "失败分析" })).not.toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
   });
 

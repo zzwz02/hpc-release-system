@@ -168,7 +168,7 @@ it("deletes a non-default profile only after confirmation and preserves the defa
   await waitFor(()=>expect(apiFetch).toHaveBeenCalledWith("/api/cicd-agent/repro-agents/o",{
     method:"DELETE",body:JSON.stringify({expected_revision:3})}));
   await waitFor(()=>expect(screen.queryByRole("region",{name:"GLM"})).not.toBeInTheDocument());
-  expect(screen.getByRole("status")).toHaveTextContent("历史复议及远端实例保留");
+  expect(screen.getByRole("status")).toHaveTextContent("历史分析及远端实例保留");
   expect(apiPost).not.toHaveBeenCalled();
 });
 

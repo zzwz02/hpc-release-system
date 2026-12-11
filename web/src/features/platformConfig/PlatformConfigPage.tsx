@@ -70,11 +70,11 @@ export function PlatformConfigPage() {
           </Link>
           <Link to="?section=repro" aria-current={repro ? "page" : undefined}>
             <ScanSearch size={18} aria-hidden="true" />
-            <span><strong>复议诊断</strong><small>诊断服务与模型</small></span>
+            <span><strong>失败分析</strong><small>构建失败的 Agent 配置</small></span>
           </Link>
           <Link to="?section=nodes" aria-current={nodes ? "page" : undefined}>
             <Server size={18} aria-hidden="true" />
-            <span><strong>复议节点</strong><small>构建资源与优先级</small></span>
+            <span><strong>复现节点</strong><small>构建资源与优先级</small></span>
           </Link>
           <Link to="?section=llm" aria-current={llm ? "page" : undefined}>
             <Sparkles size={18} aria-hidden="true" />

@@ -17,6 +17,7 @@ from app.modules.cicd_agent.failures.domain import (
     FailureReproCreate,
     FailureResponsibilityFeedbackCreate,
     FailureResponsibilityResolutionCreate,
+    TestCaseAnalysisRequest,
 )
 
 
@@ -34,6 +35,15 @@ def read_failures(
     if record_state == "trashed" and user.get("role") != "RM":
         raise HTTPException(status_code=403, detail="只有 RM 可以查看 Jenkins 失败回收站")
     response = proxy.request_agent("GET", path, query=query, actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def analyze_test_case(record_id: int, payload: TestCaseAnalysisRequest, user: dict) -> JSONResponse:
+    response = proxy.request_agent(
+        "POST", f"/api/v1/failures/{record_id}/test-case-analysis",
+        body=payload.model_dump(), actor=user,
+    )
     response.headers["Cache-Control"] = "no-store"
     return response
 

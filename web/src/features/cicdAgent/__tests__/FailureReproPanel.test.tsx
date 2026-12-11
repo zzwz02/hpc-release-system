@@ -137,7 +137,7 @@ describe("FailureReproPanel", () => {
     panel();
     expect(await screen.findByText("补丁构建验证通过")).toBeVisible();
     expect(screen.getByText("诊断引擎：OpenCode · GLM-5.3")).toBeVisible();
-    expect(screen.getByText(/已完成的诊断结果不受影响/)).toBeVisible();
+    expect(screen.getByText(/分析 Worker 离线/)).toBeVisible();
     expect(screen.getByText(/本次为分阶段续测/)).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
@@ -146,8 +146,8 @@ describe("FailureReproPanel", () => {
   it("submits only a reason, without client controlled identity", async () => {
     vi.mocked(apiPost).mockResolvedValue({ ...task, status: "queued" });
     panel();
-    await userEvent.type(await screen.findByLabelText("复议原因"), "检查依赖冲突");
-    await userEvent.click(screen.getByRole("button", { name: "提交复议" }));
+    await userEvent.type(await screen.findByLabelText("分析原因"), "检查依赖冲突");
+    await userEvent.click(screen.getByRole("button", { name: "提交分析" }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/cicd-agent/failures/2188/repro-tasks", { reason: "检查依赖冲突" }));
   });
 
@@ -172,7 +172,7 @@ describe("FailureReproPanel", () => {
     panel(false, false);
     await screen.findByText("历史日志诊断完成 · 未执行构建");
     expect(screen.queryByText("发起新的复议")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("复议原因")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("分析原因")).not.toBeInTheDocument();
     expect(screen.getByText("历史日志与认定证据")).toBeInTheDocument();
   });
 
@@ -181,7 +181,7 @@ describe("FailureReproPanel", () => {
       { ...task, id: "new", status: "queued", report: null }, historicalTask,
     ], enabled: true });
     panel();
-    await userEvent.selectOptions(await screen.findByLabelText("复议记录"), historicalTask.id);
+    await userEvent.selectOptions(await screen.findByLabelText("分析记录"), historicalTask.id);
     expect(screen.queryByRole("button", { name: "带入责任处理" })).not.toBeInTheDocument();
   });
 

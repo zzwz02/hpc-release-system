@@ -139,6 +139,53 @@ export interface FailureResponsibilityEvent {
   created_at: string;
 }
 
+export interface TestCaseAnalysisRequest {
+  ecc_state: string;
+  chip: string;
+  arch: string;
+  platform: string;
+  image_alias: string;
+  name: string;
+  image: string;
+}
+
+interface CaseLogLine {
+  line: number;
+  text: string;
+}
+
+export interface TestCaseAnalysis {
+  status: "analyzed" | "evidence_only" | "insufficient_evidence";
+  binding: {
+    platform: string;
+    ecc_state: string;
+    agent_host: string | null;
+    step_id: string | null;
+    step_log_url: string | null;
+    console_url: string;
+  };
+  summary: string;
+  uncertainty: string;
+  evidence: CaseLogLine[];
+  log_excerpt: CaseLogLine[];
+  truncated: boolean;
+  archive_status?: "not_archived" | "pending" | "capturing" | "retry" | "complete" | "partial" | "unavailable" | "expired";
+  archived_at?: string | null;
+  evidence_source?: "archive" | "jenkins";
+  capture_note?: string | null;
+  timeout_events?: Array<{ step_id: string; timestamp_ms: number; text: string }>;
+  image_pull_timing?: {
+    total_ms: number;
+    longest_ms: number;
+    budget_percent: number | null;
+    severity: "noticeable" | "high" | null;
+  } | null;
+}
+
+export function analyzeFailureTestCase(recordId: number, payload: TestCaseAnalysisRequest) {
+  return apiPost<TestCaseAnalysis>(`/api/cicd-agent/failures/${recordId}/test-case-analysis`, payload);
+}
+
 export interface FailureRecordDetail extends FailureRecordListItem {
   test_summary?: {
     total: number;

@@ -257,15 +257,15 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
     finally { setBusy(false); }
   }
 
-  return <section className="cicd-repro-panel" aria-label="复议诊断">
+  return <section className="cicd-repro-panel" aria-label="失败分析">
     <div className="section-head-row">
-      <h4>复议诊断</h4>
+      <h4>失败分析</h4>
       <button type="button" className="btn ghost sm cicd-repro-icon" aria-label="刷新状态" title="刷新状态" onClick={() => void query.refetch()}><RefreshCw size={16} /></button>
     </div>
     {(error || query.error) && <Notice tone="error">{error || errorMessage(query.error)}</Notice>}
-    {query.isLoading && <p className="muted">正在加载复议记录...</p>}
-    {!query.isLoading && !query.data?.enabled && <p className="muted">复议服务未启用</p>}
-    {query.data?.enabled && query.data.worker_online === false && <p className="cicd-repro-warning">复议 Worker 当前未在线；待执行任务将等待 Worker 启动，已完成的诊断结果不受影响。</p>}
+    {query.isLoading && <p className="muted">正在加载分析记录...</p>}
+    {!query.isLoading && !query.data?.enabled && <p className="muted">构建失败分析服务未启用</p>}
+    {query.data?.enabled && query.data.worker_online === false && <p className="cicd-repro-warning">分析 Worker 离线，待执行任务将在 Worker 恢复后继续。</p>}
     {query.data?.evidence_archive?.status === "complete" && <p className="muted small">Jenkins 复现证据已归档</p>}
     {["pending", "capturing", "retry"].includes(query.data?.evidence_archive?.status ?? "") && <p className="muted small">Jenkins 复现证据正在归档</p>}
     {query.data?.evidence_archive?.status === "failed" && <p className="cicd-repro-warning">证据归档失败，尚未具备脱离 Jenkins 日志的复现条件。</p>}
@@ -274,19 +274,19 @@ export function FailureReproPanel({ recordId, canResolve, canRequest, onUseRepor
       <b>{active.cancel_requested ? "正在取消" : statusLabel(active)}</b>
       <span>{active.status === "analyzing_history" ? "正在分析 Jenkins 原始日志" : active.node_name || "等待节点分配"}</span>
       {(user?.role === "RM" || user?.username === active.requested_by) && <button type="button" className="btn sm"
-        disabled={busy || active.cancel_requested} onClick={() => void cancel()}>取消复议</button>}
+        disabled={busy || active.cancel_requested} onClick={() => void cancel()}>取消分析</button>}
     </div> : canRequest && <details className="cicd-repro-new" open={tasks.length === 0 ? true : undefined}>
-      <summary>{tasks.length ? "重新发起分析" : "发起复议"}</summary>
-      {tasks.length > 0 && <p className="muted small">使用当前默认 Agent 重新分析，不复用旧构建结果。</p>}
+      <summary>{tasks.length ? "重新发起分析" : "开始分析"}</summary>
+      {tasks.length > 0 && <p className="muted small">使用当前默认 Agent 重新分析，需要复现时会重新构建。</p>}
       <form className="cicd-repro-form" onSubmit={(e) => void submit(e)}>
-      <label htmlFor="repro-reason">复议原因</label>
+      <label htmlFor="repro-reason">分析原因</label>
       <textarea id="repro-reason" rows={2} value={reason} maxLength={4000} required
         onChange={(e) => setReason(e.target.value)} />
       <button className="btn sm cicd-agent-detail-trigger" disabled={busy || !query.data?.enabled || !reason.trim()}>
-        {busy ? "提交中..." : tasks.length ? "重新发起分析" : "提交复议"}
+        {busy ? "提交中..." : tasks.length ? "重新发起分析" : "提交分析"}
       </button>
     </form></details>}
-    {tasks.length > 0 && <label className="cicd-repro-history">复议记录
+    {tasks.length > 0 && <label className="cicd-repro-history">分析记录
       <select value={task?.id} onChange={(e) => { setSelected(e.target.value); setLogName(""); setLogsOpen(false); }}>
         {tasks.map((t) => <option key={t.id} value={t.id}>{t.created_at.replace("T", " ")} / {t.requested_by} / {t.resolved_by ? `已由 ${t.resolved_by} 处理` : t.stale ? "历史报告" : t.status === "completed" && !t.adoptable ? "需人工复核" : statusLabel(t)}</option>)}
       </select>
