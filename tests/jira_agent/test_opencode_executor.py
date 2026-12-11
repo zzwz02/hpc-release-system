@@ -53,6 +53,8 @@ class NativeServer:
         self.ptys = {}
         self.pty_count = 0
         self.prompts = []
+        self.failures = {}
+        self.requests = []
         self.hold = False
         self.complete_after_message_snapshot = False
         self.redirect = False
@@ -74,12 +76,16 @@ class NativeServer:
 
         @app.middleware("http")
         async def auth(request, call_next):
+            key = (request.method, request.url.path)
+            self.requests.append((key, time.monotonic()))
             if self.redirect:
                 return Response(
                     status_code=302, headers={"Location": "https://sso.invalid/login?secret=hidden"}
                 )
             if request.headers.get("authorization") != "Bearer test-token":
                 return Response(status_code=401)
+            if failures := self.failures.get(key):
+                return Response("private server error", status_code=failures.pop(0))
             return await call_next(request)
 
         @app.get("/global/health")
@@ -338,6 +344,88 @@ def test_auth_redirect_is_not_success_and_does_not_leak(native):
     with pytest.raises(CodexAppServerError, match="302") as error:
         asyncio.run(run())
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_get_retries_transient_server_errors(native, status):
+    key = ("GET", "/session/ses_existing")
+    native.sessions["ses_existing"] = {"id": "ses_existing"}
+    native.failures[key] = [status]
+
+    async def run():
+        async with native.client() as client:
+            assert await client._api(*key) == native.sessions["ses_existing"]
+            event = await client.next_event(timeout=1)
+            assert event["method"] == "client/requestRetry"
+            assert f"HTTP {status}" in event["params"]["message"]
+            assert "1/2" in event["params"]["message"]
+            assert "private" not in json.dumps(event)
+
+    asyncio.run(run())
+    requests = [t for k, t in native.requests if k == key]
+    assert len(requests) == 2
+    assert requests[1] - requests[0] >= 2
+    assert not native.prompts and len(native.sessions) == 1
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_get_limits_retries_and_preserves_final_error(native, recover):
+    key = ("GET", "/session/status")
+    native.failures[key] = [500, 502] if recover else [500, 502, 504, 503]
+
+    async def run():
+        async with native.client() as client:
+            if recover:
+                assert await client._api(*key) == {}
+            else:
+                with pytest.raises(CodexAppServerError, match="HTTP 504") as error:
+                    await client._api(*key)
+                assert "private" not in str(error.value)
+            events = [await client.next_event(timeout=1) for _ in range(2)]
+            assert "1/2" in events[0]["params"]["message"]
+            assert "2/2" in events[1]["params"]["message"]
+
+    asyncio.run(run())
+    requests = [t for k, t in native.requests if k == key]
+    assert len(requests) == 3
+    assert requests[1] - requests[0] >= 2
+    assert requests[2] - requests[1] >= 5
+
+
+@pytest.mark.parametrize(
+    "method,status",
+    [("GET", status) for status in (400, 401, 403, 404, 429, 501)]
+    + [(method, 500) for method in ("POST", "PATCH", "PUT", "DELETE")],
+)
+def test_permanent_errors_and_writes_are_not_retried(native, method, status):
+    key = (method, "/session/ses_existing/prompt_async")
+    native.failures[key] = [status, status]
+
+    async def run():
+        async with native.client() as client:
+            with pytest.raises(CodexAppServerError, match=str(status)):
+                await client._api(*key)
+            assert client._events.empty()
+
+    asyncio.run(run())
+    assert len([k for k, _ in native.requests if k == key]) == 1
+
+
+def test_get_retry_wait_can_be_cancelled(native):
+    key = ("GET", "/session/status")
+    native.failures[key] = [500, 500]
+
+    async def run():
+        async with native.client() as client:
+            task = asyncio.create_task(client._api(*key))
+            event = await client.next_event(timeout=2)
+            assert event["method"] == "client/requestRetry"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(run())
+    assert len([k for k, _ in native.requests if k == key]) == 1
 
 
 def test_binary_files_and_host_command_timeout(native):
@@ -700,6 +788,7 @@ def test_opencode_configuration_requires_auth_and_https():
 
 
 def test_website_runner_upload_result_delivery_followup_and_cancel(env, native, monkeypatch):
+    native.failures[("GET", "/session/status")] = [500]
     original = jira_agent_runner.load_groups()["HPC"]
     group = replace(
         original,
@@ -734,6 +823,11 @@ def test_website_runner_upload_result_delivery_followup_and_cancel(env, native, 
     detail = _wait(env, cid, _done, timeout=30)
     assert _latest(detail)["status"] == "completed", _latest(detail)
     assert _latest(detail)["delivery_status"] == "complete"
+    assert len(native.prompts) == 1
+    assert any(
+        event["kind"] == "status" and "正在重试（1/2）" in event["payload"].get("text", "")
+        for event in detail["events"]
+    )
     workspace = Path(created["conversation"]["workspace"])
     assert (workspace / "uploads/input.bin").read_bytes() == payload
     assert not env.jira.comments

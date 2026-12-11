@@ -414,6 +414,11 @@ async def consume(
             continue
         if params.get("turnId") and params["turnId"] != active.codex_turn_id:
             continue
+        if method == "client/requestRetry":
+            add_event(
+                conn, cid, tid, "status", {"status": "running", "text": params["message"]}
+            )
+            continue
         if method in ("error", "warning"):
             warning = (params.get("error") or {}).get("message") or params.get("message") or ""
             if is_cybersecurity_risk_warning(warning):

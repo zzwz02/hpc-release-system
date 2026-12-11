@@ -16,6 +16,8 @@ from .files import OpenCodeFilesMixin
 from .pty import OpenCodePtyMixin
 from .turns import OpenCodeTurnsMixin, _default_effort, _variant_names
 
+_GET_RETRY_DELAYS = (2, 5)
+
 
 class OpenCodeClient(OpenCodePtyMixin, OpenCodeFilesMixin, OpenCodeTurnsMixin):
     supports_steer = False  # prompt_async has no atomic expected-turn guard.
@@ -94,13 +96,33 @@ class OpenCodeClient(OpenCodePtyMixin, OpenCodeFilesMixin, OpenCodeTurnsMixin):
         headers: dict[str, str] | None = None,
     ) -> Any:
         try:
-            response = await self._http.request(
-                method,
-                self.url + path,
-                params={"directory": directory or self.directory},
-                json=body,
-                headers=headers,
-            )
+            for attempt in range(len(_GET_RETRY_DELAYS) + 1):
+                response = await self._http.request(
+                    method,
+                    self.url + path,
+                    params={"directory": directory or self.directory},
+                    json=body,
+                    headers=headers,
+                )
+                # Only reads are safe to repeat after an ambiguous server failure.
+                if (
+                    method != "GET"
+                    or response.status_code not in (500, 502, 503, 504)
+                    or attempt == len(_GET_RETRY_DELAYS)
+                ):
+                    break
+                self._events.put_nowait(
+                    {
+                        "method": "client/requestRetry",
+                        "params": {
+                            "message": (
+                                f"OpenCode 读取暂时失败（HTTP {response.status_code}），"
+                                f"正在重试（{attempt + 1}/{len(_GET_RETRY_DELAYS)}）"
+                            ),
+                        },
+                    }
+                )
+                await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
         except httpx.TransportError as exc:
             # Do not include response bodies, cookies, headers or credential URLs.
             raise CodexTransportError("OpenCode 网络请求失败：" + type(exc).__name__) from exc
