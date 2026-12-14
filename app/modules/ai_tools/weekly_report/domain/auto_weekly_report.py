@@ -16,7 +16,13 @@ WINDOW_END_MINUTE = 0
 DEFAULT_SCHEDULE_WEEKDAY = 6
 DEFAULT_SCHEDULE_HOUR = 3
 DEFAULT_SCHEDULE_MINUTE = 0
-SCHEDULE_CATCHUP_MINUTES = 60
+# Scheduled runs keep retrying for 4 hours (e.g. Sunday 03:00 -> 07:00) until
+# they succeed, to ride out unstable LLM backends.
+SCHEDULE_RETRY_WINDOW_MINUTES = 4 * 60
+SCHEDULE_CATCHUP_MINUTES = SCHEDULE_RETRY_WINDOW_MINUTES
+# Minimum spacing between consecutive scheduled triggers (seconds) so rapid
+# preflight failures do not spam the LLM endpoint or DB on every 30s tick.
+SCHEDULE_RETRY_INTERVAL_SECONDS = 120
 WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 TAGS = {"风险", "客户进展", "研发进展", "卡点", "需支持"}
 TRIVIAL_FIELDS = {
@@ -160,23 +166,66 @@ def next_scheduled_run(
     }
 
 
+def _parse_beijing_timestamp(value: str) -> dt.datetime | None:
+    text = value.strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def active_scheduled_slot(
+    current: dt.datetime, weekday: int, hour: int, minute: int
+) -> tuple[dt.datetime, str] | None:
+    """Return (slot_at, report_date) if *current* falls inside the 4h retry window."""
+    window = dt.timedelta(minutes=SCHEDULE_RETRY_WINDOW_MINUTES)
+    for delta_days in (0, -7):
+        slot_at, report_date = scheduled_slot_for_week(
+            current.date() + dt.timedelta(days=delta_days), weekday, hour, minute
+        )
+        if slot_at <= current < slot_at + window:
+            return slot_at, report_date
+    return None
+
+
 def due_scheduled_run(
-    schedule: dict[str, Any], now: dt.datetime | None = None
+    schedule: dict[str, Any],
+    now: dt.datetime | None = None,
+    *,
+    active_run: bool = False,
 ) -> dict[str, str] | None:
     if not schedule.get("enabled"):
         return None
-    current = (now or beijing_now()).replace(second=0, microsecond=0)
-    slot_at, report_date = scheduled_slot_for_week(
-        current.date(),
+    current = (now or beijing_now()).replace(microsecond=0)
+    active = active_scheduled_slot(
+        current,
         int(schedule["weekday"]),
         int(schedule["hour"]),
         int(schedule["minute"]),
     )
+    if active is None:
+        return None
+    _slot_at, report_date = active
     last_date = str(schedule.get("last_scheduled_report_date") or "")
-    if not (slot_at <= current < slot_at + dt.timedelta(minutes=SCHEDULE_CATCHUP_MINUTES)):
+    if last_date > report_date:
         return None
-    if last_date >= report_date:
-        return None
+    if last_date == report_date:
+        last_status = str(schedule.get("last_status") or "")
+        if last_status in {"completed", "cancelled"}:
+            return None
+        if active_run:
+            return None
+        last_triggered = _parse_beijing_timestamp(str(schedule.get("last_triggered_at") or ""))
+        if (
+            last_triggered is not None
+            and current >= last_triggered
+            and (current - last_triggered).total_seconds() < SCHEDULE_RETRY_INTERVAL_SECONDS
+        ):
+            return None
     return options(group=str(schedule["jira_group"]), report_date=report_date, now=current)
 
 

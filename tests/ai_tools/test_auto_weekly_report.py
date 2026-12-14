@@ -1041,9 +1041,9 @@ def test_schedule_config_save_and_sunday_0300_tick(site, monkeypatch):
     assert wait(registry, manual_id)["status"] == "completed"
     assert seen_opts[-1] == OPTS
 
-    # Before Sunday 03:00 or outside the 60m catchup window: does not trigger.
+    # Before Sunday 03:00 or outside the 4-hour (03:00-07:00) retry window: does not trigger.
     assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 2, 59)) is None
-    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 4, 1)) is None
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 7, 0)) is None
 
     # Sunday 2026-12-13 03:00 triggers Friday 2026-12-11, [2026-12-06 00:00, 2026-12-13 03:00).
     triggered = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 0))
@@ -1097,6 +1097,122 @@ def test_schedule_config_save_and_sunday_0300_tick(site, monkeypatch):
     assert failed_sched["last_scheduled_report_date"] == "2026-12-18"
     assert failed_sched["last_status"] == "failed"
     assert "平台配置 → 通用大模型" in failed_sched["last_error"]
+
+
+def test_schedule_retries_for_four_hours_with_checkpoint_resume_until_success(site, monkeypatch):
+    client, _, registry = site
+    attempts = []
+    cancel_run_started = threading.Event()
+
+    def fake_generate(_conn, opts, *, cancel=None, checkpoint=None, on_checkpoint=None, **_kw):
+        attempts.append((opts["report_date"], checkpoint is not None))
+        attempt_no = len(attempts)
+        if opts["report_date"] == "2026-12-25":
+            cancel_run_started.set()
+            for _ in range(200):
+                if cancel is not None and cancel.cancelled:
+                    raise llm.LLMCancelled("自动周报已中止")
+                time.sleep(0.01)
+            raise AssertionError("expected cancellation")
+        if attempt_no == 1:
+            raise llm.LLMTimeoutError("LLM 请求超时")
+        if attempt_no == 2:
+            if on_checkpoint is not None:
+                on_checkpoint(
+                    {
+                        "schema_version": 1,
+                        "evidence_ready": True,
+                        "issues_count": 1,
+                        "keep_summary": [{"key": "PHS-1", "summary": "s"}],
+                        "skipped": [],
+                        "epics": EPICS,
+                        "members": [],
+                        "warnings": [],
+                        "previous_id": None,
+                        "previous_markdown": "",
+                        "evidence": [{"key": "PHS-1", "part": 1, "text": "{}"}],
+                        "facts_by_chunk": {},
+                        "draft_ready": False,
+                        "reviews_by_chunk": {},
+                    }
+                )
+            raise RuntimeError("LLM 临时不可用")
+        if opts["report_date"] == "2026-12-11":
+            return {"markdown": "# 周报", "notes": "说明", "evidence": {}, "llm": {}}
+        raise RuntimeError("LLM 持续不可用")
+
+    monkeypatch.setattr(service, "generate", fake_generate)
+
+    # 1. Attempt 1 at 03:00:00 fails; 03:01:00 is skipped due to cooldown; 03:02:00 retries.
+    job1 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 0, 0))
+    assert job1 is not None and job1["resumed"] is False
+    assert wait(registry, job1["id"])["status"] == "failed"
+    assert client.get("/api/weekly-report/auto/schedule").json()["last_status"] == "failed"
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 1, 0)) is None
+
+    # 2. Attempt 2 saves an evidence_ready checkpoint then fails; 03:05:00 resumes & succeeds.
+    job2 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 2, 0))
+    assert job2 is not None and job2["resumed"] is False
+    assert wait(registry, job2["id"])["status"] == "failed"
+
+    job3 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 5, 0))
+    assert job3 is not None and job3["resumed"] is True
+    assert wait(registry, job3["id"])["status"] == "completed"
+    assert attempts == [("2026-12-11", False), ("2026-12-11", False), ("2026-12-11", True)]
+
+    sched = client.get("/api/weekly-report/auto/schedule").json()
+    assert sched["last_scheduled_report_date"] == "2026-12-11"
+    assert sched["last_status"] == "completed"
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 10, 0)) is None
+
+    # 3. Persistent failure keeps retrying up to 06:58 and stops at 07:00.
+    job_a = registry.schedule_tick(now=dt.datetime(2026, 12, 20, 3, 0, 0))
+    assert job_a is not None
+    assert wait(registry, job_a["id"])["status"] == "failed"
+    job_b = registry.schedule_tick(now=dt.datetime(2026, 12, 20, 6, 58, 0))
+    assert job_b is not None
+    assert wait(registry, job_b["id"])["status"] == "failed"
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 20, 7, 0, 0)) is None
+
+    # 4. Manually cancelling a scheduled run stops retrying within the 4-hour window.
+    job_c = registry.schedule_tick(now=dt.datetime(2026, 12, 27, 3, 0, 0))
+    assert job_c is not None
+    assert cancel_run_started.wait(2)
+    assert client.post(f"/api/weekly-report/auto/jobs/{job_c['id']}/cancel").status_code == 200
+    assert wait(registry, job_c["id"])["status"] == "cancelled"
+    cancelled_sched = client.get("/api/weekly-report/auto/schedule").json()
+    assert cancelled_sched["last_scheduled_report_date"] == "2026-12-25"
+    assert cancelled_sched["last_status"] == "cancelled"
+    assert registry.schedule_tick(now=dt.datetime(2026, 12, 27, 3, 20, 0)) is None
+
+    # 5. Pure rule edge cases: midnight crossing & stale running row recovery after restart.
+    sunday_night = {"enabled": True, "jira_group": "pde_hpc", "weekday": 6, "hour": 22, "minute": 0}
+    assert rules.due_scheduled_run(sunday_night, now=dt.datetime(2026, 12, 21, 1, 30)) is not None
+    assert rules.due_scheduled_run(sunday_night, now=dt.datetime(2026, 12, 21, 2, 0)) is None
+
+    stale_running = {
+        "enabled": True,
+        "jira_group": "pde_hpc",
+        "weekday": 6,
+        "hour": 3,
+        "minute": 0,
+        "last_scheduled_report_date": "2026-12-18",
+        "last_status": "running",
+        "last_triggered_at": "2026-12-20 03:00:00",
+    }
+    assert (
+        rules.due_scheduled_run(
+            stale_running, now=dt.datetime(2026, 12, 20, 3, 5), active_run=True
+        )
+        is None
+    )
+    assert (
+        rules.due_scheduled_run(
+            stale_running, now=dt.datetime(2026, 12, 20, 3, 5), active_run=False
+        )
+        is not None
+    )
 
 
 def test_render_validation_reports_item_location_width_and_issue_key():

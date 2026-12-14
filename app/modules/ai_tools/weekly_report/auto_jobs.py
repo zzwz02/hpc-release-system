@@ -10,13 +10,14 @@ import sqlite3
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from typing import Any
 
 from app.core.api.errors import ApiError, DomainValidationError
 from app.core.config import settings
 from app.core.db.registries import open_main_db
 from app.core.db.sqlite import transaction
-from app.core.timeutil import beijing_timestamp, elapsed_seconds
+from app.core.timeutil import beijing_now, beijing_timestamp, elapsed_seconds
 from app.integrations import jira, llm
 from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report import auto_service as service
@@ -29,6 +30,10 @@ JOB_TTL_SECONDS = 3600
 MAX_RUNNING_JOBS = 2
 SCHEDULE_POLL_SECONDS = 30
 SCHEDULER_USER = {"username": "scheduler", "role": "RM"}
+
+
+def _format_ts(now: dt.datetime | None = None) -> str:
+    return (now or beijing_now()).replace(microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class AutoWeeklyReportRegistry:
@@ -84,24 +89,63 @@ class AutoWeeklyReportRegistry:
             except Exception:
                 logger.exception("Auto weekly report schedule tick failed")
 
+    def has_running_for_date(self, report_date: str) -> bool:
+        with self.lock:
+            return any(
+                j["status"] == "running" and j["options"]["report_date"] == report_date
+                for j in self.jobs.values()
+            )
+
     def schedule_tick(
         self, *, now: dt.datetime | None = None, db_path: Any = None
     ) -> dict[str, Any] | None:
         target_db = settings.db_path if db_path is None else db_path
         conn = open_main_db(target_db)
         try:
-            schedule = service.get_schedule(conn, now=now)
-            due = rules.due_scheduled_run(schedule, now=now)
+            current = (now or beijing_now()).replace(microsecond=0)
+            schedule = service.get_schedule(conn, now=current)
+            active = rules.active_scheduled_slot(
+                current,
+                int(schedule["weekday"]),
+                int(schedule["hour"]),
+                int(schedule["minute"]),
+            )
+            active_run = self.has_running_for_date(active[1]) if active is not None else False
+            due = rules.due_scheduled_run(schedule, now=current, active_run=active_run)
             if due is None:
                 return None
+            triggered_at = _format_ts(current)
+            cp = repo.get_checkpoint(conn, due["report_date"])
+            can_resume = bool(
+                cp is not None
+                and cp.get("jira_group") == due["group"]
+                and cp.get("since") == due["since"]
+                and cp.get("until") == due["until"]
+                and cp.get("status") != "cancelled"
+                and (cp.get("state") or {}).get("evidence_ready")
+            )
             try:
-                view = self.start_job(due, SCHEDULER_USER, target_db, scheduled=True)
+                if can_resume:
+                    return self.resume_job(
+                        due["report_date"],
+                        SCHEDULER_USER,
+                        target_db,
+                        scheduled=True,
+                        triggered_at=triggered_at,
+                    )
+                return self.start_job(
+                    due,
+                    SCHEDULER_USER,
+                    target_db,
+                    scheduled=True,
+                    triggered_at=triggered_at,
+                )
             except ApiError as exc:
                 with transaction(conn, immediate=True):
                     repo.record_schedule_trigger(
                         conn,
                         report_date=due["report_date"],
-                        triggered_at=beijing_timestamp(),
+                        triggered_at=triggered_at,
                         job_id="",
                         status="skipped",
                         error=rules.mask(str(exc)),
@@ -112,22 +156,12 @@ class AutoWeeklyReportRegistry:
                     repo.record_schedule_trigger(
                         conn,
                         report_date=due["report_date"],
-                        triggered_at=beijing_timestamp(),
+                        triggered_at=triggered_at,
                         job_id="",
                         status="failed",
                         error=rules.mask(str(exc)),
                     )
                 return None
-            with transaction(conn, immediate=True):
-                repo.record_schedule_trigger(
-                    conn,
-                    report_date=due["report_date"],
-                    triggered_at=beijing_timestamp(),
-                    job_id=view["id"],
-                    status="running",
-                    error="",
-                )
-            return view
         finally:
             conn.close()
 
@@ -146,6 +180,7 @@ class AutoWeeklyReportRegistry:
         *,
         checkpoint: dict[str, Any] | None = None,
         scheduled: bool = False,
+        before_start: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         resumed = checkpoint is not None
         prior_elapsed = int(checkpoint.get("elapsed_seconds") or 0) if checkpoint else 0
@@ -169,30 +204,81 @@ class AutoWeeklyReportRegistry:
             "meter": llm.LlmMeter(initial=initial_llm),
         }
         self.jobs[job["id"]] = job
+        if before_start is not None:
+            try:
+                before_start(job["id"])
+            except BaseException:
+                self.jobs.pop(job["id"], None)
+                raise
         view = self.view(job)
         threading.Thread(target=self.run, args=(job, user, db_path), daemon=True).start()
         return view
 
+    def _ensure_can_launch(self, report_date: str) -> None:
+        self.cleanup()
+        running = [j for j in self.jobs.values() if j["status"] == "running"]
+        if any(j["options"]["report_date"] == report_date for j in running):
+            raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
+        if len(running) >= MAX_RUNNING_JOBS:
+            raise ApiError(409, "自动周报生成任务已满，请稍后重试")
+
+    @staticmethod
+    def _schedule_trigger_hook(
+        conn: sqlite3.Connection, report_date: str, triggered_at: str | None
+    ) -> Callable[[str], None]:
+        def before_start(job_id: str) -> None:
+            with transaction(conn, immediate=True):
+                repo.record_schedule_trigger(
+                    conn,
+                    report_date=report_date,
+                    triggered_at=triggered_at or beijing_timestamp(),
+                    job_id=job_id,
+                    status="running",
+                    error="",
+                )
+
+        return before_start
+
     def start_job(
-        self, opts: dict, user: dict, db_path: Any, *, scheduled: bool = False
+        self,
+        opts: dict,
+        user: dict,
+        db_path: Any,
+        *,
+        scheduled: bool = False,
+        triggered_at: str | None = None,
     ) -> dict[str, Any]:
         self._require_integrations()
         with self.lock:
-            self.cleanup()
-            running = [j for j in self.jobs.values() if j["status"] == "running"]
-            if any(j["options"]["report_date"] == opts["report_date"] for j in running):
-                raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
-            if len(running) >= MAX_RUNNING_JOBS:
-                raise ApiError(409, "自动周报生成任务已满，请稍后重试")
+            self._ensure_can_launch(opts["report_date"])
             conn = open_main_db(db_path)
             try:
                 with transaction(conn, immediate=True):
                     repo.delete_checkpoint(conn, opts["report_date"])
+                hook = (
+                    self._schedule_trigger_hook(conn, opts["report_date"], triggered_at)
+                    if scheduled
+                    else None
+                )
+                return self._launch_job(
+                    opts,
+                    user,
+                    db_path,
+                    scheduled=scheduled,
+                    before_start=hook,
+                )
             finally:
                 conn.close()
-            return self._launch_job(opts, user, db_path, scheduled=scheduled)
 
-    def resume_job(self, report_date: str, user: dict, db_path: Any) -> dict[str, Any]:
+    def resume_job(
+        self,
+        report_date: str,
+        user: dict,
+        db_path: Any,
+        *,
+        scheduled: bool = False,
+        triggered_at: str | None = None,
+    ) -> dict[str, Any]:
         try:
             friday = dt.date.fromisoformat(report_date)
         except ValueError as exc:
@@ -201,12 +287,7 @@ class AutoWeeklyReportRegistry:
             raise DomainValidationError("周报日期必须是周五")
         self._require_integrations()
         with self.lock:
-            self.cleanup()
-            running = [j for j in self.jobs.values() if j["status"] == "running"]
-            if any(j["options"]["report_date"] == report_date for j in running):
-                raise ApiError(409, "本周的自动周报正在生成，请等待或先中止")
-            if len(running) >= MAX_RUNNING_JOBS:
-                raise ApiError(409, "自动周报生成任务已满，请稍后重试")
+            self._ensure_can_launch(report_date)
             conn = open_main_db(db_path)
             try:
                 cp = repo.get_checkpoint(conn, report_date)
@@ -226,15 +307,27 @@ class AutoWeeklyReportRegistry:
                         elapsed_seconds=int(cp.get("elapsed_seconds") or 0),
                         llm=cp.get("llm") or {},
                     )
+                opts = {
+                    "group": cp["jira_group"],
+                    "since": cp["since"],
+                    "until": cp["until"],
+                    "report_date": cp["report_date"],
+                }
+                hook = (
+                    self._schedule_trigger_hook(conn, report_date, triggered_at)
+                    if scheduled
+                    else None
+                )
+                return self._launch_job(
+                    opts,
+                    user,
+                    db_path,
+                    checkpoint=cp,
+                    scheduled=scheduled,
+                    before_start=hook,
+                )
             finally:
                 conn.close()
-            opts = {
-                "group": cp["jira_group"],
-                "since": cp["since"],
-                "until": cp["until"],
-                "report_date": cp["report_date"],
-            }
-            return self._launch_job(opts, user, db_path, checkpoint=cp)
 
     def list_checkpoints(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
         with self.lock:

@@ -219,7 +219,7 @@ export function AutoWeeklyReportPane() {
               <p className="hint auto-weekly-schedule-line">
                 定时生成：<span className={`pill ${schedule.data.enabled ? "ok" : "neutral"}`}>{schedule.data.enabled ? "已启用" : "已停用"}</span>
                 {schedule.data.enabled && (
-                  <>{" "}每周{schedule.data.weekday_label} {String(schedule.data.hour).padStart(2, "0")}:{String(schedule.data.minute).padStart(2, "0")} 执行（下次：{schedule.data.next_run_at || "待计算"}）</>
+                  <>{" "}每周{schedule.data.weekday_label} {String(schedule.data.hour).padStart(2, "0")}:{String(schedule.data.minute).padStart(2, "0")} 执行，失败后 4 小时内自动重试（下次：{schedule.data.next_run_at || "待计算"}）</>
                 )}
                 {" · "}<Link to="/platform-config?section=weekly-report">在「平台配置 → 自动周报」修改定时设置</Link>
               </p>
