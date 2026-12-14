@@ -140,12 +140,22 @@ describe("JenkinsFailuresPage", () => {
     expect(within(dialog).getByText("unit-ON")).toBeVisible();
     expect(within(dialog).queryByRole("button", {name: "失败分析"})).not.toBeInTheDocument();
     expect(within(dialog).getByText("MACA_VERSION（镜像版本）")).toBeInTheDocument();
-    vi.mocked(apiPost).mockResolvedValueOnce({
+    const saved = {
       status: "analyzed", summary: "用例进程发生段错误", uncertainty: "尚无调用栈",
       archive_status: "complete", evidence_source: "archive", archived_at: "2026-12-10T12:47:08",
+      analyzed_at: "2026-12-14T09:00:00",
       binding: { platform: "ub24_x86", ecc_state: "ON", agent_host: "test-5", step_id: "613",
         step_log_url: "https://jenkins.example/step/613" },
       evidence: [{ line: 12, text: "Segmentation fault" }], log_excerpt: [],
+    };
+    vi.mocked(apiPost).mockImplementationOnce(async () => {
+      const summary = currentRecord.test_summary!;
+      currentRecord = { ...currentRecord, test_summary: { ...summary, groups: summary.groups.map((group) =>
+        group.ecc_state === "ON"
+          ? { ...group, cases: group.cases.map((testCase) => ({ ...testCase, analyzed_at: saved.analyzed_at })) }
+          : group,
+      ) } };
+      return saved;
     });
     const failedRow = within(dialog).getByRole("row", { name: /unit-ON/ });
     await userEvent.click(within(failedRow).getByRole("button", { name: "分析此用例" }));
@@ -157,6 +167,21 @@ describe("JenkinsFailuresPage", () => {
       name: "unit-ON", ecc_state: "ON", chip: "c500", arch: "amd64",
       platform: "ub24_x86", image_alias: "default", image: "registry/app:version",
     });
+    expect(within(analysis).getByText(/分析于 2026-12-14 09:00:00/)).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: /^关闭$/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "查看详情" }));
+    const reopened = screen.getByRole("dialog");
+    await userEvent.click(within(reopened).getByText("ECC ON · c500 · ub24_x86 · default"));
+    const oldRow = within(reopened).getByRole("row", { name: /unit-ON/ });
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...saved, has_new_evidence: true });
+    await userEvent.click(within(oldRow).getByRole("button", { name: "查看分析" }));
+    expect(await within(reopened).findByText("有新证据，可重新分析。当前显示上次结论。")).toBeVisible();
+    expect(vi.mocked(apiPost).mock.calls.at(-1)?.[1]).not.toHaveProperty("reanalyze");
+
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...saved, summary: "新证据确认了段错误" });
+    await userEvent.click(within(reopened).getByRole("button", { name: "重新分析" }));
+    expect(await within(reopened).findByText("新证据确认了段错误")).toBeVisible();
+    expect(vi.mocked(apiPost).mock.calls.at(-1)?.[1]).toHaveProperty("reanalyze", true);
   });
 
   beforeEach(() => {

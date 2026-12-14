@@ -1,8 +1,10 @@
 import { useId, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../../api/AuthContext";
+import { queryKeys } from "../../api/queryKeys";
 import { Notice } from "../../components/Notice";
 import { errorMessage } from "../../lib/errorMessage";
-import { analyzeFailureTestCase, type FailureRecordDetail } from "./cicdAgentApi";
+import { analyzeFailureTestCase, type FailureRecordDetail, type TestCaseAnalysis } from "./cicdAgentApi";
 import { formatDateTime } from "./failureFormatters";
 
 type TestGroup = NonNullable<FailureRecordDetail["test_summary"]>["groups"][number];
@@ -46,9 +48,12 @@ interface Props {
 
 export function TestCaseResultRow({ recordId, group, testCase, readOnly }: Props) {
   const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<TestCaseAnalysis>();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const analysisId = useId();
   const analysis = useMutation({
-    mutationFn: () => analyzeFailureTestCase(recordId, {
+    mutationFn: (reanalyze: boolean) => analyzeFailureTestCase(recordId, {
       ecc_state: group.ecc_state,
       chip: group.chip,
       arch: group.arch,
@@ -56,15 +61,24 @@ export function TestCaseResultRow({ recordId, group, testCase, readOnly }: Props
       image_alias: group.image_alias,
       name: testCase.name,
       image: testCase.image,
+      ...(reanalyze ? { reanalyze: true } : {}),
     }),
+    onSuccess: (next) => {
+      setResult(next);
+      if (next.analyzed_at && next.analyzed_at !== testCase.analyzed_at) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cicdAgent.failureDetail(user, recordId, "active") });
+      }
+    },
   });
   const abnormal = ["Failed", "Timeout", "Exception"].includes(testCase.status);
   const canAnalyze = !readOnly && abnormal;
-  const result = analysis.data;
   const pullTiming = result?.image_pull_timing;
+  const saved = Boolean(testCase.analyzed_at || result?.status === "analyzed");
+  const running = result?.status === "analyzing" || result?.analysis_in_progress;
+  const canRetry = result && result.archive_status !== "expired" && result.archive_status !== "unavailable";
 
   function toggleAnalysis() {
-    if (!open && analysis.isIdle) analysis.mutate();
+    if (!open && !analysis.isPending && (!result || saved || running)) analysis.mutate(false);
     setOpen(!open);
   }
 
@@ -76,7 +90,7 @@ export function TestCaseResultRow({ recordId, group, testCase, readOnly }: Props
       <td>{testCase.image}</td>
       {!readOnly && <td>{canAnalyze && (
         <button type="button" className="btn sm" aria-expanded={open} aria-controls={analysisId} onClick={toggleAnalysis}>
-          {open ? "收起分析" : result ? "查看分析" : "分析此用例"}
+          {open ? "收起分析" : saved ? "查看分析" : "分析此用例"}
         </button>
       )}</td>}
     </tr>
@@ -85,17 +99,23 @@ export function TestCaseResultRow({ recordId, group, testCase, readOnly }: Props
         <td colSpan={5}>
           <section id={analysisId} className="case-analysis" aria-label="用例日志分析">
             <h5>用例日志分析</h5>
-            {analysis.isPending && <p role="status">正在读取用例证据并分析日志…</p>}
+            {analysis.isPending && (analysis.variables || !result) && <p role="status">
+              {analysis.variables ? "正在重新分析…" : saved ? "正在读取已保存的分析…" : "正在读取用例证据并分析日志…"}
+            </p>}
             {analysis.isError && <Notice tone="error">{errorMessage(analysis.error)}</Notice>}
             {result && <>
               <p className="muted">
                 {[result.binding.platform, `ECC ${result.binding.ecc_state}`, result.binding.agent_host,
                   result.binding.step_id && `Jenkins 步骤 ${result.binding.step_id}`,
                   result.archive_status && archiveLabels[result.archive_status],
-                  result.archived_at && result.evidence_source === "archive" && formatDateTime(result.archived_at)
+                  result.archived_at && result.evidence_source === "archive" && formatDateTime(result.archived_at),
+                  result.analyzed_at && `分析于 ${formatDateTime(result.analyzed_at)}`
                 ].filter(Boolean).join(" · ")}
               </p>
               <p><strong>{result.summary}</strong></p>
+              {result.has_new_evidence && <p className="muted">有新证据，可重新分析。当前显示上次结论。</p>}
+              {result.analysis_in_progress && <p role="status">正在重新分析，当前显示上次结论。</p>}
+              {result.refresh_error && <Notice tone="error">重新分析未完成。{result.refresh_error}</Notice>}
               {pullTiming && <p className="muted">
                 同阶段镜像拉取累计 {pullDuration(pullTiming.total_ms)}，最长单次 {pullDuration(pullTiming.longest_ms)}
                 {pullTiming.budget_percent !== null && `，占超时预算 ${pullTiming.budget_percent}%`}
@@ -124,9 +144,10 @@ export function TestCaseResultRow({ recordId, group, testCase, readOnly }: Props
                 {result.binding.step_log_url ? "在 Jenkins 查看步骤日志" : "在 Jenkins 查看控制台"}
               </a>
             </>}
-            {(!analysis.isPending && (analysis.isError || (result && result.status !== "analyzed"
-              && result.archive_status !== "expired" && result.archive_status !== "unavailable"))) && (
-              <button type="button" className="btn sm" onClick={() => analysis.mutate()}>重新分析</button>
+            {!analysis.isPending && (running || analysis.isError || canRetry) && (
+              <button type="button" className="btn sm" onClick={() => analysis.mutate(!running)}>
+                {running ? "查看进度" : "重新分析"}
+              </button>
             )}
           </section>
         </td>

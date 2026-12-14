@@ -42,7 +42,7 @@ def read_failures(
 def analyze_test_case(record_id: int, payload: TestCaseAnalysisRequest, user: dict) -> JSONResponse:
     response = proxy.request_agent(
         "POST", f"/api/v1/failures/{record_id}/test-case-analysis",
-        body=payload.model_dump(), actor=user,
+        body=payload.model_dump(exclude_defaults=True), actor=user,
     )
     response.headers["Cache-Control"] = "no-store"
     return response

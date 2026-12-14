@@ -59,6 +59,7 @@ class TestCaseAnalysisRequest(BaseModel):
     image_alias: str = Field(min_length=1, max_length=255)
     name: str = Field(min_length=1, max_length=512)
     image: str = Field(max_length=2048)
+    reanalyze: bool = False
 
 
 class FailureReproContinue(BaseModel):

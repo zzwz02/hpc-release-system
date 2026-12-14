@@ -147,6 +147,7 @@ export interface TestCaseAnalysisRequest {
   image_alias: string;
   name: string;
   image: string;
+  reanalyze?: boolean;
 }
 
 interface CaseLogLine {
@@ -155,7 +156,7 @@ interface CaseLogLine {
 }
 
 export interface TestCaseAnalysis {
-  status: "analyzed" | "evidence_only" | "insufficient_evidence";
+  status: "analyzed" | "analyzing" | "evidence_only" | "insufficient_evidence";
   binding: {
     platform: string;
     ecc_state: string;
@@ -173,6 +174,10 @@ export interface TestCaseAnalysis {
   archived_at?: string | null;
   evidence_source?: "archive" | "jenkins";
   capture_note?: string | null;
+  analyzed_at?: string;
+  has_new_evidence?: boolean;
+  analysis_in_progress?: boolean;
+  refresh_error?: string | null;
   timeout_events?: Array<{ step_id: string; timestamp_ms: number; text: string }>;
   image_pull_timing?: {
     total_ms: number;
@@ -196,7 +201,7 @@ export interface FailureRecordDetail extends FailureRecordListItem {
     groups: Array<{
       ecc_state: string; chip: string; arch: string; platform: string; image_alias: string;
       maca_version: string; total: number; counts: Record<string, number>;
-      cases: Array<{ name: string; status: string; image: string; image_digest: string; duration: string }>;
+      cases: Array<{ name: string; status: string; image: string; image_digest: string; duration: string; analyzed_at?: string }>;
     }>;
   } | null;
   status?: string | null;
