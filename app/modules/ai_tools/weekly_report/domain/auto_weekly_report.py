@@ -381,7 +381,7 @@ def _render_core(
                     "",
                 ]
             )
-    head.extend(["---", "", "## 第二部分：其他项目 Weekly Update", "", opts["report_date"], ""])
+    head.extend(["---", "", "## 第二部分：内部研发 Weekly Update", "", opts["report_date"], ""])
     epics_list = payload.get("epics", [])
     if isinstance(epics_list, list):
         for epic in epics_list:

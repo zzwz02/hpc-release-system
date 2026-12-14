@@ -160,6 +160,7 @@ def test_beijing_default_window_and_options(monkeypatch):
 def test_render_enforces_real_sources_and_covers_all_issues():
     markdown, notes = rules.render(payload(), OPTS, [issue()], EPICS)
     assert "### 平台研发（PHS-10）" in markdown
+    assert "## 第二部分：内部研发 Weekly Update" in markdown
     assert "PHS-1" in notes and "2026-10-16" in markdown
     invalid = payload()
     invalid["epics"][0]["projects"][0]["items"][0]["keys"] = ["PHS-999"]
