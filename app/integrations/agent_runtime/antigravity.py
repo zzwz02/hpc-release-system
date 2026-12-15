@@ -12,10 +12,8 @@ import time
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-import asyncssh
-
 from app.integrations.agent_runtime.result_schema import check as check_result_schema
-from app.integrations.agent_runtime.antigravity_ssh import ExecutorSSH
+from app.integrations.agent_runtime.antigravity_ssh import ExecutorSSH, asyncssh
 from app.integrations.agent_runtime.codex_app_server import CodexAppServerError, CodexTransportError
 
 
