@@ -33,7 +33,7 @@ type Profile = {
 type Registry = {
   default_agent_id: string;
   selection_revision: number;
-  active: { agent_name: string; revision: number; model: string };
+  active: { agent_name: string; revision: number; model: string; variant?: string };
   agents: Profile[];
 };
 type Draft = {
@@ -77,6 +77,7 @@ export function ReproAgents() {
 
   const selectedModel = catalog?.models.find(m => m.id === draft?.model);
   const existingProfile = data?.agents.find(p => p.id === draft?.id);
+  const editingDefault = !!draft?.id && data?.default_agent_id === draft.id;
   const canReuseKey = !!existingProfile?.has_api_key
     && existingProfile.base_url === draft?.base_url.trim().replace(/\/+$/, "");
   const canReadModels = !!draft?.base_url.trim() && !!draft?.workdir.trim()
@@ -175,11 +176,20 @@ export function ReproAgents() {
       const { id, ...body } = draft;
       await apiFetch(path + (id ? `/${id}` : ""), {
         method: id ? "PUT" : "POST",
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, expected_selection_revision: data?.selection_revision }),
       });
       setDraft(undefined);
-      await refresh();
-      setNotice("配置已保存。请检查连接，再设为默认；保存不会改变当前生效版本。");
+      const updated = await apiGet<Registry>(path);
+      setData(updated);
+      if (id && updated.default_agent_id === id) {
+        const saved = updated.agents.find(p => p.id === id);
+        if (!saved || updated.active.revision !== saved.revision) {
+          throw new Error("配置已保存但尚未生效，请确认 CICD backend 已更新到支持保存即生效的版本。");
+        }
+        setNotice(`配置已保存并生效，新发起的失败分析使用 ${updated.active.model || "运行时默认模型"}。已有任务保留原配置。`);
+      } else {
+        setNotice("配置已保存。此 Agent 当前未使用，如需切换，请检查连接后设为默认。");
+      }
     });
   }
 
@@ -199,7 +209,7 @@ export function ReproAgents() {
             <h3>诊断 Agent</h3>
             <p className="num">
               {data
-                ? `当前默认：${data.active.agent_name} · v${data.active.revision} · ${data.active.model || "运行时默认模型"}`
+                ? `当前生效：${data.active.agent_name} · ${data.active.model || "运行时默认模型"}${data.active.variant ? ` · ${data.active.variant}` : ""} · v${data.active.revision}`
                 : "正在加载配置…"}
             </p>
           </div>
@@ -237,7 +247,10 @@ export function ReproAgents() {
                   <strong>{p.name}</strong>
                   <span className="platform-badge neutral">{p.engine === "opencode" ? "OpenCode" : "Codex"}</span>
                   {data.default_agent_id === p.id && (
-                    <span className="platform-badge accent">默认 v{data.active.revision}</span>
+                    <span className="platform-badge accent">当前使用</span>
+                  )}
+                  {data.default_agent_id === p.id && data.active.revision !== p.revision && (
+                    <span className="platform-badge preview">有未应用的旧版修改，请编辑后保存</span>
                   )}
                   {!p.enabled && <span className="platform-badge preview">已停用</span>}
                 </div>
@@ -268,7 +281,7 @@ export function ReproAgents() {
                   className="btn primary sm"
                   disabled={
                     busy || !!draft || !p.enabled || !p.check?.ok || p.checked_revision !== p.revision
-                    || (data.default_agent_id === p.id && data.active.revision === p.revision)
+                    || data.default_agent_id === p.id
                   }
                   onClick={() => void run(async () => {
                     await apiPost(`${path}/${p.id}/select`, {
@@ -279,7 +292,7 @@ export function ReproAgents() {
                     setNotice("默认 Agent 已更新，仅新建分析任务使用此版本。");
                   })}
                 >
-                  设为默认
+                  {data.default_agent_id === p.id ? "正在使用" : "设为默认"}
                 </button>
                 <button
                   className="btn ghost sm"
@@ -525,8 +538,11 @@ export function ReproAgents() {
             </label>
             {error && <Notice tone="error" className="repro-form-wide m-0">{error}</Notice>}
             <p className="platform-help repro-form-wide m-0">
-              保存后请先检查连接再设为默认；单次请求超时不含源码准备与构建，多轮请求分别计时。
-              {draft.engine === "opencode" && " 超时或输出不足时最多重试一次。"}
+              {editingDefault
+                ? "当前正在使用此 Agent。保存时自动检查连接，通过后立即用于新任务；失败则保留原配置，已有任务不变。"
+                : "此 Agent 当前未使用。保存后如需切换，请检查连接再设为默认。"}
+              {" 单次请求超时不含源码准备与构建，多轮请求分别计时。"}
+              {draft.engine === "opencode" && " 超时、空回复或 JSON 格式错误最多重试一次；达到生成上限时保留进度。"}
             </p>
           </fieldset>
           <footer className="platform-card-footer">
@@ -549,7 +565,7 @@ export function ReproAgents() {
                 type="submit"
                 disabled={busy || (draft.engine === "opencode" && !modelReady)}
               >
-                保存配置
+                {busy && !readingModels ? "保存中…" : "保存"}
               </button>
             </div>
           </footer>
@@ -566,7 +582,7 @@ export function ReproAgents() {
             {history.length ? (
               history.map((h, i) => (
                 <p key={i} className="num">
-                  {h.at} · {h.actor} · {{ save: "保存配置", check: "连接检查", select: "设为默认", delete: "删除配置" }[h.action] ?? h.action}
+                  {h.at} · {h.actor} · {{ save: "保存配置", check: "连接检查", apply: "保存生效", select: "设为默认", delete: "删除配置" }[h.action] ?? h.action}
                 </p>
               ))
             ) : (
