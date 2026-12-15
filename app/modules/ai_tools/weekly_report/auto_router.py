@@ -184,10 +184,110 @@ def list_reports(
 @router.get("/reports/{report_id}")
 def detail(
     report_id: str,
-    _user: dict = Depends(require_view),
+    user: dict = Depends(require_view),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    return service.get_report_or_404(conn, report_id)
+    return service.get_report_or_404(conn, report_id, user=user)
+
+
+@router.get("/reports/{report_id}/members/{username}")
+def member_detail(
+    report_id: str,
+    username: str,
+    user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.get_member_report_or_404(conn, report_id, username, user=user)
+
+
+@router.put("/reports/{report_id}/members/{username}")
+def edit_member(
+    report_id: str,
+    username: str,
+    body: EditBody,
+    user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return service.edit_member_report(
+        conn,
+        report_id,
+        username,
+        markdown=body.markdown,
+        notes=body.notes,
+        revision=body.revision,
+        user=user,
+    )
+
+
+@router.get("/reports/{report_id}/members/{username}/export")
+def export_member(
+    report_id: str,
+    username: str,
+    user: dict = Depends(require_view),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    report = service.get_member_report_or_404(conn, report_id, username, user=user)
+    content = report["markdown"] + "\n---\n\n# 交付说明\n\n" + report["notes"]
+    display = str(report.get("member_display_name") or report["member_username"])
+    filename = f"个人周报_{report['report_date']}_{display}.md"
+    return Response(
+        content.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+@router.post("/reports/{report_id}/members/{username}/generate")
+def generate_member(
+    report_id: str,
+    username: str,
+    user: dict = Depends(require_view),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).start_personal_job(report_id, username, user, ctx.settings.db_path)
+
+
+@router.get("/personal-jobs/{job_id}")
+def personal_job_status(
+    job_id: str,
+    user: dict = Depends(require_view),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).get_personal_job(job_id, user)
+
+
+@router.post("/personal-jobs/{job_id}/watch")
+async def watch_personal_job(
+    job_id: str,
+    request: Request,
+    user: dict = Depends(require_view),
+    ctx: AppContext = Depends(get_app_context),
+) -> StreamingResponse:
+    registry = _registry(ctx)
+    registry.get_personal_job(job_id, user)
+
+    async def events() -> Any:
+        while not await request.is_disconnected():
+            job = registry.get_personal_job(job_id, user)
+            yield json.dumps(job, ensure_ascii=False) + "\n"
+            if job["status"] != "running":
+                return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/personal-jobs/{job_id}/cancel")
+def cancel_personal_job(
+    job_id: str,
+    user: dict = Depends(require_view),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    return _registry(ctx).cancel_personal_job(job_id, user)
 
 
 @router.put("/reports/{report_id}")

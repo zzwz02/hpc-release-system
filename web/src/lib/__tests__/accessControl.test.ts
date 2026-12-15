@@ -37,6 +37,7 @@ describe("shared access control", () => {
     expect(rolesForCapability("app.app_info.sync")).toEqual(["RM", "Owner"]);
     expect(rolesForCapability("notification.manage")).toEqual(["RM"]);
     expect(rolesForCapability("llm.manage")).toEqual(["RM"]);
+    expect(rolesForCapability("weekly-report.personal.own")).toEqual(["Owner"]);
     expect(rolesForCapability("app.app_info.expand_qa_scope")).toEqual(["QA"]);
   });
 });

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "../../../api/AuthContext";
 import { apiFetch, apiGet, apiGetText, apiPost, apiPostNdjson } from "../../../api/http";
@@ -83,12 +83,18 @@ const checkpoint = {
   },
 };
 
-function renderPane() {
+function LocationEcho() {
+  const { search } = useLocation();
+  return <span data-testid="router-search" hidden>{search}</span>;
+}
+
+function renderPane(initialEntry = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <AutoWeeklyReportPane />
+        <LocationEcho />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -208,5 +214,123 @@ describe("AutoWeeklyReportPane checkpoints & auto window", () => {
     expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/auto/checkpoints");
     expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/auto/schedule");
     expect(screen.queryByTestId("auto-weekly-checkpoints")).not.toBeInTheDocument();
+  });
+
+  it("switches between overall and personal reports with Owner self-edit and RM regenerate", async () => {
+    const user = userEvent.setup();
+    const overallReport = {
+      id: "rep-1",
+      jira_group: "pde_hpc",
+      since: "2026-12-06 00:00",
+      until: "2026-12-13 03:00",
+      report_date: "2026-12-11",
+      created_by: "scheduler",
+      created_at: "2026-12-13 03:10:00",
+      revision: 1,
+      markdown: "# 整体周报",
+      notes: "整体说明",
+      llm: {},
+      evidence: { warnings: [], issues: [{ key: "PHS-1", summary: "主单" }], skipped: [], reviews: [] },
+      member_roster: [
+        {
+          username: "owner1",
+          display_name: "张三",
+          active_count: 2,
+          assigned_only_count: 0,
+          has_report: true,
+          updated_at: "2026-12-13 03:12:00",
+          can_manage: true,
+          is_self: true,
+        },
+        {
+          username: "bob",
+          display_name: "李四",
+          active_count: 1,
+          assigned_only_count: 0,
+          has_report: true,
+          updated_at: "2026-12-13 03:12:00",
+          can_manage: false,
+          is_self: false,
+        },
+      ],
+    };
+    const ownerPersonalReport = {
+      id: "mem-1",
+      report_id: "rep-1",
+      report_date: "2026-12-11",
+      jira_group: "pde_hpc",
+      member_username: "owner1",
+      member_display_name: "张三",
+      since: "2026-12-06 00:00",
+      until: "2026-12-13 03:00",
+      markdown: "# 个人周报 2026-12-11 · 张三",
+      notes: "张三说明",
+      llm: {},
+      evidence: { issues: [{ key: "PHS-1", summary: "主单", involvement: "active" }] },
+      created_by: "scheduler",
+      created_at: "2026-12-13 03:12:00",
+      updated_by: "scheduler",
+      updated_at: "2026-12-13 03:12:00",
+      revision: 1,
+      can_manage: true,
+      is_self: true,
+    };
+    const bobPersonalReport = {
+      ...ownerPersonalReport,
+      id: "mem-2",
+      member_username: "bob",
+      member_display_name: "李四",
+      markdown: "# 个人周报 2026-12-11 · 李四",
+      can_manage: false,
+      is_self: false,
+    };
+
+    vi.mocked(useAuth).mockReturnValue({
+      user: { username: "owner1", role: "Owner" },
+    } as unknown as ReturnType<typeof useAuth>);
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/weekly-report/auto/defaults") return defaults;
+      if (path === "/api/weekly-report/auto/reports") {
+        return {
+          reports: [
+            {
+              id: "rep-1",
+              jira_group: "pde_hpc",
+              since: "2026-12-06 00:00",
+              until: "2026-12-13 03:00",
+              report_date: "2026-12-11",
+              created_by: "scheduler",
+              created_at: "2026-12-13 03:10:00",
+              revision: 1,
+            },
+          ],
+        };
+      }
+      if (path === "/api/weekly-report/auto/reports/rep-1") return overallReport;
+      if (path === "/api/weekly-report/auto/reports/rep-1/members/owner1") return ownerPersonalReport;
+      if (path === "/api/weekly-report/auto/reports/rep-1/members/bob") return bobPersonalReport;
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    renderPane("/weekly-report?tab=auto&week=2026-W50");
+    expect(await screen.findByText("整体周报", { selector: "h1" })).toBeInTheDocument();
+    expect(screen.getByText("2026 W50（12月7日-12月13日）")).toBeInTheDocument();
+    expect(screen.getByText("2026 W50（12月7日-12月13日） · pde_hpc")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑周报" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重新生成整体周报" })).not.toBeInTheDocument();
+
+    const selector = screen.getByLabelText("周报视角");
+    await user.selectOptions(selector, "owner1");
+    expect(await screen.findByText("个人周报 2026-12-11 · 张三")).toBeInTheDocument();
+    expect(screen.getByText("2026 W50（12月7日-12月13日） · 张三 个人周报")).toBeInTheDocument();
+    expect(screen.getByTestId("router-search")).toHaveTextContent("?tab=auto&week=2026-W50&member=owner1");
+    expect(screen.getByRole("button", { name: "重新生成个人周报" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "编辑周报" })).toBeInTheDocument();
+
+    await user.selectOptions(selector, "bob");
+    expect(await screen.findByText("个人周报 2026-12-11 · 李四")).toBeInTheDocument();
+    expect(screen.getByTestId("router-search")).toHaveTextContent("?tab=auto&week=2026-W50&member=bob");
+    expect(screen.queryByRole("button", { name: "重新生成个人周报" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑周报" })).not.toBeInTheDocument();
   });
 });

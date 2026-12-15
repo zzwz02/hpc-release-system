@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from app.core.timeutil import BEIJING_TZ, beijing_now
+from app.modules.ai_tools.weekly_report.domain.weekly_report import week_of
 
 DEFAULT_GROUP = "pde_hpc"
 MAX_WINDOW_DAYS = 31
@@ -53,6 +54,33 @@ def validate_group(group: str) -> str:
     if not re.fullmatch(r"[\w.@ -]{1,100}", cleaned):
         raise ValueError("JIRA 组名无效")
     return cleaned
+
+
+def week_info(report_date: str) -> dict[str, str]:
+    """Return ISO week key and human label for a Friday YYYY-MM-DD report_date."""
+    try:
+        day = dt.date.fromisoformat(report_date.strip())
+    except ValueError:
+        return {"week_key": "", "week_start": "", "week_end": "", "week_label": report_date}
+    info = week_of(day)
+    return {
+        "week_key": info["week_key"],
+        "week_start": info["week_start"],
+        "week_end": info["week_end"],
+        "week_label": info["label"],
+    }
+
+
+def report_date_for_week_key(week_key: str) -> str | None:
+    """Resolve ``YYYY-Www`` to its ISO Friday ``YYYY-MM-DD``, or None if invalid."""
+    match = re.fullmatch(r"(\d{4})-W(\d{2})", week_key.strip())
+    if not match:
+        return None
+    try:
+        friday = dt.date.fromisocalendar(int(match.group(1)), int(match.group(2)), 5)
+    except ValueError:
+        return None
+    return friday.isoformat()
 
 
 def window_for_report_date(

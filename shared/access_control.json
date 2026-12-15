@@ -38,6 +38,7 @@
     "artifact.generate.manager_review": ["RM"],
     "wiki.edit": ["RM"],
     "weekly-report.run": ["RM"],
+    "weekly-report.personal.own": ["Owner"],
     "mcp.logs.view.all": ["RM"],
     "mcp.permissions.manage": ["RM"],
     "mcp.tools.all": ["RM", "Owner", "QA", "SPD"],

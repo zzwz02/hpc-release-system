@@ -22,12 +22,14 @@ from app.integrations import jira, llm
 from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report import auto_service as service
 from app.modules.ai_tools.weekly_report.domain import auto_weekly_report as rules
+from app.modules.ai_tools.weekly_report.domain import personal_weekly_report as personal_rules
 from app.modules.platform.public import log_audit
 
 logger = logging.getLogger(__name__)
 
 JOB_TTL_SECONDS = 3600
 MAX_RUNNING_JOBS = 2
+MAX_PERSONAL_RUNNING_JOBS = 4
 SCHEDULE_POLL_SECONDS = 30
 SCHEDULER_USER = {"username": "scheduler", "role": "RM"}
 
@@ -42,6 +44,7 @@ class AutoWeeklyReportRegistry:
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.personal_jobs: dict[str, dict[str, Any]] = {}
         self._scheduler_task: asyncio.Task[None] | None = None
 
     async def start_component(self) -> None:
@@ -71,7 +74,11 @@ class AutoWeeklyReportRegistry:
             for job in self.jobs.values():
                 if job["status"] == "running":
                     job["cancel"].cancel()
+            for job in self.personal_jobs.values():
+                if job["status"] == "running":
+                    job["cancel"].cancel()
             self.jobs.clear()
+            self.personal_jobs.clear()
 
     def health(self) -> dict[str, Any]:
         return {
@@ -362,9 +369,13 @@ class AutoWeeklyReportRegistry:
         }
 
     def cleanup(self) -> None:
+        now = time.time()
         for key, job in list(self.jobs.items()):
-            if job["status"] != "running" and time.time() - job["finished_at"] > JOB_TTL_SECONDS:
+            if job["status"] != "running" and now - job["finished_at"] > JOB_TTL_SECONDS:
                 del self.jobs[key]
+        for key, job in list(self.personal_jobs.items()):
+            if job["status"] != "running" and now - job["finished_at"] > JOB_TTL_SECONDS:
+                del self.personal_jobs[key]
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self.lock:
@@ -453,19 +464,44 @@ class AutoWeeklyReportRegistry:
 
         try:
             conn = open_main_db(db_path)
-            result = service.generate(
-                conn,
-                job["options"],
-                cancel=job["cancel"],
-                meter=job["meter"],
-                progress=progress,
-                checkpoint=job.get("checkpoint_state"),
-                on_checkpoint=save_checkpoint,
-            )
-            with self.lock:
+            latest_checkpoint: dict[str, Any] = dict(job.get("checkpoint_state") or {})
+            include_personal = bool(job.get("scheduled") or latest_checkpoint.get("overall_saved"))
+
+            def save_checkpoint_and_track(state: dict[str, Any]) -> None:
+                nonlocal latest_checkpoint
+                latest_checkpoint = dict(state)
+                save_checkpoint(latest_checkpoint)
+
+            if latest_checkpoint.get("overall_saved") and latest_checkpoint.get("report_id"):
+                report_id = str(latest_checkpoint["report_id"])
+                stored = repo.get(conn, report_id)
+                if stored is None:
+                    raise ValueError("已保存的整体周报不存在，请清除进度后重新生成")
+                stored_ev = stored.get("evidence") or {}
+                member_snapshots = list(
+                    latest_checkpoint.get("member_snapshots")
+                    or stored_ev.get("member_snapshots")
+                    or []
+                )
+                member_roster = list(
+                    latest_checkpoint.get("member_roster")
+                    or stored_ev.get("member_roster")
+                    or []
+                )
+                validation_warnings = list(stored_ev.get("validation_warnings") or [])
+            else:
+                result = service.generate(
+                    conn,
+                    job["options"],
+                    cancel=job["cancel"],
+                    meter=job["meter"],
+                    progress=progress,
+                    checkpoint=job.get("checkpoint_state"),
+                    on_checkpoint=save_checkpoint_and_track,
+                )
                 if job["cancel"].cancelled:
                     raise llm.LLMCancelled("自动周报已中止")
-                job["message"] = "保存自动周报"
+                progress("保存自动周报")
                 report = {
                     **job["options"],
                     **result,
@@ -475,11 +511,6 @@ class AutoWeeklyReportRegistry:
                 }
                 with transaction(conn, immediate=True):
                     report["id"] = repo.replace(conn, report)
-                    repo.delete_checkpoint(conn, report["report_date"])
-                    if job.get("scheduled"):
-                        repo.update_schedule_job_outcome(
-                            conn, job_id=job["id"], status="completed", error=""
-                        )
                     log_audit(
                         conn,
                         f"生成自动周报 {report['report_date']}",
@@ -489,12 +520,108 @@ class AutoWeeklyReportRegistry:
                         event="auto_weekly_report_generate",
                         detail={"id": report["id"], **job["options"]},
                     )
-                validation_warnings = (
-                    (result.get("evidence") or {}).get("validation_warnings") or []
-                )
+                report_id = str(report["id"])
+                ev = result.get("evidence") or {}
+                member_snapshots = list(ev.get("member_snapshots") or [])
+                member_roster = list(ev.get("member_roster") or [])
+                validation_warnings = list(ev.get("validation_warnings") or [])
+                if include_personal:
+                    latest_checkpoint.update(
+                        {
+                            "schema_version": 1,
+                            "evidence_ready": True,
+                            "overall_saved": True,
+                            "report_id": report_id,
+                            "member_snapshots": member_snapshots,
+                            "member_roster": member_roster,
+                        }
+                    )
+                    save_checkpoint_and_track(latest_checkpoint)
+
+            if include_personal and member_snapshots:
+                active_members = [m for m in member_roster if m.get("active_keys")]
+                done_users = {
+                    personal_rules.normalize_username(item["member_username"])
+                    for item in repo.list_member_reports(conn, report_id)
+                }
+                pending_entries = [
+                    {
+                        "key": str(member.get("display_name") or member["username"]),
+                        "member": member,
+                    }
+                    for member in active_members
+                    if personal_rules.normalize_username(member.get("username")) not in done_users
+                ]
+                if pending_entries:
+
+                    def run_member(
+                        entry: dict[str, Any], phase_cancel: llm.CancelToken
+                    ) -> dict[str, Any]:
+                        member = entry["member"]
+                        return service.generate_personal_report(
+                            job["options"],
+                            member,
+                            member_snapshots,
+                            cancel=phase_cancel,
+                            meter=job["meter"],
+                            progress=lambda _msg: None,
+                            skip_probe=True,
+                        )
+
+                    def on_member_done(entry: dict[str, Any], generated: dict[str, Any]) -> None:
+                        if job["cancel"].cancelled:
+                            raise llm.LLMCancelled("自动周报已中止")
+                        member = entry["member"]
+                        norm = personal_rules.normalize_username(member["username"])
+                        ts = beijing_timestamp()
+                        with transaction(conn, immediate=True):
+                            repo.upsert_member_report(
+                                conn,
+                                {
+                                    "id": secrets.token_urlsafe(12),
+                                    "report_id": report_id,
+                                    "report_date": job["options"]["report_date"],
+                                    "jira_group": job["options"]["group"],
+                                    "member_username": norm,
+                                    "member_display_name": str(
+                                        member.get("display_name") or norm
+                                    ),
+                                    "since": job["options"]["since"],
+                                    "until": job["options"]["until"],
+                                    "markdown": generated["markdown"],
+                                    "notes": generated["notes"],
+                                    "evidence": generated["evidence"],
+                                    "llm": generated["llm"],
+                                    "created_by": user["username"],
+                                    "created_at": ts,
+                                    "updated_by": user["username"],
+                                    "updated_at": ts,
+                                },
+                            )
+
+                    service.parallel_sources(
+                        pending_entries,
+                        run_member,
+                        label="生成个人周报",
+                        cancel=job["cancel"],
+                        progress=progress,
+                        on_done=on_member_done,
+                        initial_done=len(active_members) - len(pending_entries),
+                        total=len(active_members),
+                    )
+
+            with self.lock:
+                if job["cancel"].cancelled:
+                    raise llm.LLMCancelled("自动周报已中止")
+                with transaction(conn, immediate=True):
+                    repo.delete_checkpoint(conn, job["options"]["report_date"])
+                    if job.get("scheduled"):
+                        repo.update_schedule_job_outcome(
+                            conn, job_id=job["id"], status="completed", error=""
+                        )
                 job.update(
                     status="completed",
-                    report_id=report["id"],
+                    report_id=report_id,
                     message=(
                         f"自动周报已生成（含 {len(validation_warnings)} 项校验提示，请核对修改）"
                         if validation_warnings
@@ -569,6 +696,163 @@ class AutoWeeklyReportRegistry:
                     update_terminal_schedule("failed", message)
                 except Exception:
                     logger.exception("Failed to update failed checkpoint for %s", job["id"])
+                with self.lock:
+                    job.update(
+                        status="failed",
+                        error=message,
+                        message=message,
+                        finished_at=finished_at,
+                    )
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def personal_view(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **{
+                k: job[k]
+                for k in (
+                    "id",
+                    "status",
+                    "message",
+                    "error",
+                    "report_id",
+                    "member_username",
+                    "user",
+                )
+            },
+            "stopping": job["cancel"].cancelled and job["status"] == "running",
+            "elapsed_seconds": elapsed_seconds(job["started_at"], job["finished_at"]),
+            "llm": job["meter"].snapshot(),
+        }
+
+    def start_personal_job(
+        self, report_id: str, member_username: str, user: dict[str, Any], db_path: Any
+    ) -> dict[str, Any]:
+        service.require_manage_personal_report(user, member_username)
+        norm = personal_rules.normalize_username(member_username)
+        if not norm:
+            raise DomainValidationError("成员用户名无效")
+        conn = open_main_db(db_path)
+        try:
+            resolved_id = str(service.get_report_or_404(conn, report_id, user=user)["id"])
+        finally:
+            conn.close()
+        self._require_integrations()
+        with self.lock:
+            self.cleanup()
+            running = [j for j in self.personal_jobs.values() if j["status"] == "running"]
+            if any(
+                j["report_id"] == resolved_id and j["member_username"] == norm for j in running
+            ):
+                raise ApiError(409, "该成员的个人周报正在生成，请等待或先中止")
+            if len(running) >= MAX_PERSONAL_RUNNING_JOBS:
+                raise ApiError(409, "个人周报生成任务已满，请稍后重试")
+            job: dict[str, Any] = {
+                "id": secrets.token_urlsafe(12),
+                "status": "running",
+                "message": "任务已提交",
+                "error": "",
+                "report_id": resolved_id,
+                "member_username": norm,
+                "user": user["username"],
+                "started_at": time.time(),
+                "finished_at": 0,
+                "cancel": llm.CancelToken(),
+                "meter": llm.LlmMeter(),
+            }
+            self.personal_jobs[job["id"]] = job
+            view = self.personal_view(job)
+            threading.Thread(
+                target=self.run_personal, args=(job, user, db_path), daemon=True
+            ).start()
+            return view
+
+    def get_personal_job(self, job_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            self.cleanup()
+            if job_id not in self.personal_jobs:
+                raise ApiError(404, "个人周报生成任务不存在或已过期")
+            job = self.personal_jobs[job_id]
+            service.require_manage_personal_report(user, job["member_username"])
+            return self.personal_view(job)
+
+    def cancel_personal_job(self, job_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            self.get_personal_job(job_id, user)
+            job = self.personal_jobs[job_id]
+            if job["status"] != "running":
+                raise ApiError(409, "生成任务已结束")
+            job["cancel"].cancel()
+            job["message"] = "正在中止，等待当前步骤结束"
+            return self.personal_view(job)
+
+    def run_personal(self, job: dict[str, Any], user: dict[str, Any], db_path: Any) -> None:
+        conn = None
+        last_stage = job["message"]
+
+        def progress(message: str) -> None:
+            nonlocal last_stage
+            with self.lock:
+                if not job["cancel"].cancelled:
+                    last_stage = message
+                    job["message"] = message
+
+        try:
+            conn = open_main_db(db_path)
+            service.generate_personal_for_report(
+                conn,
+                job["report_id"],
+                job["member_username"],
+                user=user,
+                cancel=job["cancel"],
+                meter=job["meter"],
+                progress=progress,
+            )
+            with self.lock:
+                if job["cancel"].cancelled:
+                    raise llm.LLMCancelled("个人周报已中止")
+                job.update(
+                    status="completed",
+                    message="个人周报已生成",
+                    finished_at=time.time(),
+                )
+        except llm.LLMCancelled:
+            with self.lock:
+                job.update(
+                    status="cancelled",
+                    message="个人周报已中止，已有内容不受影响",
+                    finished_at=time.time(),
+                )
+        except Exception as exc:
+            finished_at = time.time()
+            with self.lock:
+                cancelled = job["cancel"].cancelled
+            if cancelled:
+                with self.lock:
+                    job.update(
+                        status="cancelled",
+                        message="个人周报已中止，已有内容不受影响",
+                        finished_at=finished_at,
+                    )
+            else:
+                if isinstance(exc, (ValueError, RuntimeError, ApiError)):
+                    detail = rules.mask(str(exc))
+                    message = (
+                        f"在「{last_stage}」阶段失败：{detail}"
+                        if last_stage and last_stage != "任务已提交"
+                        else detail
+                    )
+                else:
+                    error_type = type(exc).__name__
+                    logger.error(
+                        "Personal weekly report job %s failed at %r (%s)\n%s",
+                        job["id"],
+                        last_stage,
+                        error_type,
+                        rules.mask("".join(traceback.format_exception(exc)).rstrip()),
+                    )
+                    message = f"在「{last_stage}」阶段失败（{error_type}），任务编号 {job['id']}"
                 with self.lock:
                     job.update(
                         status="failed",

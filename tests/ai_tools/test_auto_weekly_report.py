@@ -23,6 +23,7 @@ from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report import auto_service as service
 from app.modules.ai_tools.weekly_report.attachments import Evidence, text_from
 from app.modules.ai_tools.weekly_report.domain import auto_weekly_report as rules
+from app.modules.ai_tools.weekly_report.domain import personal_weekly_report as personal_rules
 from app.modules.ai_tools.weekly_report.jira_reader import Reader
 from app.modules.platform.public import (
     ALL_ROLES,
@@ -536,7 +537,12 @@ def test_regeneration_replaces_only_its_week_and_invalidates_old_editor(site, mo
     assert second["status"] == "completed" and second["report_id"] == report_id
     reports = client.get("/api/weekly-report/auto/reports").json()["reports"]
     assert len(reports) == 2 and {r["report_date"] for r in reports} == {"2026-10-09", "2026-10-16"}
+    assert reports[0]["week_key"] == "2026-W42"
+    assert reports[0]["week_label"] == "2026 W42（10月12日-10月18日）"
     detail = client.get(f"/api/weekly-report/auto/reports/{report_id}").json()
+    assert detail["week_key"] == "2026-W42"
+    assert detail["week_label"] == "2026 W42（10月12日-10月18日）"
+    assert client.get("/api/weekly-report/auto/reports/2026-W42").json()["id"] == report_id
     assert detail["revision"] == 3
     assert detail["created_by"] == "another-rm" and detail["jira_group"] == "another_group"
     assert detail["since"] == OPTS["since"] and detail["markdown"] == "# another_group 新周报"
@@ -1301,3 +1307,481 @@ def test_final_validation_still_saves_annotated_report_when_issues_persist(site,
     assert "求解器 第 1 条 正文不应包含工单号（MC3-18181）" in detail["markdown"]
     assert "## 最终校验提示（未通过项）" in detail["notes"]
     assert len(detail["evidence"]["validation_warnings"]) == 2
+
+
+def test_personal_weekly_report_domain_splits_primary_vs_background_and_renders():
+    shared_issue = issue("PHS-1")
+    shared_issue["fields"]["assignee"] = {"name": "m00932", "displayName": "Xiangrong Yi"}
+    shared_issue["fields"]["comment"] = {
+        "comments": [
+            {
+                "id": "1",
+                "author": {"name": "m00932", "displayName": "Xiangrong Yi"},
+                "created": "2026-10-15T10:00:00.000+0800",
+                "updated": "2026-10-15T10:00:00.000+0800",
+                "body": "完成算子优化，吞吐提升 20%",
+            },
+            {
+                "id": "2",
+                "author": {"name": "zhawu", "displayName": "Zhao Wu"},
+                "created": "2026-10-15T12:00:00.000+0800",
+                "updated": "2026-10-15T12:00:00.000+0800",
+                "body": "补充回归验证通过",
+            },
+        ],
+        "total": 2,
+    }
+    shared_issue["changelog"] = {
+        "histories": [
+            {
+                "author": {"name": "zhawu", "displayName": "Zhao Wu"},
+                "created": "2026-10-15T12:05:00.000+0800",
+                "items": [{"field": "status", "fromString": "In Progress", "toString": "Done"}],
+            }
+        ]
+    }
+    snap = personal_rules.build_member_issue_snapshot(
+        shared_issue, [], OPTS, {"PHS-10": "平台研发"}
+    )
+    roster = personal_rules.build_member_roster(
+        [snap],
+        [
+            {"name": "m00932", "displayName": "Xiangrong Yi"},
+            {"name": "zhawu", "displayName": "Zhao Wu"},
+            {"name": "luli", "displayName": "Lu Li"},
+        ],
+        names_map={"m00932": "易向荣", "zhawu": "吴钊", "luli": "李路"},
+        db_names={},
+    )
+    by_user = {item["username"]: item for item in roster}
+    assert by_user["m00932"]["display_name"] == "易向荣"
+    assert by_user["m00932"]["active_keys"] == ["PHS-1"]
+    assert by_user["zhawu"]["active_keys"] == ["PHS-1"]
+    assert by_user["luli"]["active_keys"] == []
+
+    entries, summaries = personal_rules.build_member_evidence_packet("m00932", [snap])
+    assert len(entries) == 1
+    assert entries[0]["involvement"] == "active"
+    assert [c["body"] for c in entries[0]["primary_evidence"]["member_comments"]] == [
+        "完成算子优化，吞吐提升 20%"
+    ]
+    assert entries[0]["primary_evidence"]["member_changes"] == []
+    assert [c["body"] for c in entries[0]["background_context"]["other_comments"]] == [
+        "补充回归验证通过"
+    ]
+    assert len(entries[0]["background_context"]["other_changes"]) == 1
+
+    md, notes = personal_rules.render_personal(
+        {
+            "summary": "本周推进算子性能优化。",
+            "sections": [
+                {
+                    "category": "内部研发",
+                    "projects": [
+                        {
+                            "name": "求解器算子优化",
+                            "keys": ["PHS-1"],
+                            "items": [{"text": "完成算子优化，吞吐提升 20%", "keys": ["PHS-1"]}],
+                        }
+                    ],
+                }
+            ],
+            "risks": [],
+            "next_steps": [{"text": "继续跟进后续压测", "keys": ["PHS-1"]}],
+            "omitted": [],
+            "notes": ["仅统计本人更新部分"],
+        },
+        opts=OPTS,
+        member=by_user["m00932"],
+        issues=summaries,
+    )
+    assert "# 个人周报 2026-10-16 · 易向荣" in md
+    assert "## 内部研发" in md
+    assert "本人有更新（主证据）" in notes
+
+
+def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monkeypatch):
+    client, _, registry = site
+    issue1 = issue("PHS-1")
+    issue1["fields"]["assignee"] = {"name": "alice", "displayName": "Alice"}
+    issue1["fields"]["comment"]["comments"][0]["author"] = {
+        "name": "alice",
+        "displayName": "Alice",
+    }
+    issue2 = issue("PHS-2")
+    issue2["fields"]["assignee"] = {"name": "bob", "displayName": "Bob"}
+    issue2["fields"]["comment"]["comments"][0]["author"] = {"name": "bob", "displayName": "Bob"}
+    monkeypatch.setattr(
+        Reader,
+        "collect",
+        lambda *_a, **_kw: (
+            [issue1, issue2],
+            EPICS,
+            [
+                {"name": "alice", "displayName": "Alice"},
+                {"name": "bob", "displayName": "Bob"},
+                {"name": "carol", "displayName": "Carol"},
+            ],
+        ),
+    )
+
+    fail_bob = {"active": True}
+    personal_calls = []
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            return {"facts": "18 个用例通过，耗时为 A100 的 1.5 倍"}
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            return {"findings": []}
+        if "个人工作周报助手" in system:
+            if '"username": "bob"' in prompt:
+                personal_calls.append("bob")
+                if fail_bob["active"]:
+                    raise RuntimeError("LLM 临时中断")
+                return {
+                    "summary": "Bob 本周推进 PHS-2。",
+                    "sections": [
+                        {
+                            "category": "内部研发",
+                            "projects": [
+                                {
+                                    "name": "求解器",
+                                    "keys": ["PHS-2"],
+                                    "items": [{"text": "完成 PHS-2 验证", "keys": ["PHS-2"]}],
+                                }
+                            ],
+                        }
+                    ],
+                    "risks": [],
+                    "next_steps": [],
+                    "omitted": [],
+                    "notes": [],
+                }
+            personal_calls.append("alice")
+            return {
+                "summary": "Alice 本周推进 PHS-1。",
+                "sections": [
+                    {
+                        "category": "内部研发",
+                        "projects": [
+                            {
+                                "name": "求解器",
+                                "keys": ["PHS-1"],
+                                "items": [{"text": "完成 PHS-1 优化", "keys": ["PHS-1"]}],
+                            }
+                        ],
+                    }
+                ],
+                "risks": [],
+                "next_steps": [],
+                "omitted": [],
+                "notes": [],
+            }
+        # Overall report payload covering both PHS-1 and PHS-2.
+        overall = payload()
+        overall["epics"][0]["projects"][0]["keys"] = ["PHS-1", "PHS-2"]
+        overall["epics"][0]["projects"][0]["items"].append(
+            {"text": "Bob 完成 PHS-2 验证", "keys": ["PHS-2"]}
+        )
+        return overall
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+
+    # Scheduled attempt 1 at 03:00:00 saves overall + alice, fails on bob, keeps checkpoint.
+    job1 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 0, 0))
+    assert job1 is not None
+    assert wait(registry, job1["id"])["status"] == "failed"
+    reports = client.get("/api/weekly-report/auto/reports").json()["reports"]
+    assert len(reports) == 1
+    rep_id = reports[0]["id"]
+    detail = client.get(f"/api/weekly-report/auto/reports/{rep_id}").json()
+    assert "member_snapshots" not in detail["evidence"]
+    roster_map = {item["username"]: item for item in detail["member_roster"]}
+    assert roster_map["alice"]["has_report"] is True
+    assert roster_map["bob"]["has_report"] is False
+    assert roster_map["carol"]["has_report"] is False
+
+    # Retry at 03:02:00 skips overall & alice, only generates bob, and finishes cleanly.
+    fail_bob["active"] = False
+    personal_calls.clear()
+    job2 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 2, 0))
+    assert job2 is not None and job2["resumed"] is True
+    assert wait(registry, job2["id"])["status"] == "completed"
+    assert personal_calls == ["bob"]
+    assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
+
+    # Manual overall regeneration does NOT generate personal reports and preserves existing ones.
+    personal_calls.clear()
+    manual_id = client.post(
+        "/api/weekly-report/auto/generate",
+        json={"group": "pde_hpc", "report_date": "2026-12-11"},
+    ).json()["id"]
+    assert wait(registry, manual_id)["status"] == "completed"
+    assert personal_calls == []
+    assert (
+        client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/alice").status_code == 200
+    )
+
+
+def test_personal_report_permissions_edit_and_self_generate(site, monkeypatch):
+    client, current, registry = site
+    issue1 = issue("PHS-1")
+    issue1["fields"]["assignee"] = {"name": "alice_jira", "displayName": "Alice"}
+    issue1["fields"]["comment"]["comments"][0]["author"] = {
+        "name": "alice_jira",
+        "displayName": "Alice",
+    }
+    issue2 = issue("PHS-2")
+    issue2["fields"]["assignee"] = {"name": "bob", "displayName": "Bob"}
+    issue2["fields"]["comment"]["comments"][0]["author"] = {"name": "bob", "displayName": "Bob"}
+
+    monkeypatch.setattr(
+        Reader,
+        "collect",
+        lambda *_a, **_kw: (
+            [issue1, issue2],
+            EPICS,
+            [
+                {"name": "alice_jira", "displayName": "Alice"},
+                {"name": "bob", "displayName": "Bob"},
+            ],
+        ),
+    )
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        if "提取本周事实" in prompt:
+            return {"facts": "18 个用例通过"}
+        if "独立评审" in prompt and "原始材料片段" in prompt:
+            return {"findings": []}
+        if "个人工作周报助手" in system:
+            key = "PHS-1" if '"username": "alice_jira"' in prompt else "PHS-2"
+            return {
+                "summary": f"完成 {key}",
+                "sections": [
+                    {
+                        "category": "内部研发",
+                        "projects": [
+                            {
+                                "name": "求解器",
+                                "keys": [key],
+                                "items": [{"text": f"完成 {key} 开发", "keys": [key]}],
+                            }
+                        ],
+                    }
+                ],
+                "risks": [],
+                "next_steps": [],
+                "omitted": [],
+                "notes": [],
+            }
+        overall = payload()
+        overall["epics"][0]["projects"][0]["keys"] = ["PHS-1", "PHS-2"]
+        overall["epics"][0]["projects"][0]["items"].append(
+            {"text": "Bob 完成 PHS-2", "keys": ["PHS-2"]}
+        )
+        return overall
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+
+    # RM generates overall report (without personal reports).
+    overall_job = client.post(
+        "/api/weekly-report/auto/generate",
+        json={"group": "pde_hpc", "report_date": OPTS["report_date"]},
+    ).json()["id"]
+    rep_id = wait(registry, overall_job)["report_id"]
+
+    # Configure jira_agent_users mapping so Owner "owner1" maps to JIRA "alice_jira".
+    conf = settings.runtime_conf_path
+    conf.write_text(
+        conf.read_text(encoding="utf-8") + "\n[jira_agent_users]\nowner1=alice_jira\n",
+        encoding="utf-8",
+    )
+
+    # Switch to Owner "owner1": can view overall, generate & edit own ("alice_jira"),
+    # blocked (403) from generating/editing "bob" or editing overall.
+    current.update({"username": "owner1", "role": "Owner"})
+    detail_owner = client.get(f"/api/weekly-report/auto/reports/{rep_id}").json()
+    roster_owner = {item["username"]: item for item in detail_owner["member_roster"]}
+    assert roster_owner["alice_jira"]["is_self"] is True
+    assert roster_owner["alice_jira"]["can_manage"] is True
+    assert roster_owner["bob"]["is_self"] is False
+    assert roster_owner["bob"]["can_manage"] is False
+
+    assert (
+        client.post(f"/api/weekly-report/auto/reports/{rep_id}/members/bob/generate").status_code
+        == 403
+    )
+    assert (
+        client.put(
+            f"/api/weekly-report/auto/reports/{rep_id}",
+            json={"markdown": "# 篡改", "notes": "n", "revision": 1},
+        ).status_code
+        == 403
+    )
+
+    own_job = client.post(
+        f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira/generate"
+    )
+    assert own_job.status_code == 200
+    own_job_id = own_job.json()["id"]
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        st = client.get(f"/api/weekly-report/auto/personal-jobs/{own_job_id}").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert st["status"] == "completed"
+
+    own_doc = client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira").json()
+    assert own_doc["can_manage"] is True and own_doc["is_self"] is True
+    assert "完成 PHS-1 开发" in own_doc["markdown"]
+
+    edited = client.put(
+        f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira",
+        json={"markdown": "# 手工更新", "notes": "补充", "revision": own_doc["revision"]},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["revision"] == own_doc["revision"] + 1
+    assert (
+        client.put(
+            f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira",
+            json={"markdown": "# 冲突", "notes": "x", "revision": own_doc["revision"]},
+        ).status_code
+        == 409
+    )
+    exported = client.get(
+        f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira/export"
+    )
+    assert exported.status_code == 200 and "# 手工更新" in exported.text
+
+    # Switch to RM: can generate & edit bob's personal report; QA cannot access at all.
+    current.update({"username": "rm", "role": "RM"})
+    bob_job = client.post(
+        f"/api/weekly-report/auto/reports/{rep_id}/members/bob/generate"
+    )
+    assert bob_job.status_code == 200
+    bob_job_id = bob_job.json()["id"]
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        st = client.get(f"/api/weekly-report/auto/personal-jobs/{bob_job_id}").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert st["status"] == "completed"
+
+    current.update({"username": "owner1", "role": "Owner"})
+    bob_read_by_owner = client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/bob")
+    assert bob_read_by_owner.status_code == 200
+    assert bob_read_by_owner.json()["can_manage"] is False
+    assert (
+        client.put(
+            f"/api/weekly-report/auto/reports/{rep_id}/members/bob",
+            json={"markdown": "# 越权", "notes": "n", "revision": 1},
+        ).status_code
+        == 403
+    )
+
+    current.update({"username": "qa1", "role": "QA"})
+    assert (
+        client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/alice_jira").status_code
+        == 403
+    )
+
+
+def test_historical_report_exposes_fallback_roster_and_backfills_on_personal_generate(
+    site, monkeypatch
+):
+    client, current, _ = site
+    conn = connect(settings.db_path)
+    saved(
+        conn,
+        report_id="legacy-1",
+        markdown="# 历史整体周报",
+        evidence={"issues": [{"key": "PHS-1", "summary": "s"}]},
+    )
+    conn.close()
+
+    # RM sees fallback roster from names.md even without re-running overall report.
+    detail_rm = client.get("/api/weekly-report/auto/reports/legacy-1").json()
+    rm_roster = {item["username"]: item for item in detail_rm["member_roster"]}
+    assert "m00932" in rm_roster
+    assert rm_roster["m00932"]["display_name"] == "易向荣"
+    assert rm_roster["m00932"]["can_manage"] is True
+    assert rm_roster["m00932"]["has_report"] is False
+
+    # Owner unlisted in names.md still appears first with is_self=True and can_manage=True.
+    current.update({"username": "owner_unlisted", "role": "Owner"})
+    detail_owner = client.get("/api/weekly-report/auto/reports/legacy-1").json()
+    assert detail_owner["member_roster"][0]["username"] == "owner_unlisted"
+    assert detail_owner["member_roster"][0]["is_self"] is True
+    assert detail_owner["member_roster"][0]["can_manage"] is True
+    owner_roster = {item["username"]: item for item in detail_owner["member_roster"]}
+    assert owner_roster["m00932"]["can_manage"] is False
+
+    # Generating personal report on historical week backfills snapshots & roster without touching
+    # the overall report markdown.
+    current.update({"username": "rm", "role": "RM"})
+    shared_issue = issue("PHS-1")
+    shared_issue["fields"]["assignee"] = {"name": "m00932", "displayName": "Xiangrong Yi"}
+    shared_issue["fields"]["comment"]["comments"][0]["author"] = {
+        "name": "m00932",
+        "displayName": "Xiangrong Yi",
+    }
+    monkeypatch.setattr(
+        Reader,
+        "collect",
+        lambda *_a, **_kw: (
+            [shared_issue],
+            EPICS,
+            [{"name": "m00932", "displayName": "Xiangrong Yi"}],
+        ),
+    )
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        return {
+            "summary": "易向荣本周完成 PHS-1 性能优化。",
+            "sections": [
+                {
+                    "category": "内部研发",
+                    "projects": [
+                        {
+                            "name": "求解器",
+                            "keys": ["PHS-1"],
+                            "items": [{"text": "完成 18 个用例验证", "keys": ["PHS-1"]}],
+                        }
+                    ],
+                }
+            ],
+            "risks": [],
+            "next_steps": [],
+            "omitted": [],
+            "notes": [],
+        }
+
+    monkeypatch.setattr(llm, "ask_json", ask)
+    job = client.post("/api/weekly-report/auto/reports/legacy-1/members/m00932/generate")
+    assert job.status_code == 200
+    job_id = job.json()["id"]
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        st = client.get(f"/api/weekly-report/auto/personal-jobs/{job_id}").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert st["status"] == "completed"
+
+    personal = client.get("/api/weekly-report/auto/reports/legacy-1/members/m00932")
+    assert personal.status_code == 200
+    assert "易向荣" in personal.json()["markdown"]
+
+    after = client.get("/api/weekly-report/auto/reports/legacy-1").json()
+    assert after["markdown"] == "# 历史整体周报"
+    after_roster = {item["username"]: item for item in after["member_roster"]}
+    assert after_roster["m00932"]["active_count"] == 1
+    assert after_roster["m00932"]["has_report"] is True

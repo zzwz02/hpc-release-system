@@ -343,6 +343,8 @@ export const queryKeys = {
       ["auto-weekly", ...scopeTuple(auth), "schedule"] as const,
     report: (auth: AuthScope | null | undefined, selected: string) =>
       ["auto-weekly", ...scopeTuple(auth), "report", selected] as const,
+    memberReport: (auth: AuthScope | null | undefined, reportId: string, username: string) =>
+      ["auto-weekly", ...scopeTuple(auth), "report", reportId, "member", username.toLowerCase()] as const,
   },
 
   wiki: {

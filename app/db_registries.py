@@ -64,6 +64,12 @@ MAIN_MIGRATIONS = (
         apply=ai_tools_schema.apply_v3_auto_weekly_report_state,
         checksum_source="main_db_auto_weekly_report_state_v3",
     ),
+    MigrationStep(
+        version=4,
+        name="auto_weekly_report_members",
+        apply=ai_tools_schema.apply_v4_auto_weekly_report_members,
+        checksum_source="main_db_auto_weekly_report_members_v4",
+    ),
 )
 
 JIRA_AGENT_MIGRATIONS = (

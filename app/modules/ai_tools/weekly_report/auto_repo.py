@@ -30,6 +30,19 @@ def get(conn: sqlite3.Connection, report_id: str) -> dict | None:
     return result
 
 
+def get_by_report_date(conn: sqlite3.Connection, report_date: str) -> dict | None:
+    """Fetch an automatic weekly report by its Friday report_date."""
+    row = conn.execute(
+        "SELECT * FROM auto_weekly_reports WHERE report_date=?", (report_date,)
+    ).fetchone()
+    if not row:
+        return None
+    result = dict(row)
+    result["evidence"] = loads_json(result.pop("evidence_json"), {})
+    result["llm"] = loads_json(result.pop("llm_json"), {})
+    return result
+
+
 def previous(conn: sqlite3.Connection, group: str, report_date: str) -> dict | None:
     row = conn.execute(
         "SELECT id FROM auto_weekly_reports WHERE jira_group=? AND report_date<? "
@@ -90,8 +103,128 @@ def update(
 
 
 def clear_auto_reports(conn: sqlite3.Connection) -> None:
-    """Clear automatic weekly report rows."""
+    """Clear automatic weekly report rows and per-member reports."""
+    conn.execute("DELETE FROM auto_weekly_report_members")
     conn.execute("DELETE FROM auto_weekly_reports")
+
+
+def update_report_evidence(
+    conn: sqlite3.Connection, report_id: str, evidence: dict[str, Any]
+) -> None:
+    """Persist updated evidence JSON (e.g. backfilled member snapshots) on an overall report."""
+    conn.execute(
+        "UPDATE auto_weekly_reports SET evidence_json=? WHERE id=?",
+        (dumps_json(evidence), report_id),
+    )
+
+
+MEMBER_SUMMARY_COLUMNS = (
+    "id, report_id, report_date, jira_group, member_username, member_display_name, "
+    "since, until, created_by, created_at, updated_by, updated_at, revision"
+)
+
+
+def _decode_member(row: sqlite3.Row) -> dict[str, Any]:
+    result = dict(row)
+    result["evidence"] = loads_json(result.pop("evidence_json"), {})
+    result["llm"] = loads_json(result.pop("llm_json"), {})
+    return result
+
+
+def list_member_reports(conn: sqlite3.Connection, report_id: str) -> list[dict[str, Any]]:
+    """List summary metadata for all saved personal reports belonging to *report_id*."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            f"SELECT {MEMBER_SUMMARY_COLUMNS} FROM auto_weekly_report_members "
+            "WHERE report_id=? ORDER BY member_display_name, member_username",
+            (report_id,),
+        )
+    ]
+
+
+def get_member_report(
+    conn: sqlite3.Connection, report_id: str, member_username: str
+) -> dict[str, Any] | None:
+    """Fetch one member's saved personal weekly report for *report_id*."""
+    row = conn.execute(
+        "SELECT * FROM auto_weekly_report_members WHERE report_id=? AND member_username=?",
+        (report_id, member_username.strip().lower()),
+    ).fetchone()
+    return _decode_member(row) if row else None
+
+
+def upsert_member_report(conn: sqlite3.Connection, record: dict[str, Any]) -> str:
+    """Insert or replace one member's personal weekly report, returning its ID."""
+    username = str(record["member_username"]).strip().lower()
+    conn.execute(
+        """INSERT INTO auto_weekly_report_members
+        (id,report_id,report_date,jira_group,member_username,member_display_name,
+         since,until,markdown,notes,evidence_json,llm_json,
+         created_by,created_at,updated_by,updated_at,revision)
+        VALUES (
+            :id,:report_id,:report_date,:jira_group,:member_username,:member_display_name,
+            :since,:until,:markdown,:notes,:evidence,:llm,
+            :created_by,:created_at,:updated_by,:updated_at,1
+        )
+        ON CONFLICT(report_id, member_username) DO UPDATE SET
+            report_date=excluded.report_date,
+            jira_group=excluded.jira_group,
+            member_display_name=excluded.member_display_name,
+            since=excluded.since,
+            until=excluded.until,
+            markdown=excluded.markdown,
+            notes=excluded.notes,
+            evidence_json=excluded.evidence_json,
+            llm_json=excluded.llm_json,
+            updated_by=excluded.updated_by,
+            updated_at=excluded.updated_at,
+            revision=auto_weekly_report_members.revision+1""",
+        {
+            **record,
+            "member_username": username,
+            "evidence": dumps_json(record["evidence"]),
+            "llm": dumps_json(record["llm"]),
+        },
+    )
+    return str(
+        conn.execute(
+            "SELECT id FROM auto_weekly_report_members "
+            "WHERE report_id=? AND member_username=?",
+            (record["report_id"], username),
+        ).fetchone()["id"]
+    )
+
+
+def update_member_report(
+    conn: sqlite3.Connection,
+    report_id: str,
+    member_username: str,
+    markdown: str,
+    notes: str,
+    revision: int,
+    *,
+    updated_by: str,
+    updated_at: str,
+) -> bool:
+    """Update one member's personal report Markdown/notes with optimistic revision locking."""
+    return (
+        conn.execute(
+            "UPDATE auto_weekly_report_members "
+            "SET markdown=?,notes=?,updated_by=?,updated_at=?,revision=revision+1 "
+            "WHERE report_id=? AND member_username=? AND revision=?",
+            (
+                markdown,
+                notes,
+                updated_by,
+                updated_at,
+                report_id,
+                member_username.strip().lower(),
+                revision,
+            ),
+        ).rowcount
+        == 1
+    )
 
 
 def _decode_checkpoint(row: sqlite3.Row) -> dict[str, Any]:

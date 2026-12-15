@@ -66,6 +66,32 @@ CREATE TABLE IF NOT EXISTS auto_weekly_report_schedule (
 """
 
 
+_V4_AUTO_WEEKLY_REPORT_MEMBERS_DDL = """
+CREATE TABLE IF NOT EXISTS auto_weekly_report_members (
+    id TEXT PRIMARY KEY,
+    report_id TEXT NOT NULL,
+    report_date TEXT NOT NULL,
+    jira_group TEXT NOT NULL,
+    member_username TEXT NOT NULL,
+    member_display_name TEXT NOT NULL DEFAULT '',
+    since TEXT NOT NULL,
+    until TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    llm_json TEXT NOT NULL DEFAULT '{}',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(report_id, member_username)
+);
+CREATE INDEX IF NOT EXISTS idx_auto_weekly_report_members_report
+    ON auto_weekly_report_members(report_id, member_username);
+"""
+
+
 def apply_baseline(conn: sqlite3.Connection) -> None:
     """Execute ai_tools baseline DDL and reconcile legacy tables."""
     conn.executescript(load_baseline_sql())
@@ -76,3 +102,8 @@ def apply_v3_auto_weekly_report_state(conn: sqlite3.Connection) -> None:
     """Migration v3: store automatic weekly report checkpoints and schedule settings."""
     conn.execute(_V3_AUTO_WEEKLY_REPORT_CHECKPOINTS_DDL)
     conn.execute(_V3_AUTO_WEEKLY_REPORT_SCHEDULE_DDL)
+
+
+def apply_v4_auto_weekly_report_members(conn: sqlite3.Connection) -> None:
+    """Migration v4: store per-member automatic weekly reports."""
+    conn.executescript(_V4_AUTO_WEEKLY_REPORT_MEMBERS_DDL)
