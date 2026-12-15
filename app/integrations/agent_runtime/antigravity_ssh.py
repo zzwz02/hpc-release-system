@@ -7,26 +7,13 @@ import os
 import posixpath
 import shlex
 import stat
-import warnings
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from cryptography.utils import CryptographyDeprecationWarning
+import asyncssh
 
 from app.integrations.agent_runtime.codex_app_server import CodexAppServerError, CodexTransportError
-
-# AsyncSSH 2.24.2 imports legacy DSA types (upstream #853). Keep other warnings
-# and warnings emitted after this import visible.
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        'ignore',
-        message=r'^DSA is deprecated and support will be removed in a future release\.',
-        category=CryptographyDeprecationWarning,
-        module=r'^asyncssh\.crypto\.(misc|dsa)$',
-    )
-    import asyncssh
-
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
 
