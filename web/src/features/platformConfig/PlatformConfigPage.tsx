@@ -7,7 +7,7 @@ import { ReproAgents } from "./ReproAgents";
 import { ReproNodes } from "./ReproNodes";
 import { JiraAgentDefaults } from "./JiraAgentDefaults";
 import { OperationsStatus } from "./OperationsStatus";
-import { NotificationRecords } from "./NotificationRecords";
+import { RecordTabs } from "./RecordTabs";
 import { WeeklyReportScheduleSettings } from "./WeeklyReportScheduleSettings";
 import "./platformConfig.css";
 
@@ -62,7 +62,7 @@ export function PlatformConfigPage() {
           </Link>
           <Link to="?section=notification-records" aria-current={records ? "page" : undefined}>
             <Mail size={18} aria-hidden="true" />
-            <span><strong>通知记录</strong><small>发送回执与补发</small></span>
+            <span><strong>通知记录</strong><small>通知与构建拦截</small></span>
           </Link>
           <Link to="?section=jira-agent" aria-current={jira ? "page" : undefined}>
             <Bot size={18} aria-hidden="true" />
@@ -93,7 +93,7 @@ export function PlatformConfigPage() {
           {operations ? (
             <OperationsStatus />
           ) : records ? (
-            <NotificationRecords />
+            <RecordTabs />
           ) : jira ? (
             <JiraAgentDefaults />
           ) : llm ? (

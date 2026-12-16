@@ -229,3 +229,23 @@ def update_failure_notification_preference(
     user: dict = Depends(require_jenkins_access),
 ) -> JSONResponse:
     return service.update_failure_notification_preference(payload, user)
+
+
+@router.get("/operations/build-interceptions")
+def build_interceptions(date_from: date | None = None, date_to: date | None = None,
+                        job: str = Query(default="", max_length=255), app: str = Query(default="", max_length=255),
+                        version: str = Query(default="", max_length=255), reason: str = Query(default="", max_length=30),
+                        page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
+                        user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.build_records(dict(date_from=date_from, date_to=date_to, job=job, app=app, version=version,
+                                      reason=reason, page=page, page_size=page_size), user)
+
+
+@router.get("/operations/build-retention")
+def build_retention(user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.build_retention(user)
+
+
+@router.post("/operations/build-retention")
+def save_build_retention(payload: dict, user: dict = Depends(require_operations_manager)) -> JSONResponse:
+    return service.build_retention(user, payload)

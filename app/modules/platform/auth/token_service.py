@@ -16,7 +16,7 @@ TOKEN_PREFIX = "rsapi_"
 MAX_ACTIVE_TOKENS = 5
 CI_ROLES = frozenset(roles_for_capability("ci.automation"))
 CI_OPERATIONS = frozenset(
-    {"owner_lookup", "release_check", "failure_report", "test_results", "release_gate_failure"}
+    {"owner_lookup", "release_check", "failure_report", "test_results", "release_gate_failure", "build_dedup"}
 )
 
 

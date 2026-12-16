@@ -22,6 +22,7 @@ def make_app(role):
 @pytest.mark.parametrize("role", ALL_ROLES)
 @pytest.mark.parametrize("method,path", [
     ("GET", "/status"), ("GET", "/notifications"),
+    ("GET", "/build-interceptions"), ("GET", "/build-retention"), ("POST", "/build-retention"),
     ("GET", "/notifications/daily_email/1"), ("POST", "/notifications/daily_email/1/retry"),
 ])
 def test_operations_require_rm_and_forward_session_identity(monkeypatch, role, method, path):

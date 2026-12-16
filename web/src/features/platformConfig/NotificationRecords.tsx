@@ -18,7 +18,7 @@ interface Records {
   note: string;
 }
 
-export function NotificationRecords() {
+export function NotificationRecords({embedded = false}: {embedded?: boolean}) {
   const [params, setParams] = useSearchParams();
   const kind = params.get("kind") || "";
   const query = new URLSearchParams({
@@ -137,7 +137,7 @@ export function NotificationRecords() {
     <div className="cicd-operations">
       <PageHeader
         headingLevel={2}
-        title="通知记录"
+        title={embedded ? "发送回执" : "通知记录"}
         subtitle="查询发送回执、失败原因与补发历史"
         className="platform-section-heading"
         actions={

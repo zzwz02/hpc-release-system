@@ -332,3 +332,15 @@ def test_delete_is_own_cookie_only_and_checks_origin(client):
     assert client.delete(path, headers=bearer(created["token"])).status_code == 401
     client.cookies.set("hpc_session", "owner-cookie")
     assert len(client.get("/api/platform/account/tokens").json()["tokens"]) == 1
+
+
+
+def test_build_dedup_accepts_existing_ci_token_and_rejects_revocation(client):
+    created = issue(client)
+    headers = bearer(created["token"])
+    result = client.post("/api/ci/authenticate", headers=headers, json={"operation": "build_dedup"})
+    assert result.status_code == 200
+    assert result.json()["operation"] == "build_dedup"
+    assert result.json()["identity"]["username"] == "owner_test"
+    assert client.post(f"/api/platform/account/tokens/{created['id']}/revoke").status_code == 200
+    assert client.post("/api/ci/authenticate", headers=headers, json={"operation": "build_dedup"}).status_code == 401

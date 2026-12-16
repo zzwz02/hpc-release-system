@@ -33,7 +33,7 @@ class TokenCreate(BaseModel):
 
 class TokenCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    operation: Literal["failure_report", "test_results", "release_gate_failure"]
+    operation: Literal["failure_report", "test_results", "release_gate_failure", "build_dedup"]
 
 
 @router.get("/api/platform/account/tokens", dependencies=[Depends(_private_cache_headers)])

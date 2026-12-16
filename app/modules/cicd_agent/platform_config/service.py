@@ -274,3 +274,18 @@ def update_failure_notification_preference(
     )
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+
+def build_records(filters: dict, user: dict) -> JSONResponse:
+    query = urllib.parse.urlencode({k: str(v) for k, v in filters.items() if v is not None and v != ""})
+    response = proxy.request_agent("GET", "/api/v1/cicd-operations/build-interceptions", query=query, actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def build_retention(user: dict, payload: dict | None = None) -> JSONResponse:
+    response = proxy.request_agent("GET" if payload is None else "POST", "/api/v1/cicd-operations/build-retention",
+                                   body=payload, actor=user)
+    response.headers["Cache-Control"] = "no-store"
+    return response

@@ -363,3 +363,7 @@ p.ops-notes {
     flex-shrink: 0;
   }
 }
+
+.ops-interceptions { min-width: 0; }
+.ops-interceptions table { min-width: 950px; }
+.ops-match-detail { max-width: 34rem; overflow-wrap: anywhere; padding-top: 8px; }
