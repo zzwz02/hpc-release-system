@@ -210,6 +210,8 @@ RM 可在「权限配置」维护工具权限矩阵。矩阵每行对应一个�
 
 开发 Wiki 可通过 `wiki_search` 搜索标题、页面名和正文，通过 `wiki_read_page` 按链接读取正文。管理员在 `release_system.conf` 的 `[xwiki]` 中配置专用只读账号。默认允许 RM、Owner 及属于 `dl.pde_` 或 `dl.sw_` 开头域组的 MCP 用户使用这两个工具，共享该公共账号可读的页面。域组授权也适用于符合条件的 Guest。用户直接访问 Wiki 网页时，可读范围由个人 Wiki 账号决定，两处的访问结果可能不同。发布系统在服务端保存 Wiki 会话并按需续期。调用日志仍记录个人 MCP token 所属的用户。配置示例见 [release_system.conf.example](release_system.conf.example)。
 
+`wiki_search` 的 `keyword` 去除首尾空白后须为 1～200 个字符。`limit` 为 1～25 的整数，默认 15。`offset` 为非负整数，默认 0。例如要查 50 条，先传 `{"keyword":"TF32","limit":25,"offset":0}`，再保持关键词和每页条数不变，将返回的 `next_offset` 作为下一页的 `offset`。取够所需条数或 `next_offset` 为 `null` 时停止。参数无效时工具会给出修正提示。
+
 Guest 可登录 MCP 页面、创建或复用个人 token，矩阵默认授权 `jira_search`、`jira_pull_issue`、`jira_read_attachment` 和 `skill_load`，另按角色与域组授权 Jenkins 和 Wiki。Guest 可查看本人的 MCP 使用记录。
 
 网站在 `POST /mcp` 提供 MCP Streamable HTTP 服务（普通请求返回 JSON，操作确认使用 SSE），供 Claude Code、Codex 等客户端连接。页面地址是 `/mcp-console`（不能用 `/mcp`，否则浏览器刷新会打到 MCP 接口；浏览器直接访问 `/mcp` 会被跳转到页面）。「接入配置」生成个人 token（只显示一次，库里只存 SHA-256），并给出 Claude Code / Codex 的接入命令；「使用统计」展示调用量、失败率、每日调用、按工具/用户的统计及调用日志，不展示会话数、按 token 表格、客户端分类和常操作对象统计。列表最多显示 10 行，超出后内部滚动；调用日志标题与筛选框水平排列。仍可按 token 筛选（只显示 token 名称和前缀）。`initialize` 握手不计入各项使用统计，也不出现在调用日志及其分页计数中；原始连接记录保留用于排障。

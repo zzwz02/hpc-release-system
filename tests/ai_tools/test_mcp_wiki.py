@@ -31,6 +31,7 @@ class Wiki:
         self.allow_login = True
         self.login_redirect = None
         self.requests = []
+        self.searches = []
         self.body = "测试文档" * 6100
 
     def request(self, request: httpx.Request) -> httpx.Response:
@@ -85,7 +86,7 @@ class Wiki:
             return httpx.Response(403)
         assert path == "/rest/wikis/xwiki/search"
         assert request.url.params.get_list("scope") == ["name", "title", "content"]
-        assert request.url.params["q"] == "快速入门"
+        self.searches.append(tuple(request.url.params[key] for key in ("q", "start", "number")))
         hits = [
             {
                 "title": "快速入门",
@@ -143,11 +144,58 @@ def wiki(tmp_path, monkeypatch):
         xwiki._client.close()
 
 
+def test_wiki_search_advertises_limits_and_guides_retry(site, wiki):
+    client, _, token_for, _ = site
+    token = token_for("alice", "Owner")
+    session, _ = connect_client(client, token)
+    tools = rpc(client, token, "tools/list", session=session).json()["result"]["tools"]
+    search = next(tool for tool in tools if tool["name"] == "wiki_search")
+    fields = search["inputSchema"]["properties"]
+    limit = fields["limit"]
+    assert (limit["minimum"], limit["maximum"], limit["default"]) == (1, 25, 15)
+    for description in (search["description"], limit["description"]):
+        assert "1–25" in description and "15" in description
+    assert "next_offset" in fields["offset"]["description"]
+
+    args = {"keyword": "TF32", "limit": 50, "offset": 0}
+    failed = call(client, token, session, "wiki_search", args)
+    assert failed["isError"] and not wiki.requests
+    message = failed["content"][0]["text"]
+    assert "limit" in message and "1～25" in message and "50" in message
+    assert "limit=25" in message and "next_offset" in message
+
+    retry = call(client, token, session, "wiki_search", {**args, "limit": 25})
+    assert not retry["isError"]
+    assert json.loads(retry["content"][0]["text"])["next_offset"] is None
+    assert wiki.searches == [("TF32", "0", "25")]
+
+
+def test_wiki_search_reports_invalid_fields_before_accessing_wiki(site, wiki):
+    client, _, token_for, _ = site
+    token = token_for("alice", "Owner")
+    session, _ = connect_client(client, token)
+    for args, expected in [
+        ({}, ["keyword"]),
+        ({"keyword": "  ", "offset": -1, "limit": 0}, ["keyword", "offset", "limit", "1～25"]),
+        ({"keyword": "x" * 201}, ["keyword", "200"]),
+        ({"keyword": "TF32", "offset": "0"}, ["offset", "非负整数"]),
+        ({"keyword": "TF32", "limit": "25"}, ["limit", "整数"]),
+        ({"keyword": "TF32", "limit": True}, ["limit", "整数"]),
+        ({"keyword": "TF32", "page": 1}, ["仅支持", "keyword", "limit", "offset"]),
+    ]:
+        result = call(client, token, session, "wiki_search", args)
+        assert result["isError"]
+        message = result["content"][0]["text"]
+        assert all(text in message for text in expected), message
+    assert not wiki.requests
+
+
 def test_mcp_wiki_renews_shared_session_and_reads_across_spaces(site, wiki):
     client, _, token_for, _ = site
     owner_token = token_for("alice", "Owner")
     session, _ = connect_client(client, owner_token)
     search = call(client, owner_token, session, "wiki_search", {"keyword": "快速入门", "limit": 3})
+    assert wiki.searches == [("快速入门", "0", "3")]
     search_data = json.loads(search["content"][0]["text"])
     assert search_data == {
         "results": [
@@ -175,7 +223,14 @@ def test_mcp_wiki_renews_shared_session_and_reads_across_spaces(site, wiki):
     assert wiki.logins == 1
 
     wiki.expired = True
-    search = call(client, owner_token, session, "wiki_search", {"keyword": "快速入门"})
+    search = call(
+        client,
+        owner_token,
+        session,
+        "wiki_search",
+        {"keyword": "快速入门", "offset": search_data["next_offset"]},
+    )
+    assert wiki.searches[-1] == ("快速入门", "3", "15")
     assert len(json.loads(search["content"][0]["text"])["results"]) == 2
     assert wiki.logins == 2
     assert "wiki-session" not in json.dumps(search) and "ephemeral-password" not in json.dumps(read)

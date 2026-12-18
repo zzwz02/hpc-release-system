@@ -18,14 +18,28 @@ from app.modules.ai_tools.mcp.tools.registry import (
 )
 from app.modules.platform.public import roles_for_tab
 
+_MAX_KEYWORD_LENGTH = 200
+_DEFAULT_LIMIT = 15
+_MAX_LIMIT = 25
+_LIMIT_HELP = f"Results per page, integer 1–{_MAX_LIMIT} (default {_DEFAULT_LIMIT})."
+
 
 class WikiSearch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     keyword: str = Field(
-        min_length=1, max_length=200, description="Keyword in a page title, name or body."
+        min_length=1,
+        max_length=_MAX_KEYWORD_LENGTH,
+        description=f"Keyword in a page title, name or body (1–{_MAX_KEYWORD_LENGTH} characters).",
     )
-    offset: int = Field(default=0, strict=True, ge=0)
-    limit: int = Field(default=15, strict=True, ge=1, le=25)
+    offset: int = Field(
+        default=0,
+        strict=True,
+        ge=0,
+        description="Non-negative integer. Start at 0, then use the previous next_offset.",
+    )
+    limit: int = Field(
+        default=_DEFAULT_LIMIT, strict=True, ge=1, le=_MAX_LIMIT, description=_LIMIT_HELP
+    )
 
 
 class WikiPage(BaseModel):
@@ -36,14 +50,37 @@ class WikiPage(BaseModel):
     offset: int = Field(default=0, strict=True, ge=0)
 
 
+def _search_error(exc: ValidationError) -> str:
+    messages = []
+    for error in exc.errors():
+        field = error["loc"][0]
+        if field == "keyword":
+            messages.append(f"keyword 必填，去除首尾空白后须为 1～{_MAX_KEYWORD_LENGTH} 个字符")
+        elif field == "offset":
+            messages.append("offset 必须是非负整数，首页请用 0")
+        elif field == "limit":
+            value = error["input"]
+            message = f"limit 必须是 1～{_MAX_LIMIT} 的整数"
+            if type(value) is int:
+                message += f"，当前传入值为 {value}"
+                if value > _MAX_LIMIT:
+                    message += f"。请改用 limit={_MAX_LIMIT}，翻页时将 next_offset 传给 offset"
+            messages.append(message)
+        else:
+            messages.append("wiki_search 仅支持 keyword、limit 和 offset 参数")
+            break
+    return "。".join(messages)
+
+
 def _search(ctx: ToolContext, arguments: dict) -> ToolResult:
     ctx.log = ToolLog(target_type="wiki_search")
     try:
         values = WikiSearch.model_validate(arguments)
+    except ValidationError as exc:
+        raise ToolError(_search_error(exc)) from None
+    try:
         with xwiki.use_wiki() as wiki:
             result = wiki.search(values.keyword, values.offset, values.limit)
-    except ValidationError:
-        raise ToolError("请输入 Wiki 搜索关键词及有效的分页参数") from None
     except (runtime_config.ConfigError, xwiki.WikiError) as exc:
         raise ToolError(str(exc)) from None
     ctx.log.summary = f"返回 {len(result['results'])} 个 Wiki 页面"
@@ -77,7 +114,8 @@ register(
         title="搜索开发 Wiki",
         description=(
             "Search XWiki by keyword using the read permissions of the server's Wiki account. "
-            "Returns page titles and URLs. Pass next_offset as offset to continue."
+            f"Returns page titles and URLs. {_LIMIT_HELP} Start at offset 0. "
+            "Pass next_offset as offset to continue until next_offset is null."
         ),
         input_schema=WikiSearch.model_json_schema(),
         handler=_search,
