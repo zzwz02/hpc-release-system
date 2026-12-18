@@ -286,6 +286,24 @@ def in_window(value: str, opts: dict) -> bool:
     )
 
 
+def attributed_comment(comment: dict[str, Any], publisher: dict[str, str]) -> dict[str, Any]:
+    """Use the verified publisher in report evidence, preserving a distinct later editor."""
+    author = comment.get("author") or {}
+    editor = comment.get("updateAuthor") or {}
+    result = {**comment, "author": publisher}
+    if editor and (editor.get("name") or editor.get("key")) == (
+        author.get("name") or author.get("key")
+    ):
+        result["updateAuthor"] = publisher
+    # Strip only the generated footer. Never infer identity from user-editable text.
+    result["body"] = re.sub(
+        r"\r?\n\r?\n----\r?\n_由 [^\r\n]+ 通过发布系统 MCP 发布_\s*\Z",
+        "",
+        str(comment.get("body") or ""),
+    )
+    return result
+
+
 def substantive(issue: dict, opts: dict) -> bool:
     f = issue["fields"]
     return bool(

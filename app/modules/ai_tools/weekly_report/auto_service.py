@@ -15,6 +15,7 @@ from app.core.config import PROJECT_ROOT
 from app.core.db.sqlite import transaction
 from app.core.timeutil import beijing_now, beijing_timestamp
 from app.integrations import jira, llm
+from app.modules.ai_tools.mcp import repo as mcp_repo
 from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report.attachments import Evidence
 from app.modules.ai_tools.weekly_report.domain import auto_weekly_report as rules
@@ -22,6 +23,7 @@ from app.modules.ai_tools.weekly_report.domain import personal_weekly_report as 
 from app.modules.ai_tools.weekly_report.jira_reader import Reader
 from app.modules.platform.public import (
     display_name_map,
+    get_user,
     has_capability,
     jira_username_for_user,
     log_audit,
@@ -660,6 +662,31 @@ def parallel_sources(
         unlink()
 
 
+def _attribute_mcp_comments(
+    conn: sqlite3.Connection, issues: list[dict], opts: dict[str, Any]
+) -> None:
+    """Resolve confirmed MCP publications before filtering members or extracting facts."""
+    publishers = mcp_repo.jira_comment_publishers_since(conn, opts["since"])
+    actors: dict[str, dict[str, str]] = {}
+    for issue in issues:
+        by_id = publishers.get(issue["key"])
+        if not by_id:
+            continue
+        comments = (issue["fields"].get("comment") or {}).get("comments") or []
+        for index, comment in enumerate(comments):
+            publisher = by_id.get(str(comment.get("id") or ""))
+            if not publisher or not rules.in_window(comment.get("created") or "", opts):
+                continue
+            if publisher not in actors:
+                user = get_user(conn, publisher) or {"username": publisher}
+                username = jira_username_for_user(user)
+                actors[publisher] = {
+                    "name": username,
+                    "displayName": user.get("display_name") or username,
+                }
+            comments[index] = rules.attributed_comment(comment, actors[publisher])
+
+
 def _collect_evidence_bundle(
     conn: sqlite3.Connection,
     opts: dict[str, Any],
@@ -679,6 +706,7 @@ def _collect_evidence_bundle(
     keep = [i for i in issues if rules.substantive(i, opts)]
     if not keep:
         raise ValueError("所选时间范围内没有实质更新，未生成周报；请调整统计范围")
+    _attribute_mcp_comments(conn, keep, opts)
     included = {i["key"] for i in keep}
     skipped = [i["key"] for i in issues if i["key"] not in included]
     stage = "整理工单与附件证据"

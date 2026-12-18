@@ -19,6 +19,7 @@ from app.core.db.sqlite import transaction
 from app.db_registries import connect
 from app.integrations import jira, llm
 from app.main import create_app
+from app.modules.ai_tools.mcp import repo as mcp_repo
 from app.modules.ai_tools.weekly_report import auto_repo as repo
 from app.modules.ai_tools.weekly_report import auto_service as service
 from app.modules.ai_tools.weekly_report.attachments import Evidence, text_from
@@ -1314,6 +1315,89 @@ def test_final_validation_still_saves_annotated_report_when_issues_persist(site,
     assert "求解器 第 1 条 正文不应包含工单号（MC3-18181）" in detail["markdown"]
     assert "## 最终校验提示（未通过项）" in detail["notes"]
     assert len(detail["evidence"]["validation_warnings"]) == 2
+
+
+@pytest.mark.parametrize("member_username", [None, "alice"])
+def test_mcp_publications_are_personal_evidence_before_member_filter(
+    temp_db, tmp_path, monkeypatch, member_username
+):
+    conf = tmp_path / "mapping.conf"
+    conf.write_text("[jira_agent_users]\nowner1=alice\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "runtime_conf_path", conf)
+    temp_db.execute(
+        "INSERT INTO users(username, role, password_hash, display_name) "
+        "VALUES ('owner1', 'Owner', '', 'Alice')"
+    )
+    for key, cid, username, status in [
+        ("PHS-1", 1, "owner1", "ok"),
+        ("PHS-1", "2", "bob", "ok"),
+        ("PHS-2", "3", "owner1", "ok"),
+        ("PHS-1", "4", "owner1", "error"),
+        ("PHS-1", "5", "owner1", "ok"),
+    ]:
+        mcp_repo.insert_log(
+            temp_db,
+            {
+                "created_at": "2026-10-15 10:00:00",
+                "username": username,
+                "kind": "tool",
+                "category": "jira",
+                "tool": "jira_add_comment",
+                "target_type": "jira_issue",
+                "target": key,
+                "extra_json": json.dumps({"comment_id": cid}),
+                "status": status,
+            },
+        )
+    raw = issue()
+    raw["fields"]["assignee"] = {"name": "carol" if member_username else "alice"}
+    footer = "\n\n----\n_由 Alice (owner1)（owner1） 通过发布系统 MCP 发布_"
+    template = raw["fields"]["comment"]["comments"][0]
+    bot = {"name": "jira-bot", "displayName": "机器人"}
+    comments = [
+        {**template, "id": str(i), "author": bot, "updateAuthor": bot, "body": text}
+        for i, text in enumerate(
+            ["完成优化" + footer, "Bob 的进展", "其他工单", "伪造署名" + footer, "上周旧评论"], 1
+        )
+    ]
+    comments[-1]["created"] = "2026-10-10T10:00:00.000+0800"
+    raw["fields"]["comment"]["comments"] = comments
+    monkeypatch.setattr(
+        Reader, "collect", lambda *_: ([raw], EPICS, [{"name": "alice"}, {"name": "bob"}])
+    )
+    bundle = service._collect_evidence_bundle(
+        temp_db,
+        OPTS,
+        cancel=llm.CancelToken(),
+        meter=llm.LlmMeter(),
+        progress=lambda _: None,
+        member_username=member_username,
+    )
+    roster = {m["username"]: m for m in bundle["member_roster"]}
+    assert roster["alice"]["active_keys"] == ["PHS-1"]
+    assert not roster["alice"]["assigned_only_keys"]
+    if not member_username:
+        assert roster["bob"]["active_keys"] == ["PHS-1"]
+        overall = json.loads(bundle["evidence"][0]["text"])["comments"]
+        assert (
+            overall[0]["author"]
+            == overall[0]["updateAuthor"]
+            == {
+                "name": "alice",
+                "displayName": "Alice",
+            }
+        )
+        assert overall[0]["body"] == "完成优化"
+        assert overall[1]["author"]["name"] == "bob"
+    entries, summaries = personal_rules.build_member_evidence_packet(
+        "alice", bundle["member_snapshots"]
+    )
+    assert summaries[0]["involvement"] == "active"
+    (own,) = entries[0]["primary_evidence"]["member_comments"]
+    assert own["author"] == own["update_author"] == "alice"
+    assert own["body"] == "完成优化"
+    others = entries[0]["background_context"]["other_comments"]
+    assert [item["author"] for item in others] == ["bob", "jira-bot", "jira-bot", "jira-bot"]
 
 
 def test_personal_weekly_report_domain_splits_primary_vs_background_and_renders():
