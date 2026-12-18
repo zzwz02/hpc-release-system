@@ -4,6 +4,10 @@ import type { LlmTotals } from "../../lib/llmProgress";
 
 const BASE = "/api/weekly-report/auto";
 export interface AutoOptions { group: string; since: string; until: string; report_date: string }
+export interface AutoDefaults extends AutoOptions {
+  self_username: string;
+  members: { username: string; display_name: string }[];
+}
 export interface AutoGenerateInput { group: string; report_date: string }
 export interface AutoWeeklySchedule {
   enabled: boolean;
@@ -32,6 +36,8 @@ export interface AutoWeeklyScheduleSaveInput {
   minute: number;
 }
 export interface AutoReportSummary {
+  has_overall?: boolean;
+  legacy_id?: string | null;
   id: string; jira_group: string; since: string; until: string; report_date: string;
   week_key?: string; week_label?: string;
   created_by: string; created_at: string; revision: number;
@@ -90,7 +96,7 @@ export interface AutoPersonalJob {
 export interface AutoReport extends AutoReportSummary {
   markdown: string; notes: string; llm: LlmTotals;
   jira_browse_url?: string;
-  evidence: { warnings: string[]; issues: { key: string; summary: string }[]; skipped: string[]; reviews: string[] };
+  evidence: { warnings: string[]; issues: { key: string; summary: string }[]; skipped: string[]; validation_warnings?: string[] };
   member_roster?: AutoMemberRosterItem[];
   member_reports?: AutoMemberReportSummary[];
 }
@@ -183,7 +189,7 @@ export function previewWindowForReportDate(
   return { since: formatBeijingUtcMs(startMs), until: formatBeijingUtcMs(endMs) };
 }
 
-export const autoDefaults = () => apiGet<AutoOptions>(`${BASE}/defaults`);
+export const autoDefaults = () => apiGet<AutoDefaults>(`${BASE}/defaults`);
 export const autoWeeklySchedule = () => apiGet<AutoWeeklySchedule>(`${BASE}/schedule`);
 export const saveAutoWeeklySchedule = (payload: AutoWeeklyScheduleSaveInput) =>
   apiPost<AutoWeeklySchedule>(`${BASE}/schedule/save`, payload);
@@ -225,8 +231,8 @@ export async function downloadAutoMemberReport(report: AutoMemberReport) {
   const label = report.member_display_name || report.member_username;
   triggerBlobDownload(`个人周报_${report.report_date}_${label}.md`, new Blob([text], { type: "text/markdown;charset=utf-8" }));
 }
-export const generateAutoMemberReport = (reportId: string, username: string) =>
-  apiPost<AutoPersonalJob>(`${BASE}/reports/${encodeURIComponent(reportId)}/members/${encodeURIComponent(username)}/generate`, {});
+export const generateAutoMemberReport = (input: AutoGenerateInput & { username: string; revision: number }) =>
+  apiPost<AutoPersonalJob>(`${BASE}/personal-generate`, input);
 export const watchAutoPersonalJob = (id: string, onItem: (job: AutoPersonalJob) => void, signal: AbortSignal) =>
   apiPostNdjson<AutoPersonalJob>(`${BASE}/personal-jobs/${encodeURIComponent(id)}/watch`, {}, onItem, { signal });
 export const cancelAutoPersonalJob = (id: string) =>

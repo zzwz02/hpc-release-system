@@ -144,7 +144,7 @@ function LocationProbe() {
   return <div data-testid="location">{location.search}</div>;
 }
 
-function renderPage(route = "/weekly-report") {
+function renderPage(route = "/weekly-report?tab=check") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -161,6 +161,22 @@ describe("WeeklyReportPage", () => {
     vi.clearAllMocks();
     mockUser("Owner");
     mockBackend();
+  });
+
+  it("opens automatic reports first by default and keeps the check tab accessible", async () => {
+    const user = userEvent.setup();
+    mockBackend({
+      "/api/weekly-report/auto/reports": { reports: [] },
+      "/api/weekly-report/auto/defaults": { group: "pde_hpc", report_date: "2026-10-16" },
+    });
+    renderPage("/weekly-report");
+    const tabs = within(screen.getByRole("navigation", { name: "周报功能" })).getAllByRole("button");
+    expect(tabs.map(tab => tab.textContent)).toEqual(["自动周报", "周报检查"]);
+    expect(tabs[0]).toHaveAttribute("aria-current", "page");
+    await screen.findByText("还没有自动周报");
+    await user.click(tabs[1]);
+    expect(await screen.findByTestId("weekly-report-weeks")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("?tab=check");
   });
 
   it("lists the weeks newest first and opens the newest one", async () => {

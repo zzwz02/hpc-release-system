@@ -6,6 +6,10 @@ import sqlite3
 from typing import Any
 
 from app.core.db.sqlite import dumps_json, loads_json
+from app.modules.ai_tools.weekly_report.domain.auto_weekly_report import (
+    report_evidence_summary,
+    week_info,
+)
 
 COLUMNS = "id, jira_group, since, until, report_date, created_by, created_at, revision"
 
@@ -14,14 +18,29 @@ def list_reports(conn: sqlite3.Connection) -> list[dict]:
     return [
         dict(r)
         for r in conn.execute(
-            f"SELECT {COLUMNS} FROM auto_weekly_reports ORDER BY report_date DESC, "
-            "created_at DESC, rowid DESC"
+            f"""SELECT {COLUMNS}, legacy_id,
+                       1 AS has_overall FROM auto_weekly_reports
+            UNION ALL
+            SELECT {COLUMNS}, NULL, 0 FROM (
+                SELECT report_id AS id, jira_group, since, until, report_date,
+                       updated_by AS created_by, updated_at AS created_at, revision,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY report_id ORDER BY updated_at DESC, id
+                       ) AS pos
+                FROM auto_weekly_report_members
+            ) AS personal WHERE pos=1 AND NOT EXISTS (
+                SELECT 1 FROM auto_weekly_reports WHERE report_date=personal.report_date
+            ) ORDER BY report_date DESC"""
         )
     ]
 
 
 def get(conn: sqlite3.Connection, report_id: str) -> dict | None:
-    row = conn.execute("SELECT * FROM auto_weekly_reports WHERE id=?", (report_id,)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM auto_weekly_reports "
+        "WHERE id=? OR legacy_id=?",
+        (report_id, report_id),
+    ).fetchone()
     if not row:
         return None
     result = dict(row)
@@ -74,7 +93,7 @@ def replace(conn: sqlite3.Connection, report: dict) -> str:
             revision=auto_weekly_reports.revision+1""",
         {
             **report,
-            "evidence": dumps_json(report["evidence"]),
+            "evidence": dumps_json(report_evidence_summary(report["evidence"])),
             "llm": dumps_json(report["llm"]),
         },
     )
@@ -108,14 +127,15 @@ def clear_auto_reports(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM auto_weekly_reports")
 
 
-def update_report_evidence(
-    conn: sqlite3.Connection, report_id: str, evidence: dict[str, Any]
-) -> None:
-    """Persist updated evidence JSON (e.g. backfilled member snapshots) on an overall report."""
-    conn.execute(
-        "UPDATE auto_weekly_reports SET evidence_json=? WHERE id=?",
-        (dumps_json(evidence), report_id),
-    )
+def resolve_week(conn: sqlite3.Connection, report_id: str) -> str:
+    row = conn.execute(
+        "SELECT report_date FROM auto_weekly_reports "
+        "WHERE id=? OR legacy_id=?",
+        (report_id, report_id),
+    ).fetchone()
+    if row:
+        return week_info(row["report_date"])["week_key"]
+    return report_id
 
 
 MEMBER_SUMMARY_COLUMNS = (
@@ -136,7 +156,12 @@ def list_member_reports(conn: sqlite3.Connection, report_id: str) -> list[dict[s
     return [
         dict(r)
         for r in conn.execute(
-            f"SELECT {MEMBER_SUMMARY_COLUMNS} FROM auto_weekly_report_members "
+            f"SELECT {MEMBER_SUMMARY_COLUMNS}, "
+            "(SELECT count(*) FROM json_each(evidence_json, '$.issues') "
+            "WHERE json_extract(value, '$.involvement')='active') AS active_count, "
+            "(SELECT count(*) FROM json_each(evidence_json, '$.issues') "
+            "WHERE json_extract(value, '$.involvement')='assigned_only') AS assigned_only_count "
+            "FROM auto_weekly_report_members "
             "WHERE report_id=? ORDER BY member_display_name, member_username",
             (report_id,),
         )
@@ -154,7 +179,9 @@ def get_member_report(
     return _decode_member(row) if row else None
 
 
-def upsert_member_report(conn: sqlite3.Connection, record: dict[str, Any]) -> str:
+def upsert_member_report(
+    conn: sqlite3.Connection, record: dict[str, Any], *, insert_only: bool = False
+) -> str:
     """Insert or replace one member's personal weekly report, returning its ID."""
     username = str(record["member_username"]).strip().lower()
     conn.execute(
@@ -179,18 +206,19 @@ def upsert_member_report(conn: sqlite3.Connection, record: dict[str, Any]) -> st
             llm_json=excluded.llm_json,
             updated_by=excluded.updated_by,
             updated_at=excluded.updated_at,
-            revision=auto_weekly_report_members.revision+1""",
+            revision=auto_weekly_report_members.revision+1 WHERE :insert_only=0""",
         {
             **record,
+            "id": f"{record['report_id']}-{username}",
+            "insert_only": int(insert_only),
             "member_username": username,
-            "evidence": dumps_json(record["evidence"]),
+            "evidence": dumps_json(report_evidence_summary(record["evidence"])),
             "llm": dumps_json(record["llm"]),
         },
     )
     return str(
         conn.execute(
-            "SELECT id FROM auto_weekly_report_members "
-            "WHERE report_id=? AND member_username=?",
+            "SELECT id FROM auto_weekly_report_members WHERE report_id=? AND member_username=?",
             (record["report_id"], username),
         ).fetchone()["id"]
     )

@@ -438,7 +438,11 @@ class LlmMeter:
     each) as they arrive, so it moves while calls are still under way.
     """
 
-    def __init__(self, initial: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, initial: dict[str, Any] | None = None, *, parent: LlmMeter | None = None
+    ) -> None:
+        # A batch can expose total progress while each saved document records its own calls.
+        self._parent = parent
         self._lock = threading.Lock()
         self._values = {
             "calls": 0,
@@ -468,6 +472,8 @@ class LlmMeter:
         with self._lock:
             for key, amount in amounts.items():
                 self._values[key] += amount
+        if self._parent is not None:
+            self._parent._add(**amounts)
 
     def wrap(
         self,

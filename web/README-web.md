@@ -51,7 +51,7 @@ HTTP 类型声明不会验证真实 JSON。改接口时对照 router/service、�
 
 ## 交互与显示
 
-- 「AI助手 → 周报」分为「周报检查」和「自动周报」，通过 `?tab=check|auto` 保留入口，旧的 `?week=…` 仍打开检查。自动周报使用 `/api/weekly-report/auto/*`，列表、详情、未完成断点与定时配置按账号/角色缓存，进入及显式刷新时重取；运行进度使用 NDJSON 流，显示当前工单、附件文件名和图片识别时限，返回页面接续，无新增轮询。定时配置（默认每周日 03:00 自动执行）位于「平台配置 → 自动周报」（`/platform-config?section=weekly-report`）；手动生成只选择 JIRA 组与周五 `report_date`，页面自动计算并展示统计窗口（上周日 00:00 至本周日 03:00，未到则截止到当前北京时间），支持生成、取消、继续未完成进度、重新开始或清除进度，以及编辑和下载；Owner 只读历史和下载。编辑有未保存保护及 revision 冲突提示，账号切换清除草稿和进度连接。每周一份，重复生成成功后覆盖该周结果（保留 ID、递增 revision 并刷新详情缓存），失败或中止不覆盖已有周报并保留可续跑断点，其他周历史保留。结果包括正文、交付说明、来源和 LLM 用量。
+- 「AI助手 → 周报」默认打开第一个标签「自动周报」，第二个标签为「周报检查」。`?tab=auto|check` 可直达相应页面，旧的 `?week=…` 仍打开检查。自动周报使用 `/api/weekly-report/auto/*`，按账号和角色缓存，进度通过 NDJSON 推送。RM 可选择整体或指定成员的个人周报，Owner 默认生成本人周报。个人生成接口 `POST /api/weekly-report/auto/personal-generate` 接收 `group`、周五 `report_date`、`username`、`revision`（新建为 0）。重新生成会确认覆盖并重新采集 JIRA 数据。历史列表按周合并，两类报告独立编辑、下载和校验版本。历史详情只展示工单号、标题等来源摘要，详细 JIRA 材料仅用于生成和断点续跑。仅有个人周报的周也可打开，示例链接为 `/weekly-report?tab=auto&week=2026-W51&member=alice`。定时配置在「平台配置 → 自动周报」，默认每周日 03:00 执行，复用当次采集结果并跳过已有个人周报。
 
 - QA「测试命令」不再显示 hpc_version 输入框，查询和刷新固定请求 latest，实际 HPC 版本显示在查询按钮旁；相同命令且其他字段完全一致的 GPU 合并显示，隐藏 py_label、torch_label 两列，普通 CSV 与网页显示列和合并 GPU 行一致，页面移除 QA 回填模板按钮及下载提示，后端 `template=true` 仍保留原始逐 GPU 行及完整列供 QA log 回填；「开发者社区产物」的 SDK 版本标签、输入框、获取和下载按钮同一行，窄屏按控件换行。测试命令结果区不重复标题，CSV 导出位于工具栏右侧；「QA log」在顶部并排保留查询结果、刷新结果和导出 CSV，表格内不重复刷新或导出。两页去掉表格上方的全表关键词筛选框，保留逐列筛选；QA log 仍可使用顶部关键词查询。
 
@@ -106,7 +106,7 @@ QA 的测试命令、按镜像 digest 查询及 QA log 表格以 `app_id` 为首
 
 ### 自动周报隔离验证
 
-后端运行 `python -m tests.harnesses.run_auto_weekly_report_site --port 18793`；前端在 `web/` 运行 `API_TARGET=http://127.0.0.1:18793 npm run dev -- --host 127.0.0.1 --port 18792 --strictPort`。执行 `AUTO_WEEKLY_E2E_URL=http://127.0.0.1:18792 npx playwright test e2e/auto-weekly-report.spec.ts`，使用临时库和 JIRA/LLM 替身验证真实生成、历史、下载、编辑回读、冲突保留草稿、切换未保存保护、刷新后接续、中止/失败不覆盖、Owner 权限和窄屏，另验证图片超时后跳过后续图片、继续生成并提示未识别附件。后端回归为 `tests/ai_tools/test_auto_weekly_report.py` 和 `tests/ai_tools/test_llm.py`，不访问真实 JIRA 或模型。
+后端运行 `python -m tests.harnesses.run_auto_weekly_report_site --port 18793`；前端在 `web/` 运行 `API_TARGET=http://127.0.0.1:18793 npm run dev -- --host 127.0.0.1 --port 18792 --strictPort`。执行 `AUTO_WEEKLY_E2E_URL=http://127.0.0.1:18792 npx playwright test e2e/auto-weekly-report.spec.ts`，使用临时库和 JIRA/LLM 替身验证先生成个人周报、再生成整体周报、历史、下载、编辑回读、冲突保留草稿、切换未保存保护、刷新后接续、中止/失败不覆盖、Owner 权限和窄屏，另验证图片超时后跳过后续图片、继续生成并提示未识别附件。后端回归为 `tests/ai_tools/test_auto_weekly_report.py` 和 `tests/core/test_llm.py`，不访问真实 JIRA 或模型。
 
 ### MCP 配置页面隔离验证
 

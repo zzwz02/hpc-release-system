@@ -611,3 +611,15 @@ def test_llm_meter_can_be_seeded_with_prior_totals() -> None:
     assert snap["sent_tokens_est"] == 1002
     assert snap["received"] == 400
     assert snap["prompt_tokens"] == 1000
+
+
+def test_child_meters_isolate_reports_and_count_batch_totals() -> None:
+    batch = llm.LlmMeter(initial={"calls": 1})
+    first = llm.LlmMeter(parent=batch)
+    second = llm.LlmMeter(parent=batch)
+    first.wrap(lambda *_: "{}", streaming=False)("a", "bc")
+    second.wrap(lambda *_: "{}", streaming=False)("a", "def")
+    assert first.snapshot()["sent_chars"] == 3
+    assert second.snapshot()["sent_chars"] == 4
+    assert batch.snapshot()["sent_chars"] == 7
+    assert batch.snapshot()["calls"] == 3

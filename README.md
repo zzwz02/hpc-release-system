@@ -154,17 +154,27 @@ AI Factory OpenCode 的知识包、网站执行适配和接入限制见 [OpenCod
 
 ## 周报
 
-「AI助手 → 周报」包含「周报检查」和「自动周报」，可通过 `/weekly-report?tab=check`、`/weekly-report?tab=auto` 直达。旧的 `/weekly-report?week=…` 链接仍进入周报检查。
+「AI助手 → 周报」默认打开第一个标签「自动周报」（`/weekly-report` 或 `/weekly-report?tab=auto`）。第二个标签「周报检查」可通过 `/weekly-report?tab=check` 直达。旧的 `/weekly-report?week=…` 链接仍进入周报检查。
 
-自动周报支持**定时自动生成**与**手动按周五日期补跑**：默认在「平台配置 → 自动周报」启用每周日凌晨 03:00（北京时间）自动执行，周报日期自动设为当周周五；手动生成只需选择 JIRA 组（默认来自定时配置 `pde_hpc`）和周五的报告日期，不再手动填写统计起止时间。两种方式统一按所选周五自动计算统计窗口：**上周日 00:00 至本周日 03:00**（未到周日 03:00 时终点取当前北京时间）；单次最多 31 天。服务端使用 `[jira]` 查询本组相关工单、分页补齐评论和变更、沿 parent 补 Epic、读取 PHS Epic 与关联单，跳过只有排序等非实质变化的工单。窗口终点不含；终点之后编辑过的评论无法还原历史正文，跳过并在交付说明提示。没有实质更新时不生成空周报。
+**手动生成**时，RM 可以选择整体周报或指定成员的个人周报，Owner 只能为本人生成和编辑个人周报，默认使用映射后的 JIRA 账号。个人周报可以先于整体周报生成。每次手动生成都会按报告日期重新计算统计窗口并查询所选组的 JIRA 工单。个人周报按本人创建、评论、变更、上传附件或当前负责的工单筛选，只读取相关工单的附件。本人操作作为主要依据，仅名下工单作为背景。两类周报各自保存正文、来源和用量，互不覆盖。重新生成个人周报需确认覆盖，生成期间有人编辑时保留已保存的版本。
 
-自动周报的模型调用全部经过统一 `llm.ask_json()`，读取网页「平台配置 → 通用大模型」配置，不依赖 Codex app-server 或本地令牌文件。流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验（优先针对违规条目做定向精简/修正；若多轮自动修正后仍余个别字数或格式提示，不再中止任务，而是直接输出保存周报并在正文顶部及交付说明明确标注待核对项）。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考已内置于 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
+**定时生成**共用一次采集结果，整体周报与有本人操作的成员周报分别保存。整体撰写失败后仍会利用已采集的数据生成个人周报，某个成员生成失败也不影响其他成员。定时任务和断点重试都跳过该周已保存的个人周报，保存前再次检查，避免覆盖用户刚刚生成或编辑的内容。
+
+历史列表按 ISO 周合并，只有个人周报时也能查看、编辑和下载。整体周报 ID 为周次（如 `2026-W51`），个人周报 ID 为周次加小写账号（如 `2026-W51-alice`）。重新生成保留 ID 并递增 revision。主库从 v4 升到 v5 时统一周报 ID，保留原有正文、版本和旧整体周报链接。
+
+整体和个人周报**长期保存**正文、交付说明、工单号与标题、成员参与情况、最终提示、生成时间和模型用量。同一次 v5 迁移会按相同规则精简已有周报的来源数据，移除详细 JIRA 快照、逐单提炼结果和完整评审意见，保留人工修改和版本号。历史周报仍可查看来源工单，但无法从周报库还原当时的工单正文、评论、变更和附件解析内容。
+
+运行期间，定时任务在内存中共享 JIRA 材料。未完成的任务可在断点中暂存续跑所需的材料。整体周报保存后，定时任务只在断点中保留个人周报阶段需要的快照、名单和进度。任务成功后自动清除断点，失败或中止时保留到继续成功、重新开始或手动清除。SQLite 可复用释放的空间，迁移不会主动收缩数据库文件。
+
+自动周报支持**定时自动生成**与**手动按周五日期补跑**：默认在「平台配置 → 自动周报」启用每周日凌晨 03:00（北京时间）自动执行，周报日期自动设为当周周五；手动生成时选择 JIRA 组（默认来自定时配置 `pde_hpc`）和周五的报告日期。两种方式统一按所选周五自动计算统计窗口：**上周日 00:00 至本周日 03:00**（未到周日 03:00 时终点取当前北京时间）；单次最多 31 天。服务端使用 `[jira]` 查询本组相关工单、分页补齐评论和变更、沿 parent 补 Epic、读取 PHS Epic 与关联单，跳过只有排序等非实质变化的工单。窗口终点不含；终点之后编辑过的评论无法还原历史正文，跳过并在交付说明提示。没有实质更新时不生成空周报。
+
+自动周报的模型调用全部经过统一 `llm.ask_json()`，读取网页「平台配置 → 通用大模型」配置，不依赖 Codex app-server 或本地令牌文件。整体周报流程为逐单提炼事实 → 按客户/PHS Epic 编写结构化初稿 → 代码校验真实工单号、来源覆盖、重复归属与字数 → 独立模型请求对照原始材料评审 → 修改并重验（优先针对违规条目做定向精简/修正；若多轮自动修正后仍余个别字数或格式提示，不再中止任务，而是直接输出保存周报并在正文顶部及交付说明明确标注待核对项）。逐来源提炼和独立复核各最多 4 路并发，合并时保持来源顺序；任一来源失败会停止同批剩余请求，不保存未完成周报。写作规则和姓名参考已内置于 `app/resources/weekly_report/`，随服务部署。上期使用同组、报告日期早于本期的最近一份已保存周报，沿用分类和顺序。
 
 窗口内的附件在内存中读取：PDF、docx/pptx/xlsx、文本和图片，每件最多 10 MB，每任务最多下载 100 MB；PDF 最多 80 页、Excel 最多 2000 行/60 列，Office 解压内容受预算限制。图片每单最多最近 6 张，使用同一通用大模型读取，需要该模型支持图片输入。单张识别最多 30 秒、仅尝试一次；首次超时、拒绝或格式错误后，本次任务停用后续图片识别，继续处理文本，逐件记录未识别附件。超预算、不支持、扫描 PDF 没有文本、图片识别失败等情况会写进交付说明，不猜测附件内容。资料过长会分段提炼；提炼总量超过预算时明确失败，要求缩小统计范围。
 
-生成前先进行一次最多 15 秒的文本模型连接检查，失败即停止，不先拉取全部 JIRA。统一 LLM 层关闭 SDK 隐式重试，连接等待最多 10 秒，外部模型地址（包括 DeepSeek）按 `[proxy]` 配置连接，有配置则走代理，留空或省略则直连；主要调用同时受单次连续无输出空闲时限（180 秒，空心跳不续命）和总时长上限（提炼/复核 480 秒、汇总与修改 900 秒）约束，确定的 400/401/403/404/422 不自动重试。任务在后台运行，通过 NDJSON 流显示阶段、工单号、附件文件名和 LLM 用量；刷新或离开后可重新接续，可中止。任务每完成一阶段或工单分片会把进度落入 `auto_weekly_report_checkpoints`；失败、中止或服务重启中断后，RM 可选择**继续生成**（跳过已完成步骤并累计用量）、**重新开始**或**清除进度**。按报告日期所在的 ISO 周每周只保留一份（报告日期固定为该周周五，不按 JIRA 组另建副本），同周不允许同时生成。重复生成全部成功后，在同一事务中覆盖该周正文、交付说明、来源与用量并清除对应断点，保留记录 ID 并递增 revision。失败或中止不保存任何未完成周报，也不改动该周已有结果；其他周历史记录保留。RM 可编辑正文/交付说明，保存有 revision 冲突校验；下一期参考保存后的正文。RM、Owner 可看历史与下载 `周报_<周五>_简洁版.md`（含交付说明），生成、继续、清除、编辑、中止需要现有 `weekly-report.run` 能力。JIRA 全程只读，不定时运行或自动发送。
+生成前先进行一次最多 15 秒的文本模型连接检查，失败即停止，不先拉取全部 JIRA。统一 LLM 层关闭 SDK 隐式重试，连接等待最多 10 秒，外部模型地址（包括 DeepSeek）按 `[proxy]` 配置连接，有配置则走代理，留空或省略则直连；主要调用同时受单次连续无输出空闲时限（180 秒，空心跳不续命）和总时长上限（提炼/复核 480 秒、汇总与修改 900 秒）约束，确定的 400/401/403/404/422 不自动重试。任务在后台运行，通过 NDJSON 流显示阶段、工单号、附件文件名和 LLM 用量，支持中止。整体任务按阶段和工单分片保存进度，RM 可在失败、中止或重启后选择继续生成、重新开始或清除进度。继续生成时可复用已采集的数据。每周仅保存一份整体周报和每人一份个人周报，同一份周报不能同时手动生成。整体周报的生成、继续、清除、编辑和中止需要 `weekly-report.run` 权限。RM 和 Owner 可查看历史与下载含交付说明的 Markdown。JIRA 全程只读，周报不会自动发送。
 
-自动周报入口为 `app/modules/ai_tools/weekly_report/auto_router.py`、`app/modules/ai_tools/weekly_report/auto_service.py`、`web/src/features/weeklyReport/AutoWeeklyReportPane.tsx` 与 `web/src/features/platformConfig/WeeklyReportScheduleSettings.tsx`；结果、来源摘要、独立评审及用量存于 `auto_weekly_reports`，断点进度存于 `auto_weekly_report_checkpoints`，定时配置与触发记录存于 `auto_weekly_report_schedule`，定时调度与运行中任务在单进程内由 `AppContext` 的 `AutoWeeklyReportRegistry` 管理。
+自动周报入口为 `app/modules/ai_tools/weekly_report/auto_router.py`、`app/modules/ai_tools/weekly_report/auto_service.py`、`web/src/features/weeklyReport/AutoWeeklyReportPane.tsx` 与 `web/src/features/platformConfig/WeeklyReportScheduleSettings.tsx`；整体周报存于 `auto_weekly_reports`，个人周报存于 `auto_weekly_report_members`，断点进度存于 `auto_weekly_report_checkpoints`，定时配置与触发记录存于 `auto_weekly_report_schedule`，定时调度与运行中任务在单进程内由 `AppContext` 的 `AutoWeeklyReportRegistry` 管理。
 
 RM 每周上传 PDE HPC Project Plan 周报（.xlsx，每人一页，A 列日期、B 列周报），网站给出每人的周报与 JIRA 问题清单，按 ISO 周留档，可导出 Markdown / CSV。规则沿用原本地脚本 `weekly_report_jira_check.py`：
 
@@ -299,7 +309,7 @@ MCP_CLIENTS=claude,cursor bash <(curl -fsSL 'http://release.example/api/mcp/setu
 | 发布产物 | `artifacts` 以 `(release_id, kind)` 为键；同类草稿重新生成会覆盖，不是历史版本库 |
 | 用户、会话、审计 | `users`、`sessions`、`audit`；这些数据不应整体导出到文档或测试夹具 |
 | WIKI | `wiki_articles`、`wiki_images`，图片存于数据库 |
-| 周报 | 检查：`weekly_report_weeks`（每个 ISO 周一行，重新分析覆盖）、`weekly_report_findings`、`weekly_report_members`、`weekly_report_items`（LLM 拆分缓存），xlsx 不保存；自动周报：`auto_weekly_reports`（每周一份，成功重复生成覆盖；正文编辑带 revision 校验）、`auto_weekly_report_checkpoints`（每周一条断点，支持继续、重新开始与清除，完成后清除）、`auto_weekly_report_schedule`（每周定时配置与最近触发状态） |
+| 周报 | 检查：`weekly_report_weeks`（每个 ISO 周一行，重新分析覆盖）、`weekly_report_findings`、`weekly_report_members`、`weekly_report_items`（LLM 拆分缓存），xlsx 不保存；自动周报：`auto_weekly_reports`（每周一份整体周报）、`auto_weekly_report_members`（每人每周一份，独立保存，编辑带 revision 校验）、`auto_weekly_report_checkpoints`（每周一条断点，支持继续、重新开始与清除，完成后清除）、`auto_weekly_report_schedule`（每周定时配置与最近触发状态） |
 | CICD 助手会话 | 独立 SQLite 库，由 `ASSISTANT_DATABASE_URL` 指定；不写入主业务库 |
 | JIRA agent | 独立 SQLite 库 `JIRA_AGENT_DATABASE_URL`（对话、轮次、时间线、文件索引）；上传文件与拉回的产物在 `JIRA_AGENT_DATA_DIR`；Codex thread 与工作目录在服务器 B |
 

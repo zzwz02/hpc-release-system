@@ -216,7 +216,7 @@ export function WeeklyReportScheduleSettings() {
             <div className="platform-schedule-lines">
               <strong>统计窗口与执行计划</strong>
               <p>
-                按当周周五确定周报日期，统计上周日 00:00 至本周日 03:00（不含，未到则截止当前）；若因模型服务不稳定等原因失败，将在触发后 4 小时内自动断点重试直至成功（手动中止后不再重试）。
+                按当周周五确定周报日期，统计上周日 00:00 至本周日 03:00（不含，未到则截止当前）。定时任务生成整体周报，跳过已有个人周报。失败后 4 小时内自动断点重试，手动中止后不再重试。
               </p>
               {saved?.enabled && saved.next_run_at && (
                 <p role="status">

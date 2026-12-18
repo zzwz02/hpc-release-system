@@ -53,7 +53,8 @@ function problemTone(kind: string): "bad" | "warn" | "info" {
 export function WeeklyReportPage() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "auto" ? "auto" : "check";
+  const legacyCheck = !params.has("tab") && params.has("week") && !params.has("member");
+  const tab = params.get("tab") === "check" || legacyCheck ? "check" : "auto";
   async function selectTab(next: string) {
     if (next === tab) return;
     if (useUiStore.getState().autoWeeklyReportDirty && !(await confirmDialog({ body: "有未保存的周报修改，确认放弃？", confirmText: "放弃修改", danger: true }))) return;
@@ -62,8 +63,8 @@ export function WeeklyReportPage() {
   return (
     <section className="view active weekly-report">
       <nav className="subtabs weekly-report-subtabs" aria-label="周报功能">
-        <button className={`subtab${tab === "check" ? " active" : ""}`} aria-current={tab === "check" ? "page" : undefined} onClick={() => void selectTab("check")}>周报检查</button>
         <button className={`subtab${tab === "auto" ? " active" : ""}`} aria-current={tab === "auto" ? "page" : undefined} onClick={() => void selectTab("auto")}>自动周报</button>
+        <button className={`subtab${tab === "check" ? " active" : ""}`} aria-current={tab === "check" ? "page" : undefined} onClick={() => void selectTab("check")}>周报检查</button>
       </nav>
       {tab === "auto" ? <AutoWeeklyReportPane key={`${user?.username}:${user?.role}`} /> : <WeeklyCheckPage key={`${user?.username}:${user?.role}`} />}
     </section>
@@ -83,7 +84,7 @@ function WeeklyCheckPage() {
   const weeks = useMemo(() => weeksQuery.data ?? [], [weeksQuery.data]);
   const selectedKey = searchParams.get("week") || weeks[0]?.week_key || "";
   const selectWeek = useCallback(
-    (weekKey: string) => setSearchParams(weekKey ? { week: weekKey } : {}),
+    (weekKey: string) => setSearchParams(weekKey ? { week: weekKey } : { tab: "check" }),
     [setSearchParams],
   );
 

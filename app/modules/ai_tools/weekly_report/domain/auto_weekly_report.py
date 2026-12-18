@@ -49,6 +49,22 @@ def mask(text: str) -> str:
     return text
 
 
+def report_evidence_summary(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Only final source metadata belongs in history. Checkpoints use a separate format."""
+    fields = ("group", "previous_id", "skipped", "warnings", "validation_warnings")
+    summary = {key: evidence[key] for key in fields if key in evidence}
+    for name, keys in (
+        ("issues", ("key", "summary", "involvement")),
+        ("member_roster", ("username", "display_name", "active_keys", "assigned_only_keys")),
+    ):
+        if name in evidence:
+            summary[name] = [
+                {key: item[key] for key in keys if key in item}
+                for item in evidence[name] if isinstance(item, dict)
+            ]
+    return summary
+
+
 def validate_group(group: str) -> str:
     cleaned = group.strip()
     if not re.fullmatch(r"[\w.@ -]{1,100}", cleaned):

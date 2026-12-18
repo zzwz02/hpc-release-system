@@ -1,7 +1,42 @@
 import { test, expect } from "@playwright/test";
 
 const base = process.env.AUTO_WEEKLY_E2E_URL ?? "";
-test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires tests.run_auto_weekly_report_site and isolated Vite");
+test.skip(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base), "Requires tests.harnesses.run_auto_weekly_report_site and isolated Vite");
+
+test("Owner creates, edits and regenerates a personal report before the overall report", async ({ page }) => {
+  const api = base + "/api/weekly-report/auto";
+  const login = await page.request.post(base + "/api/login", {
+    data: { username: "weekly_owner", password: "test-password" },
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.goto(base + "/weekly-report");
+  const panel = page.getByTestId("auto-weekly-report");
+  await expect(panel).toBeVisible({ timeout: 15_000 });
+  await expect(panel.getByLabel("成员", { exact: true })).toHaveValue("weekly_owner");
+  await expect(panel.getByLabel("成员", { exact: true })).toBeDisabled();
+  const submitted = page.waitForResponse(r => r.url().endsWith("/auto/personal-generate"));
+  await panel.getByRole("button", { name: "生成个人周报", exact: true }).click();
+  const job = await (await submitted).json();
+  expect(job.report_id).toMatch(/^\d{4}-W\d{2}$/);
+  await expect(panel.getByRole("heading", { name: /^个人周报 / })).toBeVisible();
+  const url = api + "/reports/" + job.report_id;
+  expect((await (await page.request.get(url)).json()).has_overall).toBe(false);
+  const member = url + "/members/weekly_owner";
+  expect((await (await page.request.get(member)).json()).id).toEqual(job.report_id + "-weekly_owner");
+  await panel.getByRole("button", { name: "编辑周报" }).click();
+  await panel.getByLabel("周报正文").fill("个人补充内容");
+  await panel.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(panel.getByText("个人补充内容")).toBeVisible();
+  await page.reload();
+  await expect(panel.getByText("个人补充内容")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "下载 Markdown" }).click();
+  expect((await download).suggestedFilename()).toContain("个人周报_");
+  await panel.getByRole("button", { name: "重新生成个人周报", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "重新生成个人周报" }).click();
+  await expect(panel.getByRole("heading", { name: /^个人周报 / })).toBeVisible();
+  expect((await (await page.request.get(member)).json()).revision).toBe(3);
+});
 
 test("automatic weekly reports: generation, history, editing, conflict, cancellation, failure, roles and mobile", async ({ page }) => {
   const errors: string[] = [];
@@ -9,6 +44,8 @@ test("automatic weekly reports: generation, history, editing, conflict, cancella
   expect((await page.request.post(base + "/api/login", { data: { username: "weekly_rm", password: "test-password" } })).ok()).toBeTruthy();
   const initialReports = (await (await page.request.get(base + "/api/weekly-report/auto/reports")).json()).reports;
   await page.goto(base + "/weekly-report");
+  await expect(page.getByRole("heading", { name: "自动周报", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "周报检查", exact: true }).click();
   await expect(page.getByRole("heading", { name: "周报检查", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "上传周报", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "自动周报", exact: true }).click();

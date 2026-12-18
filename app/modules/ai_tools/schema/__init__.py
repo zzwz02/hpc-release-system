@@ -5,7 +5,11 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from app.core.db.sqlite import ensure_column
+from app.core.db.sqlite import dumps_json, ensure_column, loads_json
+from app.modules.ai_tools.weekly_report.domain.auto_weekly_report import (
+    report_evidence_summary,
+    week_info,
+)
 
 BASELINE_SQL_PATH = Path(__file__).resolve().with_name("baseline.sql")
 
@@ -107,3 +111,53 @@ def apply_v3_auto_weekly_report_state(conn: sqlite3.Connection) -> None:
 def apply_v4_auto_weekly_report_members(conn: sqlite3.Connection) -> None:
     """Migration v4: store per-member automatic weekly reports."""
     conn.executescript(_V4_AUTO_WEEKLY_REPORT_MEMBERS_DDL)
+
+
+def apply_v5_auto_weekly_report_week_ids(conn: sqlite3.Connection) -> None:
+    """Convert both report types to week IDs and retain only source summaries."""
+    ensure_column(conn, "auto_weekly_reports", "legacy_id", "TEXT")
+    # Read one payload at a time. Old reports may each contain many large attachments.
+    for table in ("auto_weekly_reports", "auto_weekly_report_members"):
+        overall = table == "auto_weekly_reports"
+        extra = "legacy_id" if overall else "member_username"
+        rows = conn.execute(f"SELECT id, report_date, {extra} FROM {table}").fetchall()
+        for old_id, friday, value in rows:
+            week = week_info(friday)["week_key"]
+            if not week:
+                raise ValueError(f"无法识别自动周报日期 {friday!r}")
+            raw = conn.execute(
+                f"SELECT evidence_json FROM {table} WHERE id=?", (old_id,)
+            ).fetchone()[0]
+            evidence = loads_json(raw, {})
+            summary = dumps_json(report_evidence_summary(evidence))
+            if overall:
+                if evidence.get("member_snapshots"):
+                    _preserve_pending_snapshots(conn, friday, evidence["member_snapshots"])
+                conn.execute(
+                    "UPDATE auto_weekly_reports SET id=?, legacy_id=?, evidence_json=? WHERE id=?",
+                    (week, old_id if old_id != week else value, summary, old_id),
+                )
+            else:
+                username = value.strip().lower()
+                conn.execute(
+                    "UPDATE auto_weekly_report_members "
+                    "SET id=?, report_id=?, member_username=?, evidence_json=? WHERE id=?",
+                    (f"{week}-{username}", week, username, summary, old_id),
+                )
+
+
+def _preserve_pending_snapshots(
+    conn: sqlite3.Connection, friday: str, snapshots: list[object]
+) -> None:
+    """Older resumptions could fall back to the stored overall snapshot."""
+    checkpoint = conn.execute(
+        "SELECT state_json FROM auto_weekly_report_checkpoints WHERE report_date=?", (friday,)
+    ).fetchone()
+    if checkpoint:
+        state = loads_json(checkpoint[0], {})
+        if state.get("overall_saved") and not state.get("member_snapshots"):
+            state["member_snapshots"] = snapshots
+            conn.execute(
+                "UPDATE auto_weekly_report_checkpoints SET state_json=? WHERE report_date=?",
+                (dumps_json(state), friday),
+            )

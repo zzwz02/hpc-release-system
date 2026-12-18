@@ -81,7 +81,9 @@ def main():
                 stamp = (beijing_now() - dt.timedelta(minutes=5)).strftime(
                     "%Y-%m-%dT%H:%M:%S.000+0800"
                 )
-                raw["fields"]["comment"]["comments"][0].update(created=stamp, updated=stamp)
+                raw["fields"]["comment"]["comments"][0].update(
+                    created=stamp, updated=stamp, author={"name": "weekly_owner"}
+                )
                 if 'membersOf("image_timeout")' in query:
                     raw["fields"]["attachment"] = [
                         {
@@ -120,6 +122,26 @@ def main():
             time.sleep(0.15)
             if prompt.startswith("连接检查"):
                 result = {"ok": True}
+            elif "个人工作周报助手" in system:
+                result = {
+                    "summary": "个人验证结果",
+                    "sections": [
+                        {
+                            "category": "内部研发",
+                            "projects": [
+                                {
+                                    "name": "求解器",
+                                    "keys": ["PHS-1"],
+                                    "items": [{"text": "完成个人验证", "keys": ["PHS-1"]}],
+                                }
+                            ],
+                        }
+                    ],
+                    "risks": [],
+                    "next_steps": [],
+                    "omitted": [],
+                    "notes": [],
+                }
             elif "提取本周事实" in prompt:
                 result = {
                     "facts": "18 个用例通过，耗时为 A100 的 1.5 倍；精度问题待修复，需协调资源"

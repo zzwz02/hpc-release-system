@@ -397,6 +397,7 @@ def test_generate_history_edit_conflict_and_export(site, monkeypatch):
     finished = wait(registry, first.json()["id"])
     assert finished["status"] == "completed"
     report_id = finished["report_id"]
+    assert report_id == "2026-W42"
     stream = client.post(f"/api/weekly-report/auto/jobs/{first.json()['id']}/watch", json={})
     assert json.loads(stream.text.splitlines()[-1])["report_id"] == report_id
     report = client.get(f"/api/weekly-report/auto/reports/{report_id}").json()
@@ -633,12 +634,13 @@ def test_legacy_per_run_records_migrate_to_latest_per_week(temp_db, tmp_path):
     legacy.commit()
     legacy.close()
     conn = connect(path)
-    assert [r["id"] for r in repo.list_reports(conn)] == ["latest-tie", "previous-week"]
+    assert [r["id"] for r in repo.list_reports(conn)] == ["2026-W42", "2026-W41"]
     assert repo.get(conn, "latest-tie")["markdown"] == "latest-tie"
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("""INSERT INTO auto_weekly_reports SELECT
-            'duplicate',jira_group,since,until,report_date,created_by,created_at,markdown,notes,evidence_json,llm_json,revision
-            FROM auto_weekly_reports WHERE id='latest-tie'""")
+            'duplicate',jira_group,since,until,report_date,created_by,created_at,markdown,notes,
+            evidence_json,llm_json,revision,legacy_id
+            FROM auto_weekly_reports WHERE id='2026-W42'""")
     conn.rollback()
     conn.close()
 
@@ -1247,9 +1249,12 @@ def test_review_and_extract_normalize_variants_and_retry_invalid_shapes(temp_db,
     monkeypatch.setattr(Reader, "collect", lambda *_a, **_kw: ([issue("PHS-1")], EPICS, []))
     extract_attempts = 0
     review_attempts = 0
+    revision_prompts = []
 
     def ask(system, prompt, **kwargs):
         nonlocal extract_attempts, review_attempts
+        if "独立评审：" in prompt:
+            revision_prompts.append(prompt)
         if prompt.startswith("连接检查"):
             return {"ok": True}
         if "提取本周事实" in prompt:
@@ -1270,7 +1275,9 @@ def test_review_and_extract_normalize_variants_and_retry_invalid_shapes(temp_db,
     )
     assert extract_attempts == 2
     assert review_attempts == 2
-    assert res["evidence"]["reviews"] == ["严重程度：中；单号：PHS-1；建议：保持一致"]
+    assert any("严重程度：中；单号：PHS-1；建议：保持一致" in text for text in revision_prompts)
+    assert "独立评审 1 条" in res["notes"]
+    assert {"reviews", "facts", "member_snapshots"}.isdisjoint(res["evidence"])
 
 
 def test_final_validation_still_saves_annotated_report_when_issues_persist(site, monkeypatch):
@@ -1503,6 +1510,23 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
     assert roster_map["bob"]["has_report"] is False
     assert roster_map["carol"]["has_report"] is False
 
+    conn = connect(settings.db_path)
+    try:
+        overall = repo.get(conn, rep_id)["evidence"]
+        assert {"reviews", "facts", "member_snapshots"}.isdisjoint(overall)
+        assert overall["issues"][0] == {"key": "PHS-1", "summary": "求解器性能"}
+        alice = repo.get_member_report(conn, rep_id, "alice")["evidence"]
+        assert "snapshot" not in alice
+        assert alice["issues"][0]["involvement"] == "active"
+        checkpoint = repo.get_checkpoint(conn, "2026-12-11")
+        state = checkpoint["state"]
+        assert state["member_snapshots"] and state["overall_saved"]
+        assert {"evidence", "facts_by_chunk", "reviews_by_chunk", "draft"}.isdisjoint(state)
+        progress = service.summarize_checkpoint(checkpoint, running=False)["progress"]
+        assert progress["facts_done"] == 2
+    finally:
+        conn.close()
+
     # Retry at 03:02:00 skips overall & alice, only generates bob, and finishes cleanly.
     fail_bob["active"] = False
     personal_calls.clear()
@@ -1510,6 +1534,7 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
     assert job2 is not None and job2["resumed"] is True
     assert wait(registry, job2["id"])["status"] == "completed"
     assert personal_calls == ["bob"]
+    assert "checkpoint_state" not in registry.jobs[job2["id"]]
     assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
 
     # Manual overall regeneration does NOT generate personal reports and preserves existing ones.
@@ -1692,7 +1717,7 @@ def test_personal_report_permissions_edit_and_self_generate(site, monkeypatch):
     )
 
 
-def test_historical_report_exposes_fallback_roster_and_backfills_on_personal_generate(
+def test_historical_report_exposes_fallback_roster_and_preserves_overall_evidence(
     site, monkeypatch
 ):
     client, current, _ = site
@@ -1722,8 +1747,7 @@ def test_historical_report_exposes_fallback_roster_and_backfills_on_personal_gen
     owner_roster = {item["username"]: item for item in detail_owner["member_roster"]}
     assert owner_roster["m00932"]["can_manage"] is False
 
-    # Generating personal report on historical week backfills snapshots & roster without touching
-    # the overall report markdown.
+    # A personal run should leave historical overall evidence and markdown intact.
     current.update({"username": "rm", "role": "RM"})
     shared_issue = issue("PHS-1")
     shared_issue["fields"]["assignee"] = {"name": "m00932", "displayName": "Xiangrong Yi"}
@@ -1782,6 +1806,167 @@ def test_historical_report_exposes_fallback_roster_and_backfills_on_personal_gen
 
     after = client.get("/api/weekly-report/auto/reports/legacy-1").json()
     assert after["markdown"] == "# 历史整体周报"
+    assert after["evidence"] == detail_rm["evidence"]
     after_roster = {item["username"]: item for item in after["member_roster"]}
     assert after_roster["m00932"]["active_count"] == 1
     assert after_roster["m00932"]["has_report"] is True
+
+
+def test_personal_before_overall_reads_fresh_jira_and_rejects_stale_revision(site, monkeypatch):
+    client, current, registry = site
+    current.update(username="alice", role="Owner")
+    api = "/api/weekly-report/auto"
+    endpoint = f"{api}/personal-generate"
+    body = {"group": "pde_hpc", "report_date": OPTS["report_date"], "username": "Alice"}
+    calls = []
+    gate = threading.Event()
+    entered = threading.Event()
+
+    def collect(_reader, opts, progress):
+        calls.append(opts.copy())
+        row = issue()
+        row["fields"]["assignee"] = {"name": "bob"}
+        row["fields"]["comment"]["comments"][0].update(
+            author={"name": "alice"}, body=f"第{len(calls)}次查询"
+        )
+        other = issue("PHS-98765")
+        other["fields"]["assignee"] = {"name": "bob"}
+        return [row, other], EPICS, [{"name": "alice"}]
+
+    def ask(system, prompt, **kwargs):
+        if prompt.startswith("连接检查"):
+            return {"ok": True}
+        assert f"第{len(calls)}次查询" in prompt
+        assert "PHS-98765" not in prompt
+        if len(calls) == 3:
+            entered.set()
+            assert gate.wait(5)
+        return {
+            "summary": f"采集{len(calls)}",
+            "sections": [
+                {
+                    "category": "内部研发",
+                    "projects": [
+                        {
+                            "name": "求解器",
+                            "keys": ["PHS-1"],
+                            "items": [{"text": "验证通过", "keys": ["PHS-1"]}],
+                        }
+                    ],
+                }
+            ],
+        }
+
+    def terminal(response):
+        assert response.status_code == 200
+        job_id = response.json()["id"]
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            job = registry.get_personal_job(job_id, current)
+            if job["status"] != "running":
+                return job
+            time.sleep(0.01)
+        raise AssertionError("personal job did not finish")
+
+    monkeypatch.setattr(Reader, "collect", collect)
+    monkeypatch.setattr(llm, "ask_json", ask)
+    assert client.post(endpoint, json={**body, "username": "bob"}).status_code == 403
+    first = terminal(client.post(endpoint, json=body))
+    assert first["status"] == "completed", first
+    assert first["report_id"] == "2026-W42"
+    week = f"{api}/reports/2026-W42"
+    member = f"{week}/members/alice"
+    (summary,) = client.get(f"{api}/reports").json()["reports"]
+    assert summary["id"] == "2026-W42" and not summary["has_overall"]
+    assert not client.get(week).json()["has_overall"]
+    assert client.get(f"{week}/export").status_code == 404
+    doc = client.get(member).json()
+    assert doc["id"] == "2026-W42-alice" and doc["revision"] == 1
+    assert "snapshot" not in doc["evidence"]
+    assert client.post(endpoint, json=body).status_code == 409
+    assert terminal(client.post(endpoint, json={**body, "revision": 1}))["status"] == "completed"
+    latest = client.get(member).json()
+    assert len(calls) == 2 and "采集2" in latest["markdown"]
+    assert latest["revision"] == 2 and latest["id"] == doc["id"]
+    running = client.post(endpoint, json={**body, "revision": 2})
+    try:
+        assert entered.wait(5)
+        assert client.post(endpoint, json={**body, "revision": 2}).status_code == 409
+        assert client.put(member, json={"revision": 2, "markdown": "手改", "notes": ""}).is_success
+    finally:
+        gate.set()
+    assert terminal(running)["status"] == "failed"
+    assert client.get(member).json()["markdown"] == "手改"
+    conn = connect(settings.db_path)
+    try:
+        assert repo.get(conn, "2026-W42") is None
+        evidence = repo.get_member_report(conn, "2026-W42", "alice")["evidence"]
+        assert "snapshot" not in evidence
+        assert evidence["issues"] == [
+            {"key": "PHS-1", "summary": "求解器性能", "involvement": "active"}
+        ]
+        assert "第2次查询" not in json.dumps(evidence, ensure_ascii=False)
+    finally:
+        conn.close()
+
+
+def test_schedule_after_overall_failure_and_manual_insert_during_generation(site, monkeypatch):
+    client, current, registry = site
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    api = "/api/weekly-report/auto"
+    roster = [{"username": name, "active_keys": ["PHS-1"]} for name in ("alice", "bob", "carol")]
+
+    def overall(_conn, opts, **kwargs):
+        kwargs["on_checkpoint"](
+            {
+                "evidence_ready": True,
+                "member_roster": roster,
+                "member_snapshots": [{"key": "PHS-1"}],
+            }
+        )
+        raise RuntimeError("整体周报失败")
+
+    def personal(_opts, member, _snapshots, **kwargs):
+        name = member["username"]
+        calls.append(name)
+        if name == "bob":
+            raise RuntimeError("Bob 生成失败")
+        if name == "alice":
+            started.set()
+            assert release.wait(5)
+        return {"markdown": "定时内容", "notes": "", "evidence": {}, "llm": {}}
+
+    monkeypatch.setattr(service, "generate", overall)
+    monkeypatch.setattr(service, "generate_personal_report", personal)
+    job = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3))
+    assert job
+    conn = connect(settings.db_path)
+    try:
+        assert started.wait(5)
+        with transaction(conn, immediate=True):
+            service.save_generated_member(
+                conn,
+                job["options"],
+                roster[0],
+                {"markdown": "手工保存", "notes": "备注", "evidence": {}, "llm": {}},
+                current,
+                insert_only=False,
+            )
+    finally:
+        conn.close()
+        release.set()
+    assert wait(registry, job["id"])["status"] == "failed"
+    assert sorted(calls) == ["alice", "bob", "carol"]
+    week = f"{api}/reports/2026-W50"
+    assert client.get(week).json()["has_overall"] is False
+    alice = client.get(f"{week}/members/alice").json()
+    assert alice["markdown"] == "手工保存" and alice["revision"] == 1
+    assert client.get(f"{week}/members/carol").json()["markdown"] == "定时内容"
+    assert client.get(f"{week}/members/bob").status_code == 404
+    calls.clear()
+    retry = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 2))
+    assert retry and retry["resumed"]
+    assert wait(registry, retry["id"])["status"] == "failed"
+    assert calls == ["bob"]

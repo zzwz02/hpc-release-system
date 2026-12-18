@@ -198,19 +198,29 @@ describe("AutoWeeklyReportPane checkpoints & auto window", () => {
     await waitFor(() => expect(screen.queryByTestId("auto-weekly-checkpoints")).not.toBeInTheDocument());
   });
 
-  it("does not query checkpoints/schedule or show controls for Owner", async () => {
+  it("lets Owner generate for the mapped JIRA account without an overall report", async () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { username: "owner1", role: "Owner" },
     } as unknown as ReturnType<typeof useAuth>);
+    const user = userEvent.setup();
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
-      if (path === "/api/weekly-report/auto/defaults") return defaults;
+      if (path === "/api/weekly-report/auto/defaults") return { ...defaults, self_username: "alice" };
       if (path === "/api/weekly-report/auto/reports") return { reports: [] };
       throw new Error(`unexpected GET ${path}`);
     });
-
+    vi.mocked(apiPost).mockResolvedValue({ id: "job-personal", status: "running" });
+    vi.mocked(apiPostNdjson).mockImplementation(async (_path, _body, onItem) => {
+      (onItem as (item: unknown) => void)({ id: "job-personal", status: "failed", message: "没有参与的工单" });
+    });
     renderPane();
-
-    await screen.findByText(/RM 生成后会显示在这里/);
+    expect(await screen.findByLabelText("成员")).toHaveValue("alice");
+    expect(screen.getByLabelText("成员")).toBeDisabled();
+    expect(screen.getByLabelText("周报类型")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "生成个人周报" }));
+    expect(apiPost).toHaveBeenCalledWith("/api/weekly-report/auto/personal-generate", {
+      group: "pde_hpc", report_date: defaults.report_date, username: "alice", revision: 0,
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("没有参与的工单");
     expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/auto/checkpoints");
     expect(apiGet).not.toHaveBeenCalledWith("/api/weekly-report/auto/schedule");
     expect(screen.queryByTestId("auto-weekly-checkpoints")).not.toBeInTheDocument();
@@ -230,7 +240,7 @@ describe("AutoWeeklyReportPane checkpoints & auto window", () => {
       markdown: "# 整体周报",
       notes: "整体说明",
       llm: {},
-      evidence: { warnings: [], issues: [{ key: "PHS-1", summary: "主单" }], skipped: [], reviews: [] },
+      evidence: { warnings: [], issues: [{ key: "PHS-1", summary: "主单" }], skipped: [], validation_warnings: [] },
       member_roster: [
         {
           username: "owner1",

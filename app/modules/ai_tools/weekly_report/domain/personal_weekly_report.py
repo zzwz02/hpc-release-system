@@ -228,6 +228,10 @@ def _classify_snapshot_for_member(
     return involvement, primary, background
 
 
+def involves_member(username: str, snapshot: dict[str, Any]) -> bool:
+    return _classify_snapshot_for_member(normalize_username(username), snapshot)[0] is not None
+
+
 def _author_candidates_from_snapshots(snapshots: list[dict[str, Any]]) -> dict[str, str]:
     """Collect active authors when the JIRA group member list is unavailable."""
     found: dict[str, str] = {}

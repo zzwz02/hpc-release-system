@@ -75,7 +75,7 @@ export function AutoWeeklyReportPane() {
         if (byWeek) return byWeek.id;
       }
       if (reportParam) {
-        const byId = list.find(item => item.id === reportParam);
+        const byId = list.find(item => item.id === reportParam || item.legacy_id === reportParam);
         if (byId) return byId.id;
       }
       return list[0]?.id || "";
@@ -103,16 +103,20 @@ export function AutoWeeklyReportPane() {
         setJobId("");
         void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.jobs(user) });
         void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.checkpoints(user) });
+        if (next.status === "failed" || next.status === "cancelled") {
+          // A scheduled job can still have saved some reports.
+          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.root(user) });
+        }
         if (next.status === "completed") {
           const wk = formatAutoWeek(next.options.report_date).weekKey;
           void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
           void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, next.report_id) });
-          if (wk) void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, wk) });
           if (!useUiStore.getState().autoWeeklyReportDirty) {
             setParams(current => {
               current.set("tab", "auto");
               if (wk) current.set("week", wk);
               current.delete("report");
+              current.delete("member");
               return current;
             });
           }
@@ -126,6 +130,72 @@ export function AutoWeeklyReportPane() {
     });
     return () => controller.abort();
   }, [jobId, canRun, retry, client, viewer, setParams, user]);
+
+  const [personalBusy, setPersonalBusy] = useState(false);
+  const [personalJobId, setPersonalJobId] = useState("");
+  const [personalJob, setPersonalJob] = useState<AutoPersonalJob | null>(null);
+  const [personalRetry, setPersonalRetry] = useState(0);
+  const [personalMode, setPersonalMode] = useState(!canRun);
+  const [memberInput, setMemberInput] = useState("");
+  const personalRunning = Boolean(personalJobId);
+  const ownUsername = defaults.data?.self_username || user?.username || "";
+  const targetMember = (canRun ? memberInput : ownUsername).trim().toLowerCase();
+
+  useEffect(() => {
+    if (!personalJobId) return;
+    const controller = new AbortController();
+    let terminal = false;
+    void watchAutoPersonalJob(personalJobId, next => {
+      if (!alive.current || controller.signal.aborted) return;
+      setPersonalJob(next);
+      if (next.status !== "running") {
+        terminal = true;
+        setPersonalJobId("");
+        if (next.status === "completed") {
+          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, next.report_id) });
+          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
+          if (!useUiStore.getState().autoWeeklyReportDirty) {
+            setParams({ tab: "auto", week: next.report_id, member: next.member_username });
+          }
+          toast.success("个人周报已生成");
+        }
+      }
+    }, controller.signal).then(() => {
+      if (!terminal && !controller.signal.aborted) setError("个人周报进度连接已断开，请刷新查看最新结果。");
+    }).catch(err => {
+      if (!controller.signal.aborted && alive.current) setError(errorMessage(err));
+    });
+    return () => controller.abort();
+  }, [personalJobId, client, user, setParams, personalRetry]);
+
+  async function stopPersonal() {
+    if (!personalJobId) return;
+    try { setPersonalJob(await cancelAutoPersonalJob(personalJobId)); }
+    catch (err) { if (alive.current) setError(errorMessage(err)); }
+  }
+
+  async function startPersonalGenerate(input: AutoGenerateInput, username: string, revision?: number) {
+    if (!username || dirty) return;
+    setPersonalBusy(true);
+    setError("");
+    try {
+      if (revision === undefined) {
+        const week = reports.data?.find(item => item.report_date === input.report_date);
+        const target = week && (week.id === report.data?.id ? report.data : await autoReport(week.id));
+        revision = target?.member_reports?.find(item => item.member_username === username)?.revision ?? 0;
+      }
+      if (!alive.current || useUiStore.getState().autoWeeklyReportDirty) return;
+      if (revision && !(await confirmDialog({
+        body: `重新生成 ${input.report_date} 的 ${username} 个人周报会覆盖已保存的手工修改，确认继续？`,
+        confirmText: "重新生成个人周报", danger: true,
+      }))) return;
+      const next = await generateAutoMemberReport({ ...input, username, revision });
+      if (!alive.current) return;
+      setPersonalJob(next);
+      setPersonalJobId(next.id);
+    } catch (err) { if (alive.current) setError(errorMessage(err)); }
+    finally { if (alive.current) setPersonalBusy(false); }
+  }
 
   const resumableCheckpoints = (checkpoints.data ?? []).filter(item => !item.running);
 
@@ -177,6 +247,9 @@ export function AutoWeeklyReportPane() {
   async function generate() {
     const target = options ?? defaults.data;
     if (!target) return;
+    if (personalMode) {
+      return startPersonalGenerate({ group: target.group, report_date: target.report_date }, targetMember);
+    }
     if (resumableCheckpoints.some(item => item.report_date === target.report_date)) {
       const ok = await confirmDialog({
         body: `${target.report_date} 存在未完成进度，重新生成会清除旧进度并从头开始；如需接着跑请点击下方「继续生成」。`,
@@ -232,7 +305,7 @@ export function AutoWeeklyReportPane() {
     useUiStore.getState().setAutoWeeklyReportDirty(false);
     setRefreshKey(value => value + 1);
     await Promise.all([
-      reports.refetch(),
+      defaults.refetch(), reports.refetch(),
       ...(selected ? [report.refetch()] : []),
       ...(canRun ? [jobs.refetch(), checkpoints.refetch(), schedule.refetch()] : []),
     ]);
@@ -246,6 +319,7 @@ export function AutoWeeklyReportPane() {
     : form.report_date === defaults.data?.report_date && defaults.data.since && defaults.data.until
       ? { since: defaults.data.since, until: defaults.data.until }
       : previewWindowForReportDate(form.report_date);
+  const generating = personalMode ? personalBusy || personalRunning : busy || running;
   const jobTone = job?.status === "completed" ? "is-completed" : job?.status === "running" ? "is-running" : "is-failed";
   return (
     <div className="weekly-report-pane" data-testid="auto-weekly-report">
@@ -254,11 +328,31 @@ export function AutoWeeklyReportPane() {
         subtitle="按 JIRA 更新生成本周要点、客户项目与 Epic 分类周报（北京时间）。"
         actions={<button type="button" className="btn" onClick={() => void refresh()}>刷新</button>}
       />
-      {canRun && form && (
+      {form && (
         <div className="panel panel-body auto-weekly-form">
           <label className="weekly-report-field">
+            <span>周报类型</span>
+            <select className="input" value={personalMode ? "personal" : "overall"}
+              onChange={e => setPersonalMode(e.target.value === "personal")} disabled={!canRun}>
+              {canRun && <option value="overall">整体周报</option>}
+              <option value="personal">个人周报</option>
+            </select>
+          </label>
+          {personalMode && (
+            <label className="weekly-report-field">
+              <span>成员</span>
+              <input className="input" aria-label="成员" list="auto-weekly-members"
+                placeholder="选择或输入 JIRA 账号" disabled={!canRun}
+                value={canRun ? memberInput : ownUsername} onChange={e => setMemberInput(e.target.value)} />
+              <datalist id="auto-weekly-members">
+                {defaults.data?.members?.map(item =>
+                  <option key={item.username} value={item.username}>{item.display_name}</option>)}
+              </datalist>
+            </label>
+          )}
+          <label className="weekly-report-field">
             <span>JIRA 组</span>
-            <input className="input" aria-label="JIRA 组" value={form.group} onChange={e => set("group", e.target.value)} disabled={running} />
+            <input className="input" aria-label="JIRA 组" value={form.group} onChange={e => set("group", e.target.value)} disabled={!personalMode && running} />
           </label>
           <div className="weekly-report-field">
             <span>周报日期（周五）</span>
@@ -270,11 +364,11 @@ export function AutoWeeklyReportPane() {
               {windowPreview?.error ? <span className="muted">{windowPreview.error}</span> : windowPreview ? `${windowPreview.since} ～ ${windowPreview.until}` : "—"}
             </div>
           </div>
-          <button type="button" className="btn primary" disabled={busy || running || dirty || Boolean(windowPreview?.error)} onClick={() => void generate()}>
-            {busy ? "提交中…" : "生成周报"}
+          <button type="button" className="btn primary" disabled={dirty || generating || Boolean(windowPreview?.error) || (personalMode && !targetMember)} onClick={() => void generate()}>
+            {(personalMode ? personalBusy : busy) ? "提交中…" : personalMode ? "生成个人周报" : "生成周报"}
           </button>
           <div className="auto-weekly-form-footer">
-            <p className="hint">统计窗口为上周日 00:00 至本周日 03:00（未到截止当前）；每周一份，成功后覆盖本周报告，失败或中止保留进度且不影响已有周报。</p>
+            <p className="hint">统计范围为上周日 00:00 至本周日 03:00，未到截止时间时统计到当前。{personalMode ? "每次生成都会重新查询 JIRA，定时任务会跳过已保存的个人周报。" : "手动生成只更新整体周报，保留已有个人周报。"}</p>
             {schedule.data && (
               <p className="hint auto-weekly-schedule-line">
                 定时生成：<span className={`pill ${schedule.data.enabled ? "ok" : "neutral"}`}>{schedule.data.enabled ? "已启用" : "已停用"}</span>
@@ -291,6 +385,25 @@ export function AutoWeeklyReportPane() {
         <Notice tone="error">
           {error || errorMessage(defaults.error || reports.error || jobs.error || checkpoints.error || schedule.error)}
         </Notice>
+      )}
+      {personalJob && (
+        <div
+          className={`panel panel-body auto-weekly-job-card ${personalJob.status === "completed" ? "is-completed" : personalJob.status === "running" ? "is-running" : "is-failed"}`}
+          role="status"
+        >
+          <div className="auto-weekly-job-info">
+            <strong>{personalJob.message}</strong>
+            <p className="hint">{personalJob.user} · {personalJob.report_id} · {personalJob.member_username} · {formatLlmProgress(personalJob.elapsed_seconds, personalJob.llm)}</p>
+          </div>
+          {personalRunning && (
+            <div className="auto-weekly-job-actions">
+              <button type="button" className="btn sm danger" disabled={personalJob.stopping} onClick={() => void stopPersonal()}>
+                {personalJob.stopping ? "正在中止…" : "中止生成"}
+              </button>
+              {error && <button type="button" className="btn sm" onClick={() => { setError(""); setPersonalRetry(n => n + 1); }}>重新连接进度</button>}
+            </div>
+          )}
+        </div>
       )}
       {job && (
         <div className={`panel panel-body auto-weekly-job-card ${jobTone}`} role="status">
@@ -343,7 +456,7 @@ export function AutoWeeklyReportPane() {
             {reports.data?.map(item => (
               <button key={item.id} className={`weekly-report-week weekly-report-week--stacked${item.id === selected ? " active" : ""}`} onClick={() => void select(item)}>
                 <span>{autoWeekLabel(item)}</span>
-                <small className="muted">{item.jira_group} · {item.created_by} · {item.created_at}</small>
+                <small className="muted">{item.has_overall === false ? "仅个人周报 · " : ""}{item.jira_group} · {item.created_by} · {item.created_at}</small>
               </button>
             ))}
           </div>
@@ -351,7 +464,7 @@ export function AutoWeeklyReportPane() {
             <EmptyState
               compact
               title="还没有自动周报"
-              description={canRun ? "选择时间范围后生成。" : "RM 生成后会显示在这里。"}
+              description="选择周五日期即可生成周报。"
             />
           )}
         </aside>
@@ -363,6 +476,9 @@ export function AutoWeeklyReportPane() {
               canRun={canRun}
               selectedMember={selectedMember}
               overallRunning={running || busy}
+              personalRunning={personalRunning}
+              personalBusy={personalBusy}
+              onGenerateMember={startPersonalGenerate}
               onSelectMember={selectMember}
               onRegenerateOverall={regenerateOverall}
               onSaved={next => {
@@ -372,6 +488,7 @@ export function AutoWeeklyReportPane() {
               onMemberSaved={(username, next) => {
                 client.setQueryData(queryKeys.autoWeeklyReport.memberReport(user, selected, username), next);
                 void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, selected) });
+                void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.reports(user) });
               }}
             /> : (
               <div className="panel">
@@ -405,7 +522,7 @@ function ReportView({
   report,
   canRun,
   selectedMember,
-  overallRunning,
+  overallRunning, personalRunning, personalBusy, onGenerateMember,
   onSelectMember,
   onRegenerateOverall,
   onSaved,
@@ -415,17 +532,19 @@ function ReportView({
   canRun: boolean;
   selectedMember: string;
   overallRunning: boolean;
+  personalRunning: boolean;
+  personalBusy: boolean;
+  onGenerateMember: (input: AutoGenerateInput, username: string, revision: number) => Promise<void>;
   onSelectMember: (username: string) => Promise<void>;
   onRegenerateOverall: (report: AutoReport) => Promise<void>;
   onSaved: (next: AutoReport) => void;
   onMemberSaved: (username: string, next: AutoMemberReport) => void;
 }) {
   const { user } = useAuth();
-  const client = useQueryClient();
   const roster = report.member_roster ?? [];
-  const activeMember = selectedMember
-    ? roster.find(item => item.username === selectedMember) ?? null
-    : null;
+  const hasOverall = report.has_overall !== false;
+  const activeMember = roster.find(item => item.username === selectedMember)
+    ?? (hasOverall ? null : roster.find(item => item.is_self) ?? roster[0]);
   const viewingPersonal = Boolean(activeMember);
   const memberQuery = useQuery({
     queryKey: queryKeys.autoWeeklyReport.memberReport(user, report.id, activeMember?.username ?? ""),
@@ -436,42 +555,12 @@ function ReportView({
   const [draft, setDraft] = useState<ReportDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [personalBusy, setPersonalBusy] = useState(false);
-  const [personalJobId, setPersonalJobId] = useState("");
-  const [personalJob, setPersonalJob] = useState<AutoPersonalJob | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     setDraft(null);
     setError("");
-    setPersonalJob(null);
-    setPersonalJobId("");
   }, [activeMember?.username]);
-  useEffect(() => {
-    if (!personalJobId) return;
-    const controller = new AbortController();
-    let terminal = false;
-    void watchAutoPersonalJob(personalJobId, next => {
-      if (!alive.current || controller.signal.aborted) return;
-      setPersonalJob(next);
-      if (next.status !== "running") {
-        terminal = true;
-        setPersonalJobId("");
-        if (next.status === "completed") {
-          void client.invalidateQueries({ queryKey: queryKeys.autoWeeklyReport.report(user, report.id) });
-          void client.invalidateQueries({
-            queryKey: queryKeys.autoWeeklyReport.memberReport(user, report.id, next.member_username),
-          });
-          toast.success("个人周报已生成");
-        }
-      }
-    }, controller.signal).then(() => {
-      if (!terminal && !controller.signal.aborted) setError("个人周报进度连接已断开，请刷新查看最新结果。");
-    }).catch(err => {
-      if (!controller.signal.aborted && alive.current) setError(errorMessage(err));
-    });
-    return () => controller.abort();
-  }, [personalJobId, client, report.id, user]);
 
   const currentDoc = viewingPersonal ? memberQuery.data : report;
   const dirty = Boolean(
@@ -481,7 +570,6 @@ function ReportView({
   useEffect(() => { setDirty(dirty); return () => setDirty(false); }, [dirty, setDirty]);
   useBeforeUnloadGuard(dirty);
 
-  const personalRunning = Boolean(personalJobId);
   const canEditCurrent = viewingPersonal
     ? Boolean(activeMember?.can_manage && memberQuery.data)
     : canRun;
@@ -510,23 +598,6 @@ function ReportView({
     if (dirty && !(await confirmDialog({ body: "确认放弃未保存的周报修改？", confirmText: "放弃修改", danger: true }))) return;
     setDraft(null); setError("");
   }
-  async function startPersonalGenerate() {
-    if (!activeMember) return;
-    setPersonalBusy(true); setError("");
-    try {
-      const next = await generateAutoMemberReport(report.id, activeMember.username);
-      if (!alive.current) return;
-      setPersonalJob(next);
-      setPersonalJobId(next.id);
-    } catch (err) { if (alive.current) setError(errorMessage(err)); }
-    finally { if (alive.current) setPersonalBusy(false); }
-  }
-  async function stopPersonal() {
-    if (!personalJobId) return;
-    try { setPersonalJob(await cancelAutoPersonalJob(personalJobId)); }
-    catch (err) { if (alive.current) setError(errorMessage(err)); }
-  }
-
   const weekLabel = autoWeekLabel(report);
   const headerTitle = activeMember
     ? `${weekLabel} · ${activeMember.display_name} 个人周报`
@@ -545,7 +616,7 @@ function ReportView({
           disabled={personalRunning || saving}
           onChange={e => void onSelectMember(e.target.value)}
         >
-          <option value="">整体周报</option>
+          {hasOverall && <option value="">整体周报</option>}
           {roster.map(item => (
             <option key={item.username} value={item.username}>{formatRosterLabel(item)}</option>
           ))}
@@ -562,8 +633,11 @@ function ReportView({
           <button
             type="button"
             className="btn sm primary"
-            disabled={personalBusy || personalRunning || dirty}
-            onClick={() => void startPersonalGenerate()}
+            disabled={personalBusy || personalRunning || dirty || (activeMember.has_report && !memberQuery.data)}
+            onClick={() => void onGenerateMember(
+              { group: memberQuery.data?.jira_group ?? report.jira_group, report_date: report.report_date },
+              activeMember.username, memberQuery.data?.revision ?? 0,
+            )}
           >
             {personalBusy ? "提交中…" : activeMember.has_report ? "重新生成个人周报" : "生成个人周报"}
           </button>
@@ -607,24 +681,6 @@ function ReportView({
       </div>
     </div>
     <div className="panel-body">
-      {viewingPersonal && personalJob && (
-        <div
-          className={`panel panel-body auto-weekly-job-card ${personalJob.status === "completed" ? "is-completed" : personalJob.status === "running" ? "is-running" : "is-failed"}`}
-          role="status"
-        >
-          <div className="auto-weekly-job-info">
-            <strong>{personalJob.message}</strong>
-            <p className="hint">{personalJob.user} · {activeMember?.display_name} · {formatLlmProgress(personalJob.elapsed_seconds, personalJob.llm)}</p>
-          </div>
-          {personalRunning && (
-            <div className="auto-weekly-job-actions">
-              <button type="button" className="btn sm danger" disabled={personalJob.stopping} onClick={() => void stopPersonal()}>
-                {personalJob.stopping ? "正在中止…" : "中止生成"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
       {error && <Notice tone="error">{error}</Notice>}
       {viewingPersonal && !activeMember?.has_report ? (
         <EmptyState

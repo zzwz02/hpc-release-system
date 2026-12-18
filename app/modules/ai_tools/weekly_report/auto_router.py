@@ -27,6 +27,11 @@ class GenerateBody(BaseModel):
     report_date: str = Field(max_length=10)
 
 
+class PersonalGenerateBody(GenerateBody):
+    username: str = Field(min_length=1, max_length=255)
+    revision: int = Field(default=0, ge=0)
+
+
 class ScheduleBody(BaseModel):
     enabled: bool
     jira_group: str = Field(max_length=100)
@@ -50,10 +55,10 @@ def _registry(ctx: AppContext) -> AutoWeeklyReportRegistry:
 
 @router.get("/defaults")
 def defaults(
-    _user: dict = Depends(require_view),
+    user: dict = Depends(require_view),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    return service.get_defaults(conn)
+    return service.generation_defaults(conn, user)
 
 
 @router.get("/schedule")
@@ -247,6 +252,23 @@ def generate_member(
     return _registry(ctx).start_personal_job(report_id, username, user, ctx.settings.db_path)
 
 
+@router.post("/personal-generate")
+def generate_personal(
+    body: PersonalGenerateBody,
+    user: dict = Depends(require_view),
+    ctx: AppContext = Depends(get_app_context),
+) -> dict:
+    opts = rules.options(group=body.group, report_date=body.report_date)
+    return _registry(ctx).start_personal_job(
+        rules.week_info(body.report_date)["week_key"],
+        body.username,
+        user,
+        ctx.settings.db_path,
+        options=opts,
+        revision=body.revision,
+    )
+
+
 @router.get("/personal-jobs/{job_id}")
 def personal_job_status(
     job_id: str,
@@ -313,7 +335,7 @@ def export(
     _user: dict = Depends(require_view),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
-    report = service.get_report_or_404(conn, report_id)
+    report = service.get_overall_or_404(conn, report_id)
     content = report["markdown"] + "\n---\n\n# 交付说明\n\n" + report["notes"]
     filename = f"周报_{report['report_date']}_简洁版.md"
     return Response(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -53,11 +54,13 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
                 (2, "platform_llm_settings"),
                 (3, "auto_weekly_report_state"),
                 (4, "auto_weekly_report_members"),
+                (5, "auto_weekly_report_week_ids"),
             ]
             assert applied[0]["checksum"] == reg.MAIN_MIGRATIONS[0].checksum
             assert applied[1]["checksum"] == reg.MAIN_MIGRATIONS[1].checksum
             assert applied[2]["checksum"] == reg.MAIN_MIGRATIONS[2].checksum
             assert applied[3]["checksum"] == reg.MAIN_MIGRATIONS[3].checksum
+            assert applied[4]["checksum"] == reg.MAIN_MIGRATIONS[4].checksum
         finally:
             conn.close()
 
@@ -116,7 +119,7 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4]
+            assert versions == [1, 2, 3, 4, 5]
             assert "llm_settings" in tables
             assert "auto_weekly_report_checkpoints" in tables
             assert "auto_weekly_report_schedule" in tables
@@ -540,7 +543,7 @@ def test_interrupted_mid_baseline_still_runs_case_b(tmp_path: Path) -> None:
                 for r in migrated.execute(
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
-            ] == [1, 2, 3, 4]
+            ] == [1, 2, 3, 4, 5]
         finally:
             migrated.close()
     finally:
@@ -588,7 +591,7 @@ def test_main_db_upgrades_v1_to_v2_llm_settings(tmp_path: Path) -> None:
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4]
+            assert versions == [1, 2, 3, 4, 5]
         finally:
             upgraded.close()
     finally:
@@ -636,7 +639,7 @@ def test_main_db_upgrades_v2_to_v3_auto_weekly_report_state(tmp_path: Path) -> N
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4]
+            assert versions == [1, 2, 3, 4, 5]
         finally:
             upgraded.close()
     finally:
@@ -681,8 +684,149 @@ def test_main_db_upgrades_v3_to_v4_auto_weekly_report_members(tmp_path: Path) ->
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4]
+            assert versions == [1, 2, 3, 4, 5]
         finally:
             upgraded.close()
     finally:
         reg.reset_init_state()
+
+
+def test_weekly_v5_preserves_edited_personal_reports_and_old_id(tmp_path: Path) -> None:
+    path = tmp_path / "weekly_v4.db"
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        run_migrations(
+            conn,
+            "main",
+            reg.MAIN_MIGRATIONS[:4],
+            has_existing_tables=default_has_existing_tables,
+            verify_tables=("users", "apps", "releases", "entries", "audit"),
+        )
+        conn.execute("""INSERT INTO auto_weekly_reports
+            (id,jira_group,since,until,report_date,created_by,created_at,markdown,notes,revision)
+            VALUES ('legacy','team','start','end','2027-01-01','rm','ts','overall','notes',2)""")
+        conn.execute("""INSERT INTO auto_weekly_report_members
+            (id,report_id,report_date,jira_group,member_username,member_display_name,
+             since,until,markdown,notes,created_by,created_at,updated_by,updated_at,revision)
+            VALUES ('random','legacy','2027-01-01','team','alice','Alice',
+                    'start','end','edited','notes','rm','ts','alice','ts2',7)""")
+        conn.commit()
+        run_migrations(
+            conn,
+            "main",
+            reg.MAIN_MIGRATIONS,
+            has_existing_tables=default_has_existing_tables,
+            verify_tables=("users", "apps", "releases", "entries", "audit"),
+        )
+        overall = conn.execute(
+            "SELECT id,legacy_id,markdown,revision FROM auto_weekly_reports"
+        ).fetchone()
+        assert tuple(overall) == ("2026-W53", "legacy", "overall", 2)
+        personal = conn.execute(
+            "SELECT id,report_id,markdown,notes,updated_by,revision FROM auto_weekly_report_members"
+        ).fetchone()
+        assert tuple(personal) == ("2026-W53-alice", "2026-W53", "edited", "notes", "alice", 7)
+    finally:
+        conn.close()
+
+
+def test_weekly_v5_compacts_reports_but_retains_resumable_work(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "weekly_v4.db")
+    conn.row_factory = sqlite3.Row
+
+    def migrate(version: int) -> None:
+        run_migrations(
+            conn,
+            "main",
+            reg.MAIN_MIGRATIONS[:version],
+            has_existing_tables=default_has_existing_tables,
+            verify_tables=("users", "apps", "releases", "entries", "audit"),
+        )
+
+    try:
+        migrate(4)
+        source = {"key": "PHS-1", "summary": "标题"}
+        snapshot = [{**source, "comments": [{"body": "原始评论"}], "attachments": ["附件内容"]}]
+        evidence = {
+            "issues": [{**source, "description": "详细描述"}],
+            "member_snapshots": snapshot,
+            "facts": ["中间事实"],
+            "reviews": ["评审意见"],
+            "member_roster": [{"username": "alice", "active_keys": ["PHS-1"]}],
+        }
+        personal = {
+            "issues": [{**source, "involvement": "active"}],
+            "snapshot": snapshot,
+            "validation_warnings": ["待核对"],
+        }
+        conn.execute(
+            """INSERT INTO auto_weekly_reports
+            (id,jira_group,since,until,report_date,created_by,created_at,markdown,notes,
+             evidence_json,llm_json,revision)
+            VALUES ('old','team','start','end','2026-12-18','rm','ts','整体','说明',
+                    ?,'{"calls":3}',5)""",
+            (json.dumps(evidence),),
+        )
+        conn.execute(
+            """INSERT INTO auto_weekly_report_members
+            (id,report_id,report_date,jira_group,member_username,member_display_name,
+             since,until,markdown,notes,created_by,created_at,updated_by,updated_at,revision,
+             evidence_json,llm_json)
+            VALUES ('old-alice','old','2026-12-18','team','alice','Alice',
+                    'start','end','手改','备注','rm','ts','alice','ts2',7,?,'{"calls":1}')""",
+            (json.dumps(personal),),
+        )
+        for friday, state in [
+            ("2026-12-18", {"overall_saved": True, "report_id": "old", "evidence_ready": True}),
+            ("2026-12-11", {"evidence": snapshot, "facts_by_chunk": {"PHS-1": "已完成"}}),
+        ]:
+            conn.execute(
+                """INSERT INTO auto_weekly_report_checkpoints
+                (report_date,jira_group,since,until,status,created_by,updated_by,
+                 created_at,updated_at,state_json)
+                VALUES (?,'team','start','end','failed','rm','rm','ts','ts2',?)""",
+                (friday, json.dumps(state)),
+            )
+        conn.commit()
+        migrate(5)
+        assert conn.execute("SELECT MAX(version) FROM _schema_migrations").fetchone()[0] == 5
+        overall = conn.execute("SELECT * FROM auto_weekly_reports").fetchone()
+        assert json.loads(overall["evidence_json"]) == {
+            "issues": [source],
+            "member_roster": evidence["member_roster"],
+        }
+        assert (
+            overall["markdown"],
+            overall["notes"],
+            overall["revision"],
+            overall["legacy_id"],
+        ) == (
+            "整体",
+            "说明",
+            5,
+            "old",
+        )
+        assert json.loads(overall["llm_json"]) == {"calls": 3}
+        member = conn.execute("SELECT * FROM auto_weekly_report_members").fetchone()
+        assert json.loads(member["evidence_json"]) == {
+            "issues": personal["issues"],
+            "validation_warnings": ["待核对"],
+        }
+        assert (member["markdown"], member["notes"], member["revision"], member["updated_by"]) == (
+            "手改",
+            "备注",
+            7,
+            "alice",
+        )
+        assert json.loads(member["llm_json"]) == {"calls": 1}
+        states = dict(
+            conn.execute("SELECT report_date, state_json FROM auto_weekly_report_checkpoints")
+        )
+        assert json.loads(states["2026-12-18"])["member_snapshots"] == snapshot
+        assert json.loads(states["2026-12-11"]) == {
+            "evidence": snapshot,
+            "facts_by_chunk": {"PHS-1": "已完成"},
+        }
+    finally:
+        conn.close()

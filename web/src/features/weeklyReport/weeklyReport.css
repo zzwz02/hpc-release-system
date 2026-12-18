@@ -275,7 +275,7 @@
   flex: 1;
 }
 .auto-weekly-form .input { width: 100%; min-width: 0; }
-.auto-weekly-window { flex: 1.6; min-width: 240px; }
+.auto-weekly-form > .auto-weekly-window:not(.auto-weekly-form-footer) { flex: 2 1 300px; }
 .auto-weekly-window-value {
   display: flex;
   align-items: center;

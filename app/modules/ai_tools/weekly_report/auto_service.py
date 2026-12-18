@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import secrets
 import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -155,7 +154,11 @@ def _attach_week_fields(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_reports(conn: sqlite3.Connection) -> list[dict]:
-    return [_attach_week_fields(row) for row in repo.list_reports(conn)]
+    rows = repo.list_reports(conn)
+    for row in rows:
+        row["has_overall"] = bool(row["has_overall"])
+        _attach_week_fields(row)
+    return rows
 
 
 def is_self_member(user: dict[str, Any], member_username: str) -> bool:
@@ -227,33 +230,78 @@ def _fallback_member_roster(
     return roster
 
 
-def _get_report_raw_or_404(conn: sqlite3.Connection, report_id: str) -> dict[str, Any]:
+def generation_defaults(conn: sqlite3.Connection, user: dict[str, Any]) -> dict[str, Any]:
+    own = personal_rules.normalize_username(jira_username_for_user(user))
+    members = []
+    if has_capability(str(user["role"]), "weekly-report.run"):
+        members = [
+            {"username": item["username"], "display_name": item["display_name"]}
+            for item in _fallback_member_roster(conn, user=user)
+        ]
+    return {**get_defaults(conn), "self_username": own, "members": members}
+
+
+def _overall(conn: sqlite3.Connection, report_id: str) -> dict[str, Any] | None:
     report = repo.get(conn, report_id)
     if report is None:
         friday = rules.report_date_for_week_key(report_id)
         if friday is not None:
             report = repo.get_by_report_date(conn, friday)
+    if report is not None:
+        report["jira_browse_url"] = jira.browse_url()
+        _attach_week_fields(report)
+    return report
+
+
+def get_overall_or_404(conn: sqlite3.Connection, report_id: str) -> dict[str, Any]:
+    report = _overall(conn, report_id)
     if report is None:
-        raise ApiError(404, "自动周报不存在")
-    report["jira_browse_url"] = jira.browse_url()
-    return _attach_week_fields(report)
+        raise ApiError(404, "整体周报不存在")
+    return report
 
 
 def get_report_or_404(
     conn: sqlite3.Connection, report_id: str, *, user: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    report = _get_report_raw_or_404(conn, report_id)
-    resolved_id = str(report["id"])
+    report = _overall(conn, report_id)
+    week = report["week_key"] if report else report_id
+    member_reports = [_attach_week_fields(item) for item in repo.list_member_reports(conn, week)]
+    if report is not None:
+        report["has_overall"] = True
+    else:
+        if not member_reports:
+            raise ApiError(404, "自动周报不存在")
+        # Week view only. Never create an empty overall report or use it as a prior week.
+        latest = max(member_reports, key=lambda item: item["updated_at"])
+        report = {
+            "id": week,
+            "has_overall": False,
+            "revision": 0,
+            "markdown": "",
+            "notes": "",
+            "llm": {},
+            "jira_browse_url": jira.browse_url(),
+            **{
+                key: latest[key]
+                for key in (
+                    "report_date",
+                    "week_key",
+                    "week_label",
+                    "jira_group",
+                    "since",
+                    "until",
+                    "created_by",
+                    "created_at",
+                )
+            },
+        }
     raw_evidence = dict(report.get("evidence") or {})
     roster_raw = list(raw_evidence.get("member_roster") or [])
-    if not roster_raw:
+    if not roster_raw and report["has_overall"]:
         roster_raw = _fallback_member_roster(conn, user=user)
     raw_evidence.pop("member_snapshots", None)
     report["evidence"] = raw_evidence
 
-    member_reports = [
-        _attach_week_fields(item) for item in repo.list_member_reports(conn, resolved_id)
-    ]
     saved_by_user = {
         personal_rules.normalize_username(item["member_username"]): item for item in member_reports
     }
@@ -271,8 +319,12 @@ def get_report_or_404(
                 "display_name": str(
                     (saved or {}).get("member_display_name") or entry.get("display_name") or norm
                 ),
-                "active_count": len(entry.get("active_keys") or []),
-                "assigned_only_count": len(entry.get("assigned_only_keys") or []),
+                "active_count": saved["active_count"]
+                if saved
+                else len(entry.get("active_keys") or []),
+                "assigned_only_count": saved["assigned_only_count"]
+                if saved
+                else len(entry.get("assigned_only_keys") or []),
                 "has_report": saved is not None,
                 "updated_at": str(
                     (saved or {}).get("updated_at") or (saved or {}).get("created_at") or ""
@@ -288,8 +340,8 @@ def get_report_or_404(
             {
                 "username": norm,
                 "display_name": str(saved.get("member_display_name") or norm),
-                "active_count": 0,
-                "assigned_only_count": 0,
+                "active_count": saved["active_count"],
+                "assigned_only_count": saved["assigned_only_count"],
                 "has_report": True,
                 "updated_at": str(saved.get("updated_at") or saved.get("created_at") or ""),
                 "can_manage": can_manage_personal_report(user, norm) if user else False,
@@ -308,12 +360,12 @@ def get_member_report_or_404(
     *,
     user: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    overall = _get_report_raw_or_404(conn, report_id)
-    resolved_id = str(overall["id"])
+    resolved_id = repo.resolve_week(conn, report_id)
     norm = personal_rules.normalize_username(member_username)
     member_report = repo.get_member_report(conn, resolved_id, norm)
     if member_report is None:
         raise ApiError(404, "该成员的个人周报尚未生成")
+    member_report["evidence"].pop("snapshot", None)
     member_report["jira_browse_url"] = jira.browse_url()
     member_report["can_manage"] = can_manage_personal_report(user, norm) if user else False
     member_report["is_self"] = is_self_member(user, norm) if user else False
@@ -373,7 +425,7 @@ def edit_report(
     if not markdown.strip():
         raise ValueError("周报正文不能为空")
     with transaction(conn, immediate=True):
-        existing = get_report_or_404(conn, report_id)
+        existing = get_overall_or_404(conn, report_id)
         resolved_id = str(existing["id"])
         if not repo.update(conn, resolved_id, rules.mask(markdown), rules.mask(notes), revision):
             raise ApiError(409, "周报已被其他人修改，请保留草稿并刷新后重试")
@@ -386,24 +438,37 @@ def edit_report(
             event="auto_weekly_report_edit",
             detail={"id": resolved_id, "revision": revision + 1},
         )
-    return get_report_or_404(conn, resolved_id)
+    return get_report_or_404(conn, resolved_id, user=user)
 
 
 def _chunk_id(entry: dict[str, Any]) -> str:
     return f"{entry['key']}#{entry['part']}"
 
 
-def summarize_checkpoint(row: dict[str, Any], *, running: bool) -> dict[str, Any]:
-    """Build a compact API summary for a saved checkpoint without returning bulky evidence."""
-    state = row.get("state") or {}
+def checkpoint_progress(state: dict[str, Any]) -> dict[str, Any]:
+    """Preserve the overall counters when only the personal phase needs resuming."""
+    if state.get("overall_saved") and isinstance(state.get("overall_progress"), dict):
+        return dict(state["overall_progress"])
     evidence = state.get("evidence") or []
     facts_done = len(state.get("facts_by_chunk") or {})
     reviews_done = len(state.get("reviews_by_chunk") or {})
     draft_ready = bool(state.get("draft_ready"))
+    return {
+        "evidence_ready": bool(state.get("evidence_ready")),
+        "total_chunks": len(evidence),
+        "facts_done": facts_done,
+        "draft_ready": draft_ready,
+        "draft_generated": draft_ready or state.get("draft_raw") is not None,
+        "reviews_done": reviews_done,
+        "revision_generated": state.get("revised_draft_raw") is not None,
+    }
+
+
+def summarize_checkpoint(row: dict[str, Any], *, running: bool) -> dict[str, Any]:
+    """Build a compact API summary for a saved checkpoint without returning bulky evidence."""
+    state = row.get("state") or {}
     status = (
-        "running"
-        if running
-        else ("interrupted" if row["status"] == "running" else row["status"])
+        "running" if running else ("interrupted" if row["status"] == "running" else row["status"])
     )
     week = rules.week_info(str(row["report_date"]))
     return {
@@ -426,15 +491,7 @@ def summarize_checkpoint(row: dict[str, Any], *, running: bool) -> dict[str, Any
         "updated_at": row.get("updated_at", ""),
         "elapsed_seconds": int(row.get("elapsed_seconds") or 0),
         "llm": row.get("llm") or {},
-        "progress": {
-            "evidence_ready": bool(state.get("evidence_ready")),
-            "total_chunks": len(evidence),
-            "facts_done": facts_done,
-            "draft_ready": draft_ready,
-            "draft_generated": draft_ready or state.get("draft_raw") is not None,
-            "reviews_done": reviews_done,
-            "revision_generated": state.get("revised_draft_raw") is not None,
-        },
+        "progress": checkpoint_progress(state),
     }
 
 
@@ -610,6 +667,7 @@ def _collect_evidence_bundle(
     cancel: llm.CancelToken,
     meter: llm.LlmMeter,
     progress: Any,
+    member_username: str | None = None,
 ) -> dict[str, Any]:
     def check() -> None:
         if cancel.cancelled:
@@ -637,10 +695,20 @@ def _collect_evidence_bundle(
         stage = f"整理工单与附件证据 {index}/{len(keep)}"
         progress(stage)
         f = issue["fields"]
+        if member_username:
+            # Filter after the group query so comments and changes on other people's
+            # tickets count. Attachment metadata suffices to check authorship here.
+            preview = personal_rules.build_member_issue_snapshot(
+                issue, f.get("attachment") or [], opts, epic_names
+            )
+            if not personal_rules.involves_member(member_username, preview):
+                continue
         attachments = attachment_reader.read(issue)
         member_snapshots.append(
             personal_rules.build_member_issue_snapshot(issue, attachments, opts, epic_names)
         )
+        if member_username:
+            continue
         entry = {
             "key": issue["key"],
             "title": f.get("summary"),
@@ -671,6 +739,12 @@ def _collect_evidence_bundle(
         }
         for i in keep
     ]
+    if member_username:
+        members = [
+            m
+            for m in members
+            if personal_rules.normalize_username(m.get("name") or m.get("key")) == member_username
+        ] or [{"name": member_username}]
     member_roster = personal_rules.build_member_roster(
         member_snapshots,
         members,
@@ -744,7 +818,6 @@ def generate(
         previous_id: str | None = state.get("previous_id")
         previous_markdown: str = str(state.get("previous_markdown") or "")
         evidence: list[dict[str, Any]] = list(state["evidence"])
-        member_snapshots: list[dict[str, Any]] = list(state.get("member_snapshots") or [])
         member_roster: list[dict[str, Any]] = list(state.get("member_roster") or [])
         progress(f"复用已保存的工单与附件证据（共 {len(evidence)} 个片段）")
     else:
@@ -756,7 +829,6 @@ def generate(
         members = list(bundle["members"])
         warnings = list(bundle["warnings"])
         evidence = list(bundle["evidence"])
-        member_snapshots = list(bundle["member_snapshots"])
         member_roster = list(bundle["member_roster"])
         previous = repo.previous(conn, opts["group"], opts["report_date"])
         if (
@@ -779,7 +851,7 @@ def generate(
                 "previous_id": previous_id,
                 "previous_markdown": previous_markdown,
                 "evidence": evidence,
-                "member_snapshots": member_snapshots,
+                "member_snapshots": bundle["member_snapshots"],
                 "member_roster": member_roster,
                 "facts_by_chunk": {},
                 "draft_ready": False,
@@ -800,8 +872,7 @@ def generate(
             prompt = (
                 base_prompt
                 if attempt == 0
-                else base_prompt
-                + '\n请严格返回包含非空字符串字段 "facts" 的 JSON：'
+                else base_prompt + '\n请严格返回包含非空字符串字段 "facts" 的 JSON：'
                 '{"facts":"..."}。'
             )
             reply = ask(SYSTEM, prompt, cancel=phase_cancel)
@@ -874,9 +945,7 @@ def generate(
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 if attempt == REPAIR_ATTEMPTS - 1:
                     if allow_fallback and isinstance(value, dict):
-                        md, nts, warn_list = rules.render_lenient(
-                            value, opts, keep_summary, epics
-                        )
+                        md, nts, warn_list = rules.render_lenient(value, opts, keep_summary, epics)
                         return value, md, nts, [rules.mask(w) for w in warn_list]
                     raise ValueError(f"自动周报未通过校验：{exc}") from exc
                 progress("修正周报结构、字数和来源覆盖")
@@ -889,8 +958,7 @@ def generate(
                     "中文按 1 字、英文/数字按 0.5 字计宽，"
                     "超字数条目请直接精简到 52 字以内确保不超限，"
                     "工单号从 text 移除并保留在 keys 中；"
-                    "其余无错条目保持原样）："
-                    + str(exc),
+                    "其余无错条目保持原样）：" + str(exc),
                     timeout=SYNTHESIS_TIMEOUT_SECONDS,
                 )
                 state[raw_key] = value
@@ -944,8 +1012,7 @@ def generate(
             prompt = (
                 base_prompt
                 if attempt == 0
-                else base_prompt
-                + '\n请严格返回 JSON {"findings":["..."]}，'
+                else base_prompt + '\n请严格返回 JSON {"findings":["..."]}，'
                 "findings 必须为字符串数组（无问题返回 []）。"
             )
             review = ask(SYSTEM, prompt, cancel=phase_cancel)
@@ -982,11 +1049,7 @@ def generate(
             initial_done=len(evidence) - len(pending_reviews),
             total=len(evidence),
         )
-    reviews = [
-        finding
-        for entry in evidence
-        for finding in reviews_by_chunk[_chunk_id(entry)]
-    ]
+    reviews = [finding for entry in evidence for finding in reviews_by_chunk[_chunk_id(entry)]]
     final_validation_warnings = draft_validation_warnings
     if reviews:
         if state.get("revised_draft_raw") is not None:
@@ -1038,12 +1101,9 @@ def generate(
             "issues": keep_summary,
             "skipped": skipped,
             "warnings": warnings,
-            "reviews": reviews,
-            "facts": facts,
             "previous_id": previous_id,
             "validation_warnings": final_validation_warnings,
             "member_roster": member_roster,
-            "member_snapshots": member_snapshots,
         },
         "llm": meter.snapshot(),
     }
@@ -1057,7 +1117,6 @@ def generate_personal_report(
     cancel: llm.CancelToken,
     meter: llm.LlmMeter,
     progress: Any,
-    skip_probe: bool = False,
 ) -> dict[str, Any]:
     """Generate one member's personal weekly report using primary vs background evidence."""
 
@@ -1075,19 +1134,6 @@ def generate_personal_report(
         return result
 
     display_name = str(member.get("display_name") or member.get("username") or "").strip()
-    if not skip_probe:
-        progress(f"检查模型服务连接（{display_name}）")
-        probe = ask(
-            PERSONAL_SYSTEM,
-            '连接检查：只返回 JSON {"ok":true}。',
-            timeout=MODEL_CHECK_TIMEOUT_SECONDS,
-            attempts=1,
-        )
-        if probe.get("ok") is not True:
-            raise ValueError(
-                "模型连接检查未返回预期结果，请检查「平台配置 → 通用大模型」的模型服务配置"
-            )
-
     entries, issue_summaries = personal_rules.build_member_evidence_packet(
         str(member["username"]), snapshots
     )
@@ -1129,11 +1175,7 @@ def generate_personal_report(
             progress(f"修正 {display_name} 个人周报结构与工单覆盖")
             draft = ask(
                 PERSONAL_SYSTEM,
-                context
-                + "\n原稿："
-                + encode(draft)
-                + "\n必须修正的校验错误："
-                + str(exc),
+                context + "\n原稿：" + encode(draft) + "\n必须修正的校验错误：" + str(exc),
             )
 
     if validation_warnings:
@@ -1161,54 +1203,35 @@ def generate_personal_report(
 
 def generate_personal_for_report(
     conn: sqlite3.Connection,
-    report_id: str,
+    opts: dict[str, str],
     member_username: str,
     *,
+    expected_revision: int,
     user: dict[str, Any],
     cancel: llm.CancelToken,
     meter: llm.LlmMeter,
     progress: Any,
 ) -> dict[str, Any]:
-    """Generate (or regenerate) one member's personal weekly report for an existing week."""
+    """Read fresh JIRA evidence independently of any saved overall report."""
     require_manage_personal_report(user, member_username)
-    overall = _get_report_raw_or_404(conn, report_id)
-    resolved_id = str(overall["id"])
-    opts = {
-        "group": overall["jira_group"],
-        "since": overall["since"],
-        "until": overall["until"],
-        "report_date": overall["report_date"],
-    }
-    evidence = dict(overall.get("evidence") or {})
-    snapshots = list(evidence.get("member_snapshots") or [])
-    roster = list(evidence.get("member_roster") or [])
-    if not snapshots:
-        progress("历史周报缺少个人视角快照，正在重新采集当周 JIRA 证据")
-        bundle = _collect_evidence_bundle(conn, opts, cancel=cancel, meter=meter, progress=progress)
-        snapshots = list(bundle["member_snapshots"])
-        roster = list(bundle["member_roster"])
-        evidence["member_snapshots"] = snapshots
-        evidence["member_roster"] = roster
-        with transaction(conn, immediate=True):
-            repo.update_report_evidence(conn, resolved_id, evidence)
-
+    resolved_id = rules.week_info(opts["report_date"])["week_key"]
     norm = personal_rules.normalize_username(member_username)
-    matched = next(
-        (
-            entry
-            for entry in roster
-            if personal_rules.normalize_username(entry.get("username")) == norm
-        ),
-        None,
+    progress("检查模型服务连接")
+    probe = llm.ask_json(
+        PERSONAL_SYSTEM,
+        '连接检查：只返回 JSON {"ok":true}。',
+        cancel=cancel,
+        meter=meter,
+        timeout=MODEL_CHECK_TIMEOUT_SECONDS,
+        attempts=1,
     )
-    if matched is None:
-        matched = {
-            "username": norm,
-            "display_name": personal_rules.resolve_member_display_name(
-                norm, names_map=_load_names_map(), db_names=display_name_map(conn)
-            ),
-        }
-
+    if probe.get("ok") is not True:
+        raise ValueError("模型连接检查失败，请检查「平台配置 → 通用大模型」")
+    bundle = _collect_evidence_bundle(
+        conn, opts, cancel=cancel, meter=meter, progress=progress, member_username=norm
+    )
+    snapshots = bundle["member_snapshots"]
+    matched = bundle["member_roster"][0]
     generated = generate_personal_report(
         opts,
         matched,
@@ -1216,38 +1239,60 @@ def generate_personal_for_report(
         cancel=cancel,
         meter=meter,
         progress=progress,
-        skip_probe=False,
     )
-    ts = beijing_timestamp()
     with transaction(conn, immediate=True):
-        repo.upsert_member_report(
-            conn,
-            {
-                "id": secrets.token_urlsafe(12),
-                "report_id": resolved_id,
-                "report_date": overall["report_date"],
-                "jira_group": overall["jira_group"],
-                "member_username": norm,
-                "member_display_name": str(matched.get("display_name") or norm),
-                "since": overall["since"],
-                "until": overall["until"],
-                "markdown": generated["markdown"],
-                "notes": generated["notes"],
-                "evidence": generated["evidence"],
-                "llm": generated["llm"],
-                "created_by": user["username"],
-                "created_at": ts,
-                "updated_by": user["username"],
-                "updated_at": ts,
-            },
-        )
-        log_audit(
-            conn,
-            f"生成个人自动周报 {overall['report_date']} · {norm}",
-            ts=ts,
-            user=user["username"],
-            role=user["role"],
-            event="auto_weekly_report_member_generate",
-            detail={"report_id": resolved_id, "member_username": norm, **opts},
-        )
+        if cancel.cancelled:
+            raise llm.LLMCancelled("个人周报已中止")
+        require_manage_personal_report(user, norm)
+        existing = repo.get_member_report(conn, resolved_id, norm)
+        if (existing["revision"] if existing else 0) != expected_revision:
+            raise ApiError(409, "生成期间个人周报已被修改，已保留最新内容，请刷新后重试")
+        save_generated_member(conn, opts, matched, generated, user, insert_only=False)
     return get_member_report_or_404(conn, resolved_id, norm, user=user)
+
+
+def save_generated_member(
+    conn: sqlite3.Connection,
+    opts: dict[str, str],
+    member: dict[str, Any],
+    generated: dict[str, Any],
+    user: dict[str, Any],
+    *,
+    insert_only: bool,
+) -> None:
+    """Called under an immediate transaction, including the scheduled race check."""
+    ts = beijing_timestamp()
+    resolved_id = rules.week_info(opts["report_date"])["week_key"]
+    norm = personal_rules.normalize_username(member["username"])
+    if insert_only and repo.get_member_report(conn, resolved_id, norm):
+        return
+    repo.upsert_member_report(
+        conn,
+        {
+            "report_id": resolved_id,
+            "report_date": opts["report_date"],
+            "jira_group": opts["group"],
+            "member_username": norm,
+            "member_display_name": str(member.get("display_name") or norm),
+            "since": opts["since"],
+            "until": opts["until"],
+            "markdown": generated["markdown"],
+            "notes": generated["notes"],
+            "evidence": generated["evidence"],
+            "llm": generated["llm"],
+            "created_by": user["username"],
+            "created_at": ts,
+            "updated_by": user["username"],
+            "updated_at": ts,
+        },
+        insert_only=insert_only,
+    )
+    log_audit(
+        conn,
+        f"生成个人自动周报 {opts['report_date']} · {norm}",
+        ts=ts,
+        user=user["username"],
+        role=user["role"],
+        event="auto_weekly_report_member_generate",
+        detail={"report_id": resolved_id, "member_username": norm, **opts},
+    )
