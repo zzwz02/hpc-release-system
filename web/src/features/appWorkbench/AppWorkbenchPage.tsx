@@ -275,7 +275,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
               data-testid="app-withdraw-btn">{withdrawing ? "撤销中…" : "撤销报名"}</button>
           )}
           {editable && (
-            <button className="btn sm" onClick={() => onSignup(app.id)} disabled={appDetailDirty || app.cicd_status !== "running"}
+            <button className="btn primary sm" onClick={() => onSignup(app.id)} disabled={appDetailDirty || app.cicd_status !== "running"}
               title={appDetailDirty ? "请先保存或取消修改，再报名" : app.cicd_status !== "running" ? "CICD 已停止，不能报名" : "选择版本报名"}
               data-testid="app-signup-btn">报名</button>
           )}
