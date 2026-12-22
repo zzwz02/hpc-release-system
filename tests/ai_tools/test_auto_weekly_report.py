@@ -1491,8 +1491,8 @@ def test_personal_weekly_report_domain_splits_primary_vs_background_and_renders(
     assert "本人有更新（主证据）" in notes
 
 
-def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monkeypatch):
-    client, _, registry = site
+def test_scheduled_overall_and_legacy_resume_skip_personal_reports(site, monkeypatch):
+    client, current, registry = site
     issue1 = issue("PHS-1")
     issue1["fields"]["assignee"] = {"name": "alice", "displayName": "Alice"}
     issue1["fields"]["comment"]["comments"][0]["author"] = {
@@ -1516,7 +1516,6 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
         ),
     )
 
-    fail_bob = {"active": True}
     personal_calls = []
 
     def ask(system, prompt, **kwargs):
@@ -1527,49 +1526,8 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
         if "独立评审" in prompt and "原始材料片段" in prompt:
             return {"findings": []}
         if "个人工作周报助手" in system:
-            if '"username": "bob"' in prompt:
-                personal_calls.append("bob")
-                if fail_bob["active"]:
-                    raise RuntimeError("LLM 临时中断")
-                return {
-                    "summary": "Bob 本周推进 PHS-2。",
-                    "sections": [
-                        {
-                            "category": "内部研发",
-                            "projects": [
-                                {
-                                    "name": "求解器",
-                                    "keys": ["PHS-2"],
-                                    "items": [{"text": "完成 PHS-2 验证", "keys": ["PHS-2"]}],
-                                }
-                            ],
-                        }
-                    ],
-                    "risks": [],
-                    "next_steps": [],
-                    "omitted": [],
-                    "notes": [],
-                }
-            personal_calls.append("alice")
-            return {
-                "summary": "Alice 本周推进 PHS-1。",
-                "sections": [
-                    {
-                        "category": "内部研发",
-                        "projects": [
-                            {
-                                "name": "求解器",
-                                "keys": ["PHS-1"],
-                                "items": [{"text": "完成 PHS-1 优化", "keys": ["PHS-1"]}],
-                            }
-                        ],
-                    }
-                ],
-                "risks": [],
-                "next_steps": [],
-                "omitted": [],
-                "notes": [],
-            }
+            personal_calls.append(prompt)
+            raise AssertionError("Unexpected personal report")
         # Overall report payload covering both PHS-1 and PHS-2.
         overall = payload()
         overall["epics"][0]["projects"][0]["keys"] = ["PHS-1", "PHS-2"]
@@ -1580,17 +1538,17 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
 
     monkeypatch.setattr(llm, "ask_json", ask)
 
-    # Scheduled attempt 1 at 03:00:00 saves overall + alice, fails on bob, keeps checkpoint.
     job1 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 0, 0))
     assert job1 is not None
-    assert wait(registry, job1["id"])["status"] == "failed"
+    assert wait(registry, job1["id"])["status"] == "completed"
+    assert personal_calls == []
     reports = client.get("/api/weekly-report/auto/reports").json()["reports"]
     assert len(reports) == 1
     rep_id = reports[0]["id"]
     detail = client.get(f"/api/weekly-report/auto/reports/{rep_id}").json()
     assert "member_snapshots" not in detail["evidence"]
     roster_map = {item["username"]: item for item in detail["member_roster"]}
-    assert roster_map["alice"]["has_report"] is True
+    assert roster_map["alice"]["has_report"] is False
     assert roster_map["bob"]["has_report"] is False
     assert roster_map["carol"]["has_report"] is False
 
@@ -1599,29 +1557,46 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
         overall = repo.get(conn, rep_id)["evidence"]
         assert {"reviews", "facts", "member_snapshots"}.isdisjoint(overall)
         assert overall["issues"][0] == {"key": "PHS-1", "summary": "求解器性能"}
-        alice = repo.get_member_report(conn, rep_id, "alice")["evidence"]
-        assert "snapshot" not in alice
-        assert alice["issues"][0]["involvement"] == "active"
-        checkpoint = repo.get_checkpoint(conn, "2026-12-11")
-        state = checkpoint["state"]
-        assert state["member_snapshots"] and state["overall_saved"]
-        assert {"evidence", "facts_by_chunk", "reviews_by_chunk", "draft"}.isdisjoint(state)
-        progress = service.summarize_checkpoint(checkpoint, running=False)["progress"]
-        assert progress["facts_done"] == 2
+        assert repo.list_member_reports(conn, rep_id) == []
+        assert repo.get_checkpoint(conn, "2026-12-11") is None
+
+        # Pre-upgrade checkpoint left after saving the overall report.
+        with transaction(conn, immediate=True):
+            repo.save_checkpoint(
+                conn,
+                {
+                    **job1["options"],
+                    "status": "failed",
+                    "stage": "生成个人周报",
+                    "error": "LLM 临时中断",
+                    "created_by": "admin",
+                    "updated_by": "admin",
+                    "created_at": "2026-12-13 03:00:00",
+                    "updated_at": "2026-12-13 03:01:00",
+                    "elapsed_seconds": 60,
+                    "llm": {},
+                    "state": {
+                        "overall_saved": True,
+                        "report_id": rep_id,
+                        "include_personal": True,
+                        "evidence_ready": True,
+                        "member_snapshots": [{"key": "PHS-1"}],
+                        "member_roster": [{"username": "alice", "active_keys": ["PHS-1"]}],
+                    },
+                },
+            )
     finally:
         conn.close()
 
-    # Retry at 03:02:00 skips overall & alice, only generates bob, and finishes cleanly.
-    fail_bob["active"] = False
-    personal_calls.clear()
-    job2 = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 2, 0))
-    assert job2 is not None and job2["resumed"] is True
-    assert wait(registry, job2["id"])["status"] == "completed"
-    assert personal_calls == ["bob"]
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "generate", lambda *a, **kw: pytest.fail("Already saved"))
+        job2 = registry.resume_job("2026-12-11", current, settings.db_path)
+        assert wait(registry, job2["id"])["status"] == "completed"
+    assert personal_calls == []
     assert "checkpoint_state" not in registry.jobs[job2["id"]]
     assert client.get("/api/weekly-report/auto/checkpoints").json()["checkpoints"] == []
 
-    # Manual overall regeneration does NOT generate personal reports and preserves existing ones.
+    # Manual overall regeneration does NOT generate personal reports either.
     personal_calls.clear()
     manual_id = client.post(
         "/api/weekly-report/auto/generate",
@@ -1629,9 +1604,7 @@ def test_scheduled_overall_then_personal_resume_and_manual_isolation(site, monke
     ).json()["id"]
     assert wait(registry, manual_id)["status"] == "completed"
     assert personal_calls == []
-    assert (
-        client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/alice").status_code == 200
-    )
+    assert client.get(f"/api/weekly-report/auto/reports/{rep_id}/members/alice").status_code == 404
 
 
 def test_personal_report_permissions_edit_and_self_generate(site, monkeypatch):
@@ -2010,17 +1983,13 @@ def test_schedule_after_overall_failure_and_manual_insert_during_generation(site
                 "member_snapshots": [{"key": "PHS-1"}],
             }
         )
+        started.set()
+        assert release.wait(5)
         raise RuntimeError("整体周报失败")
 
     def personal(_opts, member, _snapshots, **kwargs):
-        name = member["username"]
-        calls.append(name)
-        if name == "bob":
-            raise RuntimeError("Bob 生成失败")
-        if name == "alice":
-            started.set()
-            assert release.wait(5)
-        return {"markdown": "定时内容", "notes": "", "evidence": {}, "llm": {}}
+        calls.append(member["username"])
+        raise AssertionError("Unexpected personal report")
 
     monkeypatch.setattr(service, "generate", overall)
     monkeypatch.setattr(service, "generate_personal_report", personal)
@@ -2042,15 +2011,16 @@ def test_schedule_after_overall_failure_and_manual_insert_during_generation(site
         conn.close()
         release.set()
     assert wait(registry, job["id"])["status"] == "failed"
-    assert sorted(calls) == ["alice", "bob", "carol"]
+    assert calls == []
     week = f"{api}/reports/2026-W50"
     assert client.get(week).json()["has_overall"] is False
     alice = client.get(f"{week}/members/alice").json()
     assert alice["markdown"] == "手工保存" and alice["revision"] == 1
-    assert client.get(f"{week}/members/carol").json()["markdown"] == "定时内容"
+    assert client.get(f"{week}/members/carol").status_code == 404
     assert client.get(f"{week}/members/bob").status_code == 404
     calls.clear()
     retry = registry.schedule_tick(now=dt.datetime(2026, 12, 13, 3, 2))
     assert retry and retry["resumed"]
     assert wait(registry, retry["id"])["status"] == "failed"
-    assert calls == ["bob"]
+    assert calls == []
+    assert client.get(f"{week}/members/alice").json() == alice

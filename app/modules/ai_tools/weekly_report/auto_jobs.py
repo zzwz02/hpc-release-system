@@ -464,59 +464,43 @@ class AutoWeeklyReportRegistry:
             conn = open_main_db(db_path)
             # Job status remains cached after completion, the recovered JIRA data must not.
             latest_checkpoint: dict[str, Any] = job.pop("checkpoint_state", None) or {}
-            include_personal = bool(
-                job.get("scheduled")
-                or latest_checkpoint.get("overall_saved")
-                or latest_checkpoint.get("include_personal")
-            )
-            week = rules.week_info(job["options"]["report_date"])["week_key"]
+            # Older checkpoints may have finished the overall report before the member phase.
+            report = None
+            if latest_checkpoint.get("overall_saved") and latest_checkpoint.get("report_id"):
+                report_id = str(latest_checkpoint["report_id"])
+                stored = repo.get(conn, report_id)
+                if stored is None:
+                    raise ValueError("已保存的整体周报不存在，请清除进度后重新生成")
+                ev = stored.get("evidence") or {}
+            else:
+                week = rules.week_info(job["options"]["report_date"])["week_key"]
+                result = service.generate(
+                    conn,
+                    job["options"],
+                    cancel=job["cancel"],
+                    meter=job["meter"],
+                    progress=progress,
+                    checkpoint=latest_checkpoint or None,
+                    on_checkpoint=save_checkpoint,
+                )
+                if job["cancel"].cancelled:
+                    raise llm.LLMCancelled("自动周报已中止")
+                progress("保存自动周报")
+                report = {
+                    **job["options"],
+                    **result,
+                    "id": week,
+                    "created_by": user["username"],
+                    "created_at": beijing_timestamp(),
+                }
+                ev = result.get("evidence") or {}
+            validation_warnings = list(ev.get("validation_warnings") or [])
 
-            def save_checkpoint_and_track(state: dict[str, Any]) -> None:
-                nonlocal latest_checkpoint
-                latest_checkpoint = {**state, "include_personal": include_personal}
-                save_checkpoint(latest_checkpoint)
-
-            overall_error: Exception | None = None
-            try:
-                if latest_checkpoint.get("overall_saved") and latest_checkpoint.get("report_id"):
-                    report_id = str(latest_checkpoint["report_id"])
-                    stored = repo.get(conn, report_id)
-                    if stored is None:
-                        raise ValueError("已保存的整体周报不存在，请清除进度后重新生成")
-                    report_id = stored["id"]
-                    stored_ev = stored.get("evidence") or {}
-                    member_snapshots = list(latest_checkpoint.get("member_snapshots") or [])
-                    member_roster = list(
-                        latest_checkpoint.get("member_roster")
-                        or stored_ev.get("member_roster")
-                        or []
-                    )
-                    validation_warnings = list(stored_ev.get("validation_warnings") or [])
-                else:
-                    result = service.generate(
-                        conn,
-                        job["options"],
-                        cancel=job["cancel"],
-                        meter=job["meter"],
-                        progress=progress,
-                        checkpoint=latest_checkpoint or None,
-                        on_checkpoint=save_checkpoint_and_track,
-                    )
-                    if job["cancel"].cancelled:
-                        raise llm.LLMCancelled("自动周报已中止")
-                    progress("保存自动周报")
-                    report = {
-                        **job["options"],
-                        **result,
-                        "id": week,
-                        "created_by": user["username"],
-                        "created_at": beijing_timestamp(),
-                    }
-                    ev = result.get("evidence") or {}
-                    member_snapshots = list(latest_checkpoint.get("member_snapshots") or [])
-                    member_roster = list(ev.get("member_roster") or [])
-                    validation_warnings = list(ev.get("validation_warnings") or [])
-                    with transaction(conn, immediate=True):
+            with self.lock:
+                if job["cancel"].cancelled:
+                    raise llm.LLMCancelled("自动周报已中止")
+                with transaction(conn, immediate=True):
+                    if report is not None:
                         report["id"] = repo.replace(conn, report)
                         log_audit(
                             conn,
@@ -528,51 +512,6 @@ class AutoWeeklyReportRegistry:
                             detail={"id": report["id"], **job["options"]},
                         )
                         report_id = str(report["id"])
-                        if include_personal:
-                            # Commit the report and its resumable member phase together.
-                            # Raw chunks, extracted facts, drafts and reviews are no longer needed.
-                            save_checkpoint_and_track(
-                                {
-                                    "schema_version": 1,
-                                    "evidence_ready": True,
-                                    "overall_saved": True,
-                                    "overall_progress": service.checkpoint_progress(
-                                        latest_checkpoint
-                                    ),
-                                    "report_id": report_id,
-                                    "member_snapshots": member_snapshots,
-                                    "member_roster": member_roster,
-                                }
-                            )
-
-            except llm.LLMCancelled:
-                raise
-            except Exception as exc:
-                # An overall synthesis failure must not discard collected member work.
-                if not include_personal or not latest_checkpoint.get("member_snapshots"):
-                    raise
-                overall_error = exc
-                failed_stage = last_stage
-                member_snapshots = latest_checkpoint["member_snapshots"]
-                member_roster = latest_checkpoint["member_roster"]
-
-            if include_personal and member_snapshots:
-                failures = self._generate_missing_members(
-                    conn, job, user, week, member_snapshots, member_roster, progress
-                )
-                if failures:
-                    summary = "个人周报生成失败：" + "、".join(failures)
-                    if overall_error:
-                        summary = f"整体周报生成失败（{failed_stage}），{summary}"
-                    raise RuntimeError(summary) from overall_error
-            if overall_error:
-                last_stage = failed_stage
-                raise overall_error
-
-            with self.lock:
-                if job["cancel"].cancelled:
-                    raise llm.LLMCancelled("自动周报已中止")
-                with transaction(conn, immediate=True):
                     repo.delete_checkpoint(conn, job["options"]["report_date"])
                     if job.get("scheduled"):
                         repo.update_schedule_job_outcome(
@@ -665,72 +604,6 @@ class AutoWeeklyReportRegistry:
         finally:
             if conn is not None:
                 conn.close()
-
-    def _generate_missing_members(
-        self,
-        conn: sqlite3.Connection,
-        job: dict[str, Any],
-        user: dict[str, Any],
-        week: str,
-        snapshots: list[dict[str, Any]],
-        roster: list[dict[str, Any]],
-        progress: Callable[[str], None],
-    ) -> list[str]:
-        opts = job["options"]
-        saved = {item["member_username"] for item in repo.list_member_reports(conn, week)}
-        pending = [
-            {**member, "key": member.get("display_name") or member["username"]}
-            for member in roster
-            if member.get("active_keys")
-            and personal_rules.normalize_username(member["username"]) not in saved
-        ]
-        failures: list[str] = []
-
-        def generate(member: dict[str, Any], cancel: llm.CancelToken) -> dict[str, Any] | Exception:
-            try:
-                return service.generate_personal_report(
-                    opts,
-                    member,
-                    snapshots,
-                    cancel=cancel,
-                    meter=llm.LlmMeter(parent=job["meter"]),
-                    progress=lambda _msg: None,
-                )
-            except llm.LLMCancelled:
-                raise
-            except Exception as exc:
-                return exc
-
-        def save(member: dict[str, Any], result: dict[str, Any] | Exception) -> None:
-            norm = personal_rules.normalize_username(member["username"])
-            try:
-                if isinstance(result, Exception):
-                    raise result
-                with transaction(conn, immediate=True):
-                    if job["cancel"].cancelled:
-                        raise llm.LLMCancelled("自动周报已中止")
-                    service.save_generated_member(
-                        conn, opts, member, result, user, insert_only=True
-                    )
-            except llm.LLMCancelled:
-                raise
-            except Exception as exc:
-                detail = (
-                    rules.mask(str(exc))
-                    if isinstance(exc, (ValueError, RuntimeError))
-                    else type(exc).__name__
-                )
-                failures.append(f"{norm}（{detail}）")
-
-        service.parallel_sources(
-            pending,
-            generate,
-            label="生成个人周报",
-            cancel=job["cancel"],
-            progress=progress,
-            on_done=save,
-        )
-        return failures
 
     def personal_view(self, job: dict[str, Any]) -> dict[str, Any]:
         return {

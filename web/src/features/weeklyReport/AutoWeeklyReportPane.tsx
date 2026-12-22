@@ -368,7 +368,7 @@ export function AutoWeeklyReportPane() {
             {(personalMode ? personalBusy : busy) ? "提交中…" : personalMode ? "生成个人周报" : "生成周报"}
           </button>
           <div className="auto-weekly-form-footer">
-            <p className="hint">统计范围为上周日 00:00 至本周日 03:00，未到截止时间时统计到当前。{personalMode ? "每次生成都会重新查询 JIRA，定时任务会跳过已保存的个人周报。" : "手动生成只更新整体周报，保留已有个人周报。"}</p>
+            <p className="hint">统计范围为上周日 00:00 至本周日 03:00，未到截止时间时统计到当前。{personalMode ? "个人周报需手动生成，每次生成都会重新查询 JIRA。" : "手动生成只更新整体周报，保留已有个人周报。"}</p>
             {schedule.data && (
               <p className="hint auto-weekly-schedule-line">
                 定时生成：<span className={`pill ${schedule.data.enabled ? "ok" : "neutral"}`}>{schedule.data.enabled ? "已启用" : "已停用"}</span>

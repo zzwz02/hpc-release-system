@@ -879,7 +879,6 @@ def generate(
                 "previous_id": previous_id,
                 "previous_markdown": previous_markdown,
                 "evidence": evidence,
-                "member_snapshots": bundle["member_snapshots"],
                 "member_roster": member_roster,
                 "facts_by_chunk": {},
                 "draft_ready": False,
