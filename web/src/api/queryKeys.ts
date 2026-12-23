@@ -19,6 +19,11 @@ function scopeTuple(auth?: AuthScope | null): readonly [string, string] {
 }
 
 export const queryKeys = {
+  coverage: {
+    prefix: () => ["coverage-board"] as const,
+    root: (auth?: AuthScope | null) => ["coverage-board", ...scopeTuple(auth)] as const,
+  },
+
   state: {
     prefix: () => ["state"] as const,
     root: (auth?: AuthScope | null) => ["state", ...scopeTuple(auth)] as const,

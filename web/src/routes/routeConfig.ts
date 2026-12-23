@@ -48,6 +48,7 @@ export const ROUTES: RouteConfig[] = [
   { path: "/artifacts", view: "artifacts", label: "发布文档",   roles: rolesForTab("artifacts") },
   { path: "/cicd",      view: "cicd",      label: "CICD 工作台", roles: rolesForTab("cicd") },
   { path: "/jenkins-failures", view: "jenkins-failures", label: "Jenkins失败查询", roles: rolesForTab("jenkins-failures"), group: "ai-assistant" },
+  { path: "/coverage", view: "coverage", label: "CICD覆盖率", roles: rolesForTab("coverage"), group: "ai-assistant" },
   { path: "/cicd-assistant",   view: "cicd-assistant",   label: "CICD助手",     roles: rolesForTab("cicd-assistant"), group: "ai-assistant" },
   { path: "/jira-agent", view: "jira-agent", label: "JIRA agent", roles: rolesForTab("jira-agent"), group: "ai-assistant" },
   { path: "/weekly-report", view: "weekly-report", label: "周报", roles: rolesForTab("weekly-report"), group: "ai-assistant" },

@@ -126,7 +126,7 @@ describe("TabNav", () => {
     renderTabNav("RM");
     const labels = linkLabels("nav.tabs a");
     expect(labels.filter((label) => label === "AI助手")).toHaveLength(1);
-    for (const label of ["Jenkins失败查询", "CICD助手", "JIRA agent", "周报"]) {
+    for (const label of ["Jenkins失败查询", "CICD覆盖率", "CICD助手", "JIRA agent", "周报"]) {
       expect(labels).not.toContain(label);
     }
     expect(screen.getByRole("link", { name: "AI助手" })).toHaveAttribute(
@@ -137,7 +137,7 @@ describe("TabNav", () => {
 
   it("shows the sub-tabs under AI助手 and marks the open one", () => {
     renderTabNav("RM", "/jira-agent?conversation=jac_1");
-    expect(linkLabels(".tab-subnav a")).toEqual(["Jenkins失败查询", "CICD助手", "JIRA agent", "周报", "MCP"]);
+    expect(linkLabels(".tab-subnav a")).toEqual(["Jenkins失败查询", "CICD覆盖率", "CICD助手", "JIRA agent", "周报", "MCP"]);
     expect(screen.getByRole("link", { name: "AI助手" })).toHaveClass("active");
     expect(screen.getByRole("link", { name: "JIRA agent" })).toHaveClass("active");
     expect(screen.getByRole("link", { name: "CICD助手" })).not.toHaveClass("active");
@@ -148,12 +148,18 @@ describe("TabNav", () => {
   });
 
   it.each(ALL_ROLES)("limits AI助手 sub-tabs to the routes %s may open", (role) => {
-    const allowed = (["jenkins-failures", "cicd-assistant", "jira-agent", "weekly-report", "mcp"] as const)
+    const allowed = (["jenkins-failures", "coverage", "cicd-assistant", "jira-agent", "weekly-report", "mcp"] as const)
       .map(routeForView)
       .filter((route) => route.roles.includes(role));
     renderTabNav(role, routeForView("weekly-report").path);
     expect(linkLabels(".tab-subnav a")).toEqual(allowed.map((route) => route.label));
     expect(screen.queryByRole("link", { name: "AI助手" }) !== null).toBe(allowed.length > 0);
+  });
+
+  it("keeps the AI助手 parent active on an Owner coverage deep link", () => {
+    renderTabNav("Owner", "/coverage?day=2026-12-22");
+    expect(screen.getByRole("link", { name: "AI助手" })).toHaveClass("active");
+    expect(screen.getByRole("link", { name: "CICD覆盖率" })).toHaveClass("active");
   });
 
   it("keeps AI助手 and CICD助手 active on /cicd-assistant", () => {

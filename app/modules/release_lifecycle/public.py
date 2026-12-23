@@ -18,6 +18,8 @@ from app.modules.release_lifecycle.apps.sync_job import AppInfoSyncJobRegistry
 from app.modules.release_lifecycle.artifacts.router import router as artifacts_router
 from app.modules.release_lifecycle.cicd.gate_router import router as release_gate_router
 from app.modules.release_lifecycle.cicd.router import router as cicd_router
+from app.modules.release_lifecycle.coverage.catalog import CoverageSnapshots
+from app.modules.release_lifecycle.coverage.router import router as coverage_router
 from app.modules.release_lifecycle.cycles import repo as releases_repo
 from app.modules.release_lifecycle.cycles.notifications import register_notification_jobs
 from app.modules.release_lifecycle.cycles.router import router as cycles_router
@@ -32,6 +34,7 @@ def get_routers() -> tuple[APIRouter, ...]:
     """Return all FastAPI routers owned by the release_lifecycle subsystem."""
     return (
         cycles_router,
+        coverage_router,
         apps_router,
         entries_router,
         artifacts_router,
@@ -76,6 +79,7 @@ def get_app_summary(
 __all__ = [
     "AppInfoSyncJobRegistry",
     "CompatPreviewCache",
+    "CoverageSnapshots",
     "QaJobRegistry",
     "clear_release_tables",
     "delete_app_with_guard",

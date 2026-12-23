@@ -55,12 +55,15 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
                 (3, "auto_weekly_report_state"),
                 (4, "auto_weekly_report_members"),
                 (5, "auto_weekly_report_week_ids"),
+                (6, "coverage_catalogs"),
             ]
             assert applied[0]["checksum"] == reg.MAIN_MIGRATIONS[0].checksum
             assert applied[1]["checksum"] == reg.MAIN_MIGRATIONS[1].checksum
             assert applied[2]["checksum"] == reg.MAIN_MIGRATIONS[2].checksum
             assert applied[3]["checksum"] == reg.MAIN_MIGRATIONS[3].checksum
             assert applied[4]["checksum"] == reg.MAIN_MIGRATIONS[4].checksum
+            assert applied[5]["checksum"] == reg.MAIN_MIGRATIONS[5].checksum
+            assert {"coverage_policies", "coverage_catalogs"} <= tables
         finally:
             conn.close()
 
@@ -119,7 +122,7 @@ def test_main_db_migrations_fresh_existing_idempotent_and_checksum(tmp_path: Pat
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4, 5]
+            assert versions == [1, 2, 3, 4, 5, 6]
             assert "llm_settings" in tables
             assert "auto_weekly_report_checkpoints" in tables
             assert "auto_weekly_report_schedule" in tables
@@ -543,7 +546,7 @@ def test_interrupted_mid_baseline_still_runs_case_b(tmp_path: Path) -> None:
                 for r in migrated.execute(
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
-            ] == [1, 2, 3, 4, 5]
+            ] == [1, 2, 3, 4, 5, 6]
         finally:
             migrated.close()
     finally:
@@ -591,7 +594,7 @@ def test_main_db_upgrades_v1_to_v2_llm_settings(tmp_path: Path) -> None:
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4, 5]
+            assert versions == [1, 2, 3, 4, 5, 6]
         finally:
             upgraded.close()
     finally:
@@ -639,7 +642,7 @@ def test_main_db_upgrades_v2_to_v3_auto_weekly_report_state(tmp_path: Path) -> N
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4, 5]
+            assert versions == [1, 2, 3, 4, 5, 6]
         finally:
             upgraded.close()
     finally:
@@ -684,7 +687,7 @@ def test_main_db_upgrades_v3_to_v4_auto_weekly_report_members(tmp_path: Path) ->
                     "SELECT version FROM _schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            assert versions == [1, 2, 3, 4, 5]
+            assert versions == [1, 2, 3, 4, 5, 6]
         finally:
             upgraded.close()
     finally:

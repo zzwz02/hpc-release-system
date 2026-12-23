@@ -191,6 +191,7 @@ def _build_app_context(app: FastAPI) -> AppContext:
     ctx.register_component("auto_weekly_report_jobs", ctx.auto_weekly_report_jobs)
     ctx.register_component("qa_jobs", ctx.qa_jobs)
     ctx.register_component("app_info_sync_jobs", ctx.app_info_sync_jobs)
+    ctx.register_component("coverage_snapshots", release_lifecycle_public.CoverageSnapshots())
     ctx.register_component("compat_preview_cache", ctx.compat_preview_cache)
     ctx.register_shutdown_hook(lambda _ctx: xwiki_integration.close_client())
     return ctx

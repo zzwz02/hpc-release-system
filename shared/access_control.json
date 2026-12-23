@@ -9,6 +9,7 @@
     "dependencies": ["RM", "Owner", "QA"],
     "lookup": ["RM", "Owner", "QA"],
     "cicd": ["RM", "Owner", "SPD"],
+    "coverage": ["RM", "Owner", "SPD", "QA"],
     "jenkins-failures": ["RM", "Owner", "SPD", "QA"],
     "cicd-assistant": ["RM", "Owner", "SPD"],
     "jira-agent": ["RM", "Owner"],

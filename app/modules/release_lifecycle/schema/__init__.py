@@ -255,3 +255,12 @@ def apply_baseline(conn: sqlite3.Connection, *, legacy_snapshots: bool = False) 
     """Execute release_lifecycle baseline DDL and reconcile legacy data."""
     conn.executescript(load_baseline_sql())
     reconcile_baseline(conn, legacy_snapshots=legacy_snapshots)
+
+
+def apply_v6_coverage(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS coverage_policies (
+        mode TEXT NOT NULL, revision INTEGER NOT NULL, rules TEXT NOT NULL,
+        updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
+        PRIMARY KEY(mode, revision))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS coverage_catalogs (
+        scope TEXT PRIMARY KEY, captured_at TEXT NOT NULL, payload TEXT NOT NULL)""")

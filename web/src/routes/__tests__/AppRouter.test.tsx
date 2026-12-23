@@ -49,6 +49,9 @@ vi.mock("../../features/cicd/CicdPage", () => ({
 vi.mock("../../features/cicdAgent/JenkinsFailuresPage", () => ({
   JenkinsFailuresPage: () => <div data-testid="jenkins-failures-page">jenkins-failures</div>,
 }));
+vi.mock("../../features/coverage/CoveragePage", () => ({
+  default: () => <div data-testid="coverage-page">coverage</div>,
+}));
 vi.mock("../../features/cicdAgent/CicdAssistantPage", () => ({
   CicdAssistantPage: () => <div data-testid="cicd-assistant-page">cicd-assistant</div>,
 }));
@@ -134,6 +137,7 @@ describe("AppRouter", () => {
     { view: "lookup", testId: "lookup-page" },
     { view: "dependencies", testId: "dependencies-page" },
     { view: "jenkins-failures", testId: "jenkins-failures-page" },
+    { view: "coverage", testId: "coverage-page" },
     { view: "cicd-assistant", testId: "cicd-assistant-page" },
     { view: "jira-agent", testId: "jira-agent-page" },
     { view: "weekly-report", testId: "weekly-report-page" },

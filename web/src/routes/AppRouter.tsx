@@ -65,6 +65,8 @@ const PlatformConfigPage = lazy(() =>
   import("../features/platformConfig/PlatformConfigPage").then((module) => ({ default: module.PlatformConfigPage })),
 );
 
+const CoveragePage = lazy(() => import("../features/coverage/CoveragePage"));
+
 const FEATURE_MAP: Record<string, React.ReactNode> = {
   dashboard: <DashboardPage />,
   init:      <ReleaseCyclePage />,
@@ -74,6 +76,7 @@ const FEATURE_MAP: Record<string, React.ReactNode> = {
   dependencies: <DependenciesPage />,
   lookup:    <LookupPage />,
   cicd:      <CicdPage />,
+  coverage: <Suspense fallback={<p>正在读取覆盖率…</p>}><CoveragePage /></Suspense>,
   "jenkins-failures": <JenkinsFailuresPage />,
   "cicd-assistant": (
     <Suspense fallback={<section className="view active p-2r muted">加载 CICD助手 中...</section>}>

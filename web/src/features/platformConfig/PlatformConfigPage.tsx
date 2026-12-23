@@ -1,3 +1,4 @@
+import { CoveragePolicy } from "../coverage/CoveragePolicy";
 import { Activity, ArrowLeft, Bell, Bot, CalendarClock, Mail, ScanSearch, Server, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../../components/PageHeader";
@@ -21,7 +22,8 @@ export function PlatformConfigPage() {
   const operations = section === "operations";
   const records = section === "notification-records";
   const weeklyReport = section === "weekly-report";
-  const repro = !nodes && !jira && !llm && !notifications && !weeklyReport && !operations && !records;
+  const coverage = section === "coverage";
+  const repro = !coverage && !nodes && !jira && !llm && !notifications && !weeklyReport && !operations && !records;
 
   return (
     <section className="view active platform-config" aria-labelledby="platform-config-title">
@@ -46,10 +48,10 @@ export function PlatformConfigPage() {
         actions={
           <Link
             className="btn sm"
-            to={jira ? "/jira-agent" : weeklyReport ? "/weekly-report?tab=auto" : "/jenkins-failures"}
+            to={coverage ? "/coverage" : jira ? "/jira-agent" : weeklyReport ? "/weekly-report?tab=auto" : "/jenkins-failures"}
           >
             <ArrowLeft size={15} />
-            {jira ? "返回 Jira agent" : weeklyReport ? "返回自动周报" : "返回失败查询"}
+            {coverage ? "返回 CICD覆盖率" : jira ? "返回 Jira agent" : weeklyReport ? "返回自动周报" : "返回失败查询"}
           </Link>
         }
       />
@@ -59,6 +61,10 @@ export function PlatformConfigPage() {
           <Link to="?section=operations" aria-current={operations ? "page" : undefined}>
             <Activity size={18} aria-hidden="true" />
             <span><strong>运行状态</strong><small>服务状态与任务积压</small></span>
+          </Link>
+          <Link to="?section=coverage" aria-current={coverage ? "page" : undefined}>
+            <ShieldCheck size={18} aria-hidden="true" />
+            <span><strong>测试覆盖策略</strong><small>CHIP、APP 名单与 ECC</small></span>
           </Link>
           <Link to="?section=notification-records" aria-current={records ? "page" : undefined}>
             <Mail size={18} aria-hidden="true" />
@@ -90,7 +96,7 @@ export function PlatformConfigPage() {
           </Link>
         </nav>
         <div className="platform-config-main">
-          {operations ? (
+          {coverage ? <CoveragePolicy /> : operations ? (
             <OperationsStatus />
           ) : records ? (
             <RecordTabs />

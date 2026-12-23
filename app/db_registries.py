@@ -76,6 +76,12 @@ MAIN_MIGRATIONS = (
         apply=ai_tools_schema.apply_v5_auto_weekly_report_week_ids,
         checksum_source="main_db_auto_weekly_report_week_ids_v5",
     ),
+    MigrationStep(
+        version=6,
+        name="coverage_catalogs",
+        apply=release_lifecycle_schema.apply_v6_coverage,
+        checksum_source="main_db_coverage_catalogs_v6",
+    ),
 )
 
 JIRA_AGENT_MIGRATIONS = (

@@ -80,7 +80,7 @@ function renderPage(route = "/jenkins-failures", role = "RM") {
 }
 
 describe("JenkinsFailuresPage", () => {
-  let currentRecord: typeof failureRecord & Pick<FailureRecordDetail, "repro_review_state" | "pending_rm_review" | "record_source" | "test_summary"> = failureRecord;
+  let currentRecord: typeof failureRecord & Pick<FailureRecordDetail, "repro_review_state" | "pending_rm_review" | "record_source" | "test_summary" | "build_type"> = failureRecord;
 
   function latestQuery(endpoint = "/api/cicd-agent/failures") {
     const calls = vi.mocked(apiGet).mock.calls.filter(([path]) => path.startsWith(`${endpoint}?`));
@@ -88,6 +88,19 @@ describe("JenkinsFailuresPage", () => {
   }
 
   afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["master", "day", "2026-09-04"],
+    ["release", "version", "maca-3.1"],
+  ])("links %s failures to the app across all owners", async (mode, field, value) => {
+    currentRecord = { ...failureRecord, build_type: mode, code_owner: "someone_else" };
+    renderPage("/jenkins-failures", "Owner");
+    await userEvent.click(await screen.findByRole("button", { name: "查看详情" }));
+    const link = await screen.findByRole("link", { name: "查看 CICD覆盖率" });
+    const url = new URL((link as HTMLAnchorElement).href);
+    expect(url.pathname).toBe("/coverage");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ mode, scope: "all", q: "HPCG", [field]: value });
+  });
 
   it("lets the build Code Owner select a record and report JIRA from details", async () => {
     currentRecord = { ...failureRecord, record_source: "pipeline_diagnosis" };

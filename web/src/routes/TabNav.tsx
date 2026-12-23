@@ -68,6 +68,9 @@ export function TabNav() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.cicd.root(user) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.releaseGate.root(user) });
     }
+    if (view === "coverage") {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.coverage.root(user) });
+    }
     if (["jenkins-failures", "cicd-assistant"].includes(view)) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.cicdAgent.root(user) });
     }

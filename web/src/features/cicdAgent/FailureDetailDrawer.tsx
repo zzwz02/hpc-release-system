@@ -400,6 +400,19 @@ export function FailureDetailDrawer(props: FailureDetailDrawerProps) {
             />
           )}
 
+          {!readOnly && ((record.build_type === "master" && record.created_at) ||
+            (record.build_type === "release" && record.maca_version)) && (
+            <a className="btn sm" target="_blank" rel="noreferrer" href={"/coverage?" + new URLSearchParams({
+              mode: record.build_type,
+              scope: "all",
+              q: record.official_name || record.git_url || "",
+              ...(record.build_type === "release"
+                ? { version: record.maca_version || "" }
+                : { day: record.created_at?.slice(0, 10) || "" }),
+            })}>
+              查看 CICD覆盖率
+            </a>
+          )}
           <div className="cicd-agent-detail-grid">
             {readOnly && (
               <>

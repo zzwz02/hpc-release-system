@@ -109,6 +109,7 @@ def lock_release(
 
 
 def unlock_release(conn: sqlite3.Connection, release_id: str) -> None:
+    conn.execute("DELETE FROM coverage_catalogs WHERE scope=?", ("release:" + release_id,))
     conn.execute(
         "UPDATE releases SET released_locked = 0, released_locked_at = '',"
         " released_locked_by = '' WHERE id = ?",
@@ -117,6 +118,7 @@ def unlock_release(conn: sqlite3.Connection, release_id: str) -> None:
 
 
 def delete_release(conn: sqlite3.Connection, release_id: str) -> None:
+    conn.execute("DELETE FROM coverage_catalogs WHERE scope=?", ("release:" + release_id,))
     conn.execute("DELETE FROM releases WHERE id = ?", (release_id,))
 
 
@@ -277,6 +279,7 @@ def delete_schedule_entry(conn: sqlite3.Connection, entry_id: str) -> bool:
 
 
 _CLEAR_ORDER = (
+    "coverage_catalogs",
     "release_build_versions",
     "artifacts",
     "component_compatibility_apps",
