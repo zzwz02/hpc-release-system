@@ -412,13 +412,50 @@
   padding: 35px;
   color: var(--muted);
 }
-.cv-policy .cv-bar {
-  justify-content: space-between;
+.cv-policy {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.cv-policy .cv-policy-actions {
   margin-bottom: 12px;
 }
-.cv .cv-policy input[type="text"] {
+.cv-policy label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.cv-new-chip {
+  border: 1px solid var(--accent-bd);
+  border-radius: 9px;
+  padding: 14px;
+  margin: 0 0 12px;
+  background: var(--accent-soft);
+}
+.cv-new-chip .cv-bar {
+  margin-bottom: 10px;
+  gap: 12px;
+}
+.cv-new-chip input:not([type="checkbox"]) {
+  width: 150px;
+}
+.cv .cv-policy td input[type="text"] {
   min-width: 240px;
   width: 100%;
+}
+.cv-policy .btn.cv-delete {
+  color: var(--bad-fg);
+  background: transparent;
+  border-color: transparent;
+}
+.cv-policy .btn.cv-delete:hover {
+  background: var(--surface);
+  border-color: var(--border-2);
+}
+.cv-policy :is(td, th):is(:nth-child(3), :nth-child(4), :last-child) {
+  text-align: center;
 }
 @media (max-width: 1100px) {
   .cv .cv-stats {
@@ -426,6 +463,28 @@
   }
 }
 @media (max-width: 690px) {
+  .cv-policy-actions .cv-push {
+    order: 1;
+    width: 100%;
+  }
+  .cv-policy-actions > label {
+    width: 100%;
+  }
+  .cv-new-chip label {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .cv-new-chip :is(select, input:not([type="checkbox"])) {
+    flex: 1;
+  }
+  .cv-policy .cv-scroll :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 105px;
+  }
   .cv .cv-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;

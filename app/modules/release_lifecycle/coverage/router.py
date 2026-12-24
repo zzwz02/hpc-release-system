@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import date, timedelta
 from typing import Literal
@@ -45,7 +46,7 @@ class Edit(BaseModel):
 def read_policy(
     mode: Mode, user: dict = Depends(reader), conn: sqlite3.Connection = Depends(get_db)
 ):
-    return catalog.policy(conn, mode)
+    return {**catalog.policy(conn, mode), "presets": catalog.default_rules()}
 
 
 @router.post("/policy")
@@ -56,17 +57,27 @@ def update_policy(
     conn: sqlite3.Connection = Depends(get_db),
 ):
     rules = {}
-    if set(body.rules) != set(catalog.DEFAULTS):
-        raise ApiError(422, "请完整提交所有 CHIP 的统计策略")
-    for chip, rule in body.rules.items():
-        if rule.project != catalog.DEFAULTS[chip][0] or (chip in {"N300", "X301"} and rule.ecc_off):
-            raise ApiError(422, "芯片所属项目或 ECC 策略不正确")
+    for raw, rule in body.rules.items():
+        name = raw.strip()
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", name):
+            raise ApiError(
+                422, "芯片型号需以英文字母或数字开头，最多 64 位，可包含点、下划线和短横线"
+            )
+        chip = name.upper()
+        if chip in rules:
+            raise ApiError(422, f"芯片型号 {chip} 重复")
+        preset = catalog.DEFAULTS.get(chip)
+        if preset and rule.project != preset[0]:
+            raise ApiError(422, f"{chip} 的所属项目须为 {preset[0]}")
+        if preset and not preset[1] and rule.ecc_off:
+            raise ApiError(422, f"{chip} 仅支持 ECC ON")
         names = sorted({n.strip().lower() for n in rule.apps})
         if any(not n or len(n) > 128 for n in names):
             raise ApiError(422, "APP 名称不能为空或超过 128 个字符")
         rules[chip] = {**rule.model_dump(), "apps": names}
     try:
-        return catalog.save(conn, mode, body.revision, rules, user["username"])
+        saved = catalog.save(conn, mode, body.revision, rules, user["username"])
+        return {**saved, "presets": catalog.default_rules()}
     except ValueError as exc:
         raise ApiError(409, str(exc)) from None
 

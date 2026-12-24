@@ -5,6 +5,8 @@ from datetime import date
 import pytest
 from fastapi import Response
 
+from app.core.api.errors import ApiError
+from app.core.timeutil import beijing_now
 from app.modules.release_lifecycle.coverage import router as coverage
 from app.modules.release_lifecycle.coverage.catalog import save, policy, capture
 from app.modules.release_lifecycle.coverage.reconcile import candidates, reconcile
@@ -284,6 +286,70 @@ def test_board_owner_scope_uses_roster_even_without_builds(temp_db, monkeypatch,
         assert load(role, scope="mine")["scope"] == "all"
 
 
+def save_rules(db, mode, revision, rules):
+    return coverage.update_policy(
+        mode, coverage.Edit(revision=revision, rules=rules), {"username": "rm"}, db
+    )
+
+
+def test_chip_changes_are_mode_specific_and_use_saved_list(temp_db):
+    today = beijing_now().date()
+    initial = capture(temp_db, today)["policy"]
+    rules = initial["rules"]
+    rules.pop("C500")
+    rules[" x401-a "] = dict(project="maca", enabled=True, ecc_off=False, apps=["Demo", "demo"])
+    saved = save_rules(temp_db, "master", 0, rules)
+    assert saved["revision"] == 1 and saved["updated_by"] == "rm"
+    assert saved["rules"]["X401-A"]["apps"] == ["demo"]
+    assert saved["rules"]["X201"]["apps"] == ["hpcg", "hpl", "pyfr", "vasp-openacc"]
+    assert "C500" in saved["presets"] and "C500" not in saved["rules"]
+    assert coverage.read_policy("master", {}, temp_db) == saved
+    assert capture(temp_db, today)["policy"]["rules"] == saved["rules"]
+    assert policy(temp_db, "release")["rules"] == saved["presets"]
+
+    cat, _ = setup_data()
+    info = cat["apps"][0]["info"]
+    info["app_build"]["ub"]["supported_chip"].append("x401-a")
+    info["app_test"]["eight"]["supported_chip"]["X401-A"] = ["ub"]
+    plan = candidates(info, saved["rules"], "maca", "x86", "master")[2]
+    assert [(item["chip"], item["resource"]) for item in plan] == [("X401-A", "host_1x8")]
+    with pytest.raises(ApiError) as err:
+        save_rules(temp_db, "master", 0, {})
+    assert err.value.status_code == 409
+    save_rules(temp_db, "master", 1, {})
+    assert policy(temp_db, "master")["rules"] == {}
+    assert capture(temp_db, today)["policy"]["rules"] == {}
+
+
+def test_deleting_a_chip_preserves_sealed_release_snapshots(temp_db):
+    today = beijing_now().date()
+    frozen = capture(temp_db, today, "r", True)
+    rules = policy(temp_db, "release")["rules"]
+    del rules["X201"]
+    save_rules(temp_db, "release", 0, rules)
+    assert "X201" not in capture(temp_db, today, "open")["policy"]["rules"]
+    assert "X201" in frozen["policy"]["rules"]
+    assert capture(temp_db, today, "r", True) == frozen
+
+
+def test_chip_validation_preserves_project_and_ecc_constraints(temp_db):
+    rules = policy(temp_db, "master")["rules"]
+    new = rules["C500"]
+    for invalid in (
+        {"C500": new, " c500 ": new},
+        {"X 401": new},
+        {" ": new},
+        {"A" * 65: new},
+        {"X201": new},
+        {"x301": new},
+        {"N300": new},
+    ):
+        with pytest.raises(ApiError) as err:
+            save_rules(temp_db, "master", 0, invalid)
+        assert err.value.status_code == 422
+    assert policy(temp_db, "master")["revision"] == 0
+
+
 def test_policy_isolation_and_optimistic_lock(temp_db):
     m = policy(temp_db, "master")
     m["rules"]["N300"]["enabled"] = False
@@ -342,8 +408,6 @@ def test_only_eight_card_plan_is_unaffected_by_ordinary_task_failure():
 
 
 def test_today_policy_saved_into_daily_snapshot(temp_db):
-    from app.core.timeutil import beijing_now
-
     today = beijing_now().date()
     current = capture(temp_db, today)
     rules = current["policy"]["rules"]

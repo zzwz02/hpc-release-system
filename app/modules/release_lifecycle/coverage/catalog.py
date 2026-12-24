@@ -30,13 +30,8 @@ DEFAULTS = {
 }
 
 
-def policy(conn, mode):
-    r = conn.execute(
-        "SELECT * FROM coverage_policies WHERE mode=? ORDER BY revision DESC LIMIT 1", (mode,)
-    ).fetchone()
-    if r:
-        return {**dict(r), "rules": json.loads(r["rules"])}
-    rules = {
+def default_rules():
+    return {
         k: dict(
             project=p,
             enabled=k in {"C500", "X301", "N300", "X201"},
@@ -45,7 +40,16 @@ def policy(conn, mode):
         )
         for k, (p, ecc) in DEFAULTS.items()
     }
-    return dict(mode=mode, revision=0, rules=rules, updated_at="", updated_by="")
+
+
+def policy(conn, mode):
+    r = conn.execute(
+        "SELECT * FROM coverage_policies WHERE mode=? ORDER BY revision DESC LIMIT 1", (mode,)
+    ).fetchone()
+    # Each revision is the complete list. Even an empty list is intentional.
+    if r:
+        return {**dict(r), "rules": json.loads(r["rules"])}
+    return dict(mode=mode, revision=0, rules=default_rules(), updated_at="", updated_by="")
 
 
 def save(conn, mode, revision, rules, actor):
