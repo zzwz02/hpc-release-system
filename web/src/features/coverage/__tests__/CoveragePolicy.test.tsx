@@ -16,6 +16,7 @@ const presets = {
     ecc_off: true,
     apps: ["hpcg", "hpl", "pyfr", "vasp-openacc"],
   },
+  X301: { project: "maca", enabled: true, ecc_off: false, apps: [] },
   N300: { project: "maca", enabled: true, ecc_off: false, apps: [] },
   X302: { project: "maca", enabled: false, ecc_off: true, apps: [] },
 };
@@ -76,6 +77,29 @@ it("adds a custom chip with its project, validates its name, and saves all rows 
   expect(await screen.findByText(/已保存 · rm/)).toBeVisible();
 });
 
+it("allows changing ECC OFF independently of the preset for each enabled chip", async () => {
+  expect(screen.getByLabelText("X302 ECC OFF")).toBeDisabled();
+  for (const chip of ["X301", "N300"]) {
+    const box = screen.getByLabelText(chip + " ECC OFF");
+    expect(box).toBeEnabled();
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+  }
+  await userEvent.click(button("保存策略"));
+  expect(await screen.findByText(/已保存 · rm/)).toBeVisible();
+  expect(apiPost).toHaveBeenCalledWith("/api/coverage/policy?mode=master", {
+    revision: 0,
+    rules: {
+      ...presets,
+      X301: { ...presets.X301, ecc_off: true },
+      N300: { ...presets.N300, ecc_off: true },
+    },
+  });
+  await userEvent.click(screen.getByLabelText("X301 ECC OFF"));
+  expect(screen.getByLabelText("X301 ECC OFF")).not.toBeChecked();
+  expect(screen.getByLabelText("N300 ECC OFF")).toBeChecked();
+});
+
 it("confirms removal, persists it only on save, and restores preset constraints when added again", async () => {
   await userEvent.click(button("删除芯片 X201"));
   await userEvent.click(button("取消"));
@@ -88,7 +112,6 @@ it("confirms removal, persists it only on save, and restores preset constraints 
   await userEvent.click(button("保存策略"));
   await screen.findByText(/已保存 · rm/);
   expect(screen.queryByText("X201")).toBeNull();
-  expect(screen.getByLabelText("N300 ECC OFF")).toBeDisabled();
   await userEvent.click(button("新增芯片"));
   await userEvent.type(screen.getByLabelText("芯片型号"), "x201");
   expect(screen.getByLabelText("所属项目")).toHaveValue("hpcc");

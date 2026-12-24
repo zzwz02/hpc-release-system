@@ -12,6 +12,7 @@ from app.core.db.registries import open_main_db
 from app.core.db.sqlite import transaction
 from app.core.timeutil import beijing_now, beijing_timestamp
 
+# Project and initial ECC OFF selection. RM can change the selection per mode.
 DEFAULTS = {
     "C500": ("maca", True),
     "X301": ("maca", False),

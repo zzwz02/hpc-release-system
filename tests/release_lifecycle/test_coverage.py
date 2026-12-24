@@ -174,8 +174,8 @@ def test_ordinary_failure_does_not_explain_eight_cards():
 
 
 def test_period_release_disabled_whitelist_ecc():
-    cat, d = setup_data()
-    rules = cat["policy"]["rules"]
+    cat, _ = setup_data()
+    rules = coverage.catalog.default_rules()
     info = cat["apps"][0]["info"]
     info["app_test"] = {
         name: dict(supported_chip={k: ["ub"] for k in rules}, test_eccoff=True, **kw)
@@ -332,7 +332,35 @@ def test_deleting_a_chip_preserves_sealed_release_snapshots(temp_db):
     assert capture(temp_db, today, "r", True) == frozen
 
 
-def test_chip_validation_preserves_project_and_ecc_constraints(temp_db):
+@pytest.mark.parametrize("chip", ["X301", "N300"])
+@pytest.mark.parametrize("mode", ["master", "release"])
+def test_ecc_off_follows_saved_chip_policy_and_case_setting(temp_db, chip, mode):
+    cat, _ = setup_data()
+    info = cat["apps"][0]["info"]
+    for case in info["app_test"].values():
+        case["supported_chip"] = {chip: ["ub"]}
+    info["app_test"]["eight"]["test_eccoff"] = True
+
+    def expected_cases():
+        rules = policy(temp_db, mode)["rules"]
+        return [(i["case"], i["ecc"]) for i in candidates(info, rules, "maca", "x86", mode)[2]]
+
+    on_only = [("one", "ON"), ("eight", "ON")]
+    assert expected_cases() == on_only
+    rules = policy(temp_db, mode)["rules"]
+    rules[chip]["ecc_off"] = True
+    saved = save_rules(temp_db, mode, 0, rules)
+    assert saved["rules"][chip]["ecc_off"]
+    assert not saved["presets"][chip]["ecc_off"]
+    assert expected_cases() == [*on_only, ("eight", "OFF")]
+    other_mode = "release" if mode == "master" else "master"
+    assert not policy(temp_db, other_mode)["rules"][chip]["ecc_off"]
+    rules[chip]["ecc_off"] = False
+    save_rules(temp_db, mode, 1, rules)
+    assert expected_cases() == on_only
+
+
+def test_chip_validation_preserves_name_and_project_constraints(temp_db):
     rules = policy(temp_db, "master")["rules"]
     new = rules["C500"]
     for invalid in (
@@ -341,8 +369,6 @@ def test_chip_validation_preserves_project_and_ecc_constraints(temp_db):
         {" ": new},
         {"A" * 65: new},
         {"X201": new},
-        {"x301": new},
-        {"N300": new},
     ):
         with pytest.raises(ApiError) as err:
             save_rules(temp_db, "master", 0, invalid)

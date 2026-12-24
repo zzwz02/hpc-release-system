@@ -99,7 +99,7 @@ def candidates(info, rules, proj, cpu, mode):
                 if chip not in chips or target not in targets:
                     continue
                 modes = ["ON"]
-                if c.get("test_eccoff") and rule["ecc_off"] and chip not in ("X301", "N300"):
+                if c.get("test_eccoff") and rule["ecc_off"]:
                     modes.append("OFF")
                 for ecc in modes:
                     plan.append(

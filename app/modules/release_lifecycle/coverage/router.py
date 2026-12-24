@@ -69,8 +69,6 @@ def update_policy(
         preset = catalog.DEFAULTS.get(chip)
         if preset and rule.project != preset[0]:
             raise ApiError(422, f"{chip} 的所属项目须为 {preset[0]}")
-        if preset and not preset[1] and rule.ecc_off:
-            raise ApiError(422, f"{chip} 仅支持 ECC ON")
         names = sorted({n.strip().lower() for n in rule.apps})
         if any(not n or len(n) > 128 for n in names):
             raise ApiError(422, "APP 名称不能为空或超过 128 个字符")

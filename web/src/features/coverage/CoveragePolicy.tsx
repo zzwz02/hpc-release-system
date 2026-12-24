@@ -211,8 +211,10 @@ export function CoveragePolicy() {
         </select>
       </div>
       <p className="cv-time">
-        两种模式独立保存。仅统计已启用芯片中符合应用配置的用例，含独立调度的 8
-        卡任务。X301 和 N300 仅统计 ECC ON。
+        Master 和 Release 独立保存，包含单独调度的 8 卡任务。勾选 ECC OFF
+        后，仅对
+        <code>test_eccoff: true</code> 的用例额外检查 ECC OFF 结果。此设置不触发
+        Jenkins 测试。
       </p>
       {q.error ? (
         <p role="alert">{errorMessage(q.error)}</p>
@@ -305,10 +307,7 @@ export function CoveragePolicy() {
                         <input
                           aria-label={chip + " ECC OFF"}
                           type="checkbox"
-                          disabled={
-                            !v.enabled ||
-                            policy.presets[chip]?.ecc_off === false
-                          }
+                          disabled={!v.enabled}
                           checked={v.ecc_off}
                           onChange={(e) =>
                             update({ ecc_off: e.target.checked })
