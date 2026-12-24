@@ -154,7 +154,7 @@ export function QaCommunityPane({ defaultSdkversion }: CommunityArtifactsPanePro
   async function handleFetch() {
     const version = sdkversion.trim();
     if (!version) {
-      toast.info("请输入完整 SDK 版本号");
+      toast.info("请输入完整的基础镜像版本号");
       return;
     }
     setLoading(true);
@@ -189,7 +189,7 @@ export function QaCommunityPane({ defaultSdkversion }: CommunityArtifactsPanePro
       <div className="panel-body">
         <div className="community-artifact-toolbar">
           <label className="community-version-field">
-            <span className="muted small">SDK 版本</span>
+            <span className="muted small">基础镜像版本</span>
             <input
               className="input"
               value={sdkversion}
@@ -214,7 +214,7 @@ export function QaCommunityPane({ defaultSdkversion }: CommunityArtifactsPanePro
 
         {error && <Notice tone="error" className="mt-10">加载失败：{error}</Notice>}
         {!data && !loading && !error && (
-          <EmptyState compact title="暂无数据" description="输入 SDK 版本后获取社区产物 JSON。" />
+          <EmptyState compact title="暂无数据" description="输入基础镜像版本后获取社区产物 JSON。" />
         )}
         {loading && <EmptyState compact title="加载中…" />}
         {data && (

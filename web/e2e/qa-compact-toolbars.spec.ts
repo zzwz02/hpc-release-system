@@ -59,10 +59,10 @@ test("QA queries latest without a version input and community toolbar submits it
 
   await page.goto(base + "/qa?tab=community");
   const toolbar = page.locator(".community-artifact-toolbar");
-  const sdk = toolbar.getByLabel("SDK 版本");
+  const sdk = toolbar.getByLabel("基础镜像版本");
   const fetch = toolbar.getByRole("button", { name: "获取最新产物" });
   const download = toolbar.getByRole("button", { name: "下载全部" });
-  await sameLine([toolbar.getByText("SDK 版本"), sdk, fetch, download]);
+  await sameLine([toolbar.getByText("基础镜像版本"), sdk, fetch, download]);
   // Keep the external artifact service out of this isolated browser check.
   await page.route("**/api/qa/community-artifacts", route => route.fulfill({
     contentType: "application/json", body: JSON.stringify({ sdkversion: "3.10.1.2", category: "ai4s", files: [] }),
