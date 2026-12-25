@@ -251,7 +251,15 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
 
   const editable = canEdit(user, app);
   const active = entry?.status === "active" ? entry : null;
-  const appOpen = openRequests.filter((req) => requestMatchesApp(req, app));
+  const historyList = history?.requests ?? [];
+  const mergedOpenMap = new Map<number, import("../../types").CicdRequest>();
+  for (const req of openRequests) {
+    if (requestMatchesApp(req, app)) mergedOpenMap.set(req.id, req);
+  }
+  for (const req of historyList) {
+    if (req.is_open && requestMatchesApp(req, app)) mergedOpenMap.set(req.id, req);
+  }
+  const appOpen = Array.from(mergedOpenMap.values());
   const pendingScope = active?.pending_scope_request;
   const scopeBlocked = active?.behind_latest && release && release.phase !== "signup" && release.phase !== "released";
 
@@ -321,7 +329,7 @@ function DetailPanel({ app, entry, release, openRequests, onSaved, onSignup }: D
           signedUpCycles={app.open_signups}
           canEdit={editable}
           pendingRequests={appOpen}
-          historyRequests={(history?.requests ?? []).filter((req) => !req.is_open)}
+          historyRequests={historyList.filter((req) => !req.is_open)}
           onSubmitted={onSaved}
           onDirtyChange={setAppDetailDirty}
         />

@@ -215,3 +215,182 @@ class TestRemovedLegacyTaskOperations:
 
     def test_release_decision_sync_is_removed(self):
         assert not hasattr(task_service, "sync_decision_to_cicd")
+
+
+class TestOwnerVisibilityForRmSubmittedRequests:
+    def test_owner_sees_rm_submitted_request_lifecycle_and_notifications_readonly(self, temp_db):
+        from fastapi.testclient import TestClient
+
+        from app.main import create_app
+        from app.modules.platform.public import get_db, require_login
+        from app.modules.release_lifecycle.cicd.repo import cicd_repo
+        from tests.conftest import seed_app
+
+        vesin_id = seed_app(
+            temp_db,
+            "vesin",
+            official_name="Vesin",
+            owners=["vesin_owner", "co_owner"],
+        )
+        other_id = seed_app(
+            temp_db,
+            "other_app",
+            official_name="OtherApp",
+            owners=["other_owner"],
+        )
+
+        # Anchor Owner notification baseline before RM submits.
+        cicd_repo.mark_notification_visited(temp_db, "vesin_owner", "2026-01-01 00:00:00")
+        cicd_repo.mark_notification_visited(temp_db, "other_owner", "2026-01-01 00:00:00")
+        temp_db.commit()
+
+        # Owner's own pending request should not self-notify.
+        own_req = request_service.submit_request(
+            temp_db,
+            task_id=vesin_id,
+            request_type="modify",
+            payload={"notes": {"old": "", "new": "self note"}},
+            submitter="vesin_owner",
+            submitter_role="Owner",
+            source="app_workbench",
+        )
+
+        # RM zhawu submits a modify request on vesin (replaces vesin_owner's draft).
+        rm_req = request_service.submit_request(
+            temp_db,
+            task_id=vesin_id,
+            request_type="modify",
+            payload={"notes": {"old": "", "new": "rm note"}},
+            submitter="zhawu",
+            submitter_role="RM",
+            submitter_display="Zhawu",
+            source="app_workbench",
+            replace_open=True,
+        )
+        assert own_req["id"] != rm_req["id"]
+
+        # Unrelated request on other_app should never leak to vesin owners.
+        request_service.submit_request(
+            temp_db,
+            task_id=other_id,
+            request_type="modify",
+            payload={"notes": {"old": "", "new": "other note"}},
+            submitter="zhawu",
+            submitter_role="RM",
+            source="app_workbench",
+        )
+
+        app = create_app()
+        current_user = {"username": "vesin_owner", "role": "Owner", "display_name": "Vesin Owner"}
+        app.dependency_overrides[get_db] = lambda: temp_db
+        app.dependency_overrides[require_login] = lambda: current_user
+
+        with TestClient(app) as client:
+            # Stage 1: pending (RM submitted, waiting RM approval)
+            for owner in ("vesin_owner", "co_owner"):
+                current_user["username"] = owner
+                resp = client.get(
+                    "/api/cicd/requests",
+                    params={"only_mine": "1", "include_allowed_actions": "1"},
+                )
+                assert resp.status_code == 200
+                items = resp.json()["requests"]
+                ids = {r["id"] for r in items}
+                assert rm_req["id"] in ids
+                row = next(r for r in items if r["id"] == rm_req["id"])
+                assert row["submitter"] == "zhawu"
+                assert row["allowed_actions"] == []
+                assert all(r["task_id"] != other_id for r in items)
+
+            # Owner receives notification for RM's pending request on owned App.
+            current_user["username"] = "vesin_owner"
+            notif = client.get("/api/cicd/notifications").json()
+            assert notif["count"] == 1
+
+            # Verify Owner's own pending request does NOT self-notify.
+            other_own_pending = request_service.submit_request(
+                temp_db,
+                task_id=other_id,
+                request_type="modify",
+                payload={"notes": {"old": "", "new": "other self"}},
+                submitter="other_owner",
+                submitter_role="Owner",
+                source="app_workbench",
+                replace_open=True,
+            )
+            assert other_own_pending["status"] == "pending"
+            current_user["username"] = "other_owner"
+            # Only RM's pending request on other_app triggers notification? It was cancelled by
+            # replace_open above, so count must be 0 (no self-notify).
+            assert client.get("/api/cicd/notifications").json()["count"] == 0
+
+            # Stage 2: RM approves and dispatches to SPD
+            approve(
+                temp_db,
+                rm_req["id"],
+                reviewer="zhawu",
+                role="RM",
+                approval_mode="dispatch_spd",
+                jira_id="HPC-888",
+            )
+            for owner in ("vesin_owner", "co_owner"):
+                current_user["username"] = owner
+                resp = client.get(
+                    "/api/cicd/deliveries",
+                    params={"status": "pending_or_returned", "include_allowed_actions": "1"},
+                )
+                assert resp.status_code == 200
+                deliveries = resp.json()["deliveries"]
+                assert [d["id"] for d in deliveries] == [rm_req["id"]]
+                assert deliveries[0]["delivery_status"] == "pending"
+                assert deliveries[0]["jira_id"] == "HPC-888"
+                assert deliveries[0]["allowed_actions"] == []
+
+            current_user["username"] = "other_owner"
+            assert client.get("/api/cicd/deliveries?status=pending_or_returned").json() == {
+                "deliveries": []
+            }
+
+            current_user["username"] = "vesin_owner"
+            assert client.get("/api/cicd/notifications").json()["count"] == 1
+
+            # Stage 3: SPD returns delivery
+            delivery_service.return_delivery(
+                temp_db,
+                rm_req["id"],
+                returner="spd",
+                returner_role="SPD",
+                reason="missing image",
+            )
+            current_user["username"] = "vesin_owner"
+            returned = client.get(
+                "/api/cicd/deliveries",
+                params={"status": "pending_or_returned", "include_allowed_actions": "1"},
+            ).json()["deliveries"]
+            assert len(returned) == 1
+            assert returned[0]["delivery_status"] == "returned"
+            assert returned[0]["returned_reason"] == "missing image"
+            assert returned[0]["allowed_actions"] == []
+            assert client.get("/api/cicd/notifications").json()["count"] == 1
+
+            # Stage 4: SPD delivers
+            delivery_service.deliver_request(
+                temp_db,
+                rm_req["id"],
+                deliverer="spd",
+                deliverer_role="SPD",
+            )
+            current_user["username"] = "vesin_owner"
+            delivered = client.get(
+                "/api/cicd/deliveries",
+                params={"status": "delivered", "include_allowed_actions": "1"},
+            ).json()["deliveries"]
+            assert [d["id"] for d in delivered] == [rm_req["id"]]
+            assert delivered[0]["delivery_status"] == "delivered"
+            assert delivered[0]["allowed_actions"] == []
+            assert client.get("/api/cicd/notifications").json()["count"] == 1
+
+            current_user["username"] = "other_owner"
+            assert client.get("/api/cicd/deliveries?status=delivered").json() == {
+                "deliveries": []
+            }

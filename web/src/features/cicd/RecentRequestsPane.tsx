@@ -70,7 +70,7 @@ export function RecentRequestsPane({
                 </button>
               ))}
             </div>
-            <label className="check">
+            <label className="check" title="包含我提交的申请及我负责的 App 的申请">
               <input
                 type="checkbox"
                 checked={onlyMine}
@@ -131,6 +131,9 @@ export function RecentRequestsPane({
                           <ReqStatusSpan status={r.status} />
                           {r.delivery_status && <DeliveryStatusSpan status={r.delivery_status} />}
                         </div>
+                        {r.returned_reason && (
+                          <div className="cicd-returned-reason">{r.returned_reason}</div>
+                        )}
                       </td>
                       <td className="small muted">{r.reviewer ? userLabel(r.reviewer) : "—"}</td>
                       <td className="maxw-160 fs-12">{r.review_note || "—"}</td>

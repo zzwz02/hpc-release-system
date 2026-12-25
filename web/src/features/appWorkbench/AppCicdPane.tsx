@@ -288,12 +288,16 @@ export function AppCicdPane({
           <Notice tone="info" role="status" title="有待处理 CICD 流程" data-testid="app-cicd-pending-banner">
             <div className="table-wrap mt-8">
               <table className="cicd-diff-table">
-                <thead><tr><th>申请</th><th>状态</th><th>Jira</th><th>内容</th></tr></thead>
+                <thead><tr><th>申请</th><th>提交人</th><th>状态</th><th>Jira</th><th>内容</th></tr></thead>
                 <tbody>
                   {pendingRequests.map((req) => (
                     <tr key={req.id}>
                       <td className="num">#{req.id} {CICD_REQ_TYPE_LABEL[req.request_type] ?? req.request_type}</td>
-                      <td>{cicdWorkflowState(req)}</td>
+                      <td>{req.submitter_display || req.submitter}</td>
+                      <td>
+                        {cicdWorkflowState(req)}
+                        {req.returned_reason && <div className="small muted">{req.returned_reason}</div>}
+                      </td>
                       <td className="mono">{req.jira_id || "—"}</td>
                       <td>{cicdRequestSummary(req)}</td>
                     </tr>

@@ -672,8 +672,10 @@ describe("CicdPage", () => {
     expect(section.getByText("已通过")).toBeInTheDocument();
 
     recentReq.delivery_status = "returned";
+    recentReq.returned_reason = "构建参数缺失";
     await userEvent.click(screen.getByRole("button", { name: "刷新当前页" }));
     expect(await section.findByText("已退回")).toBeInTheDocument();
+    expect(section.getByText("构建参数缺失")).toBeInTheDocument();
     expect(section.queryByText("待交付")).not.toBeInTheDocument();
 
     recentReq.delivery_status = "delivered";

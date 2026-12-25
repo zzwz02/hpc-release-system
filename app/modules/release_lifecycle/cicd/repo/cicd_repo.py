@@ -8,6 +8,14 @@ from typing import Any
 
 from app.core.db.sqlite import row_to_dict
 
+_USER_RELATED_REQUEST_SQL = (
+    "(submitter = ? OR EXISTS ("
+    "SELECT 1 FROM apps a, json_each(a.owners_json) j "
+    "WHERE a.id = COALESCE(cicd_task_requests.app_id, cicd_task_requests.task_id) "
+    "AND j.value = ?"
+    "))"
+)
+
 
 def _load_payload(raw: str) -> dict:
     try:
@@ -153,12 +161,9 @@ def list_requests(
         clauses.append("(status != 'cancelled' OR submitter = ?)")
         params.append(username or "")
 
-    if username and role not in approver_roles:
-        clauses.append("submitter = ?")
-        params.append(username)
-    elif username:
-        clauses.append("submitter = ?")
-        params.append(username)
+    if username:
+        clauses.append(_USER_RELATED_REQUEST_SQL)
+        params.extend((username, username))
 
     if since_cutoff:
         clauses.append("submitted_at >= ?")
@@ -178,7 +183,7 @@ def list_deliveries(
     status_filter: str | None = None,
     submitter: str | None = None,
 ) -> list[dict[str, Any]]:
-    """List requests that went through the dispatch_spd delivery workflow."""
+    """List dispatch_spd deliveries; *submitter* also includes Apps owned by that user."""
     clauses = ["approval_mode = 'dispatch_spd'"]
     params: list[Any] = []
 
@@ -189,8 +194,8 @@ def list_deliveries(
         params.append(status_filter)
 
     if submitter:
-        clauses.append("submitter = ?")
-        params.append(submitter)
+        clauses.append(_USER_RELATED_REQUEST_SQL)
+        params.extend((submitter, submitter))
 
     where = "WHERE " + " AND ".join(clauses)
     rows = conn.execute(
@@ -245,13 +250,26 @@ def notification_counts(
     else:
         if last_visited:
             count = conn.execute(
-                """
+                f"""
                 SELECT COUNT(*) FROM cicd_task_requests
-                WHERE app_id IN (SELECT id FROM apps)
-                AND submitter = ? AND status IN ('approved', 'rejected')
-                AND reviewed_at > ?
+                WHERE COALESCE(app_id, task_id) IN (SELECT id FROM apps)
+                  AND {_USER_RELATED_REQUEST_SQL}
+                  AND (
+                    (status = 'pending' AND submitter != ? AND submitted_at > ?)
+                    OR (status IN ('approved', 'rejected') AND reviewed_at > ?)
+                    OR (delivery_status = 'delivered' AND delivered_at > ?)
+                    OR (delivery_status = 'returned' AND returned_at > ?)
+                  )
                 """,
-                (username, last_visited),
+                (
+                    username,
+                    username,
+                    username,
+                    last_visited,
+                    last_visited,
+                    last_visited,
+                    last_visited,
+                ),
             ).fetchone()[0]
         else:
             count = 0

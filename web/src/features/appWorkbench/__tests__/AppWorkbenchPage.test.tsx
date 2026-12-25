@@ -381,6 +381,65 @@ describe("CICD tab", () => {
       }),
     );
   });
+
+  it("shows RM-submitted open delivery status, submitter, Jira and return reason to Owner", async () => {
+    const rmReturned = {
+      id: 99,
+      task_id: "a",
+      app_id: "a",
+      request_type: "modify",
+      payload: { notes: { old: "", new: "rm change" } },
+      submitter: "zhawu",
+      submitter_display: "Zhawu",
+      submitted_at: "2026-12-25 10:00:00",
+      status: "approved",
+      reviewer: "zhawu",
+      reviewed_at: "2026-12-25 10:05:00",
+      review_note: "",
+      is_self_approved: 1,
+      approval_mode: "dispatch_spd",
+      delivery_status: "returned",
+      jira_id: "HPC-999",
+      jira_auto_created: 0,
+      delivered_by: "",
+      delivered_at: "",
+      returned_reason: "镜像未同步",
+      returned_at: "2026-12-25 11:00:00",
+      task_app_name: "App a",
+      task_app_version: "1.0",
+      task_repo_name: "hpc_a",
+      task_branch: "main",
+      task_status: "running",
+      is_open: true,
+      blocker_kind: "jira",
+      replaceable: false,
+      status_direction: "",
+    };
+    vi.mocked(apiGet).mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/state")) {
+        return makeState([makeApp("a", { owners: ["alice"] })], makeRelease([]));
+      }
+      if (url.startsWith("/api/cicd/requests") && url.includes("task_id=a")) {
+        return { requests: [rmReturned] };
+      }
+      if (url.startsWith("/api/cicd/requests")) return { requests: [] };
+      // Simulate deliveries endpoint omitting the row to verify history merge fallback.
+      if (url.startsWith("/api/cicd/deliveries")) return { deliveries: [] };
+      if (url.startsWith("/api/apps/detail")) return { app_info_versions: [], official_versions: [] };
+      if (url.startsWith("/api/apps/audit")) return { entries: [] };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    vi.mocked(apiPost).mockResolvedValue({});
+
+    renderPage("a");
+    fireEvent.click(await screen.findByTestId("detail-tab-cicd"));
+    const banner = await screen.findByTestId("app-cicd-pending-banner");
+    expect(within(banner).getByText("Zhawu")).toBeVisible();
+    expect(within(banner).getByText("已退回")).toBeVisible();
+    expect(within(banner).getByText("镜像未同步")).toBeVisible();
+    expect(within(banner).getByText("HPC-999")).toBeVisible();
+    expect(within(screen.getByTestId("app-detail-header")).getByText(/待处理/)).toBeVisible();
+  });
 });
 
 describe("new App", () => {

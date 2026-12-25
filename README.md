@@ -82,7 +82,7 @@ flowchart LR
 - 新 App 先提交新建申请，申请生效时才建立 App 记录，状态为 `running`，随后自动同步 app_info。
 - `stopped` 的 App 视为停止维护：保留历史正式版和 digest 查询，不进累计手册和兼容验证清单，不做 app_info 自动同步。
 - 审批可立即应用，也可派发 SPD，等交付确认再应用。SPD 可以退回；RM 可以重新派发、直接生效，或填写原因后拒绝退回申请。配置编辑与启停入口在 App 工作台的 CICD tab。
-- Owner 进入 CICD 工作台时默认打开「近期申请」并勾选「只看我的」。近期申请的状态列同时显示审批状态，以及适用的待交付、已退回或已交付状态。
+- Owner 进入 CICD 工作台时默认打开「近期申请」并勾选「只看我的」。「只看我的」与交付查看范围均包含本人提交的申请及本人负责 App 上的申请（包括 RM 代为提交的申请）。近期申请的状态列同时显示审批状态，以及适用的待交付、已退回（含退回原因）或已交付状态。
 
 实现入口：[cycles/](app/modules/release_lifecycle/cycles/)、[apps/catalog_service.py](app/modules/release_lifecycle/apps/catalog_service.py)、[cicd/](app/modules/release_lifecycle/cicd/)、[identity.py](app/core/identity.py)。
 
