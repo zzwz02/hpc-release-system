@@ -539,3 +539,34 @@ def test_digest_existing_only_in_other_image_type_is_rejected(
     with pytest.raises(ValueError, match="Harbor 中未找到该镜像"):
         save(temp_db, delivery, values=[image])
     assert entries_repo.get_entry(temp_db, before["id"]) == before
+
+
+def test_delivery_validation_accepts_mirror_host_and_rejects_unlisted_host(
+    temp_db, delivery, monkeypatch
+):
+    image = delivery[3][0]
+    nx_reference = image["reference"].replace("harbor.sh.mxcr.io", "harbor.nx.mxcr.io")
+    calls = []
+
+    def get_artifact(project, repository, digest):
+        calls.append((project, repository, digest))
+        return artifact(image)
+
+    monkeypatch.setattr(harbor, "get_artifact", get_artifact)
+    save(temp_db, delivery, values=[{**image, "reference": nx_reference}])
+    saved = entries_repo.get_entry(temp_db, delivery[2]["id"])
+    assert saved["deliverable_images"][0]["reference"] == nx_reference
+    assert calls == [
+        ("hpc-release", "testapp-maca", image["reference"].partition("@")[2])
+    ]
+
+    bad_reference = image["reference"].replace("harbor.sh.mxcr.io", "another.example")
+    with pytest.raises(
+        ValueError, match="仅支持 harbor.sh.mxcr.io 或 harbor.nx.mxcr.io 的交付镜像"
+    ):
+        save(
+            temp_db,
+            delivery,
+            values=[{**image, "reference": bad_reference}],
+            revision=delivery_images.revision(saved),
+        )

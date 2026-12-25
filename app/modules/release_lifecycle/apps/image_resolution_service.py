@@ -28,8 +28,8 @@ MAX_BATCH_IMAGES = 500
 
 def lookup_image(reference: str) -> dict[str, str]:
     image = image_lookup.parse_lookup_image(reference)
-    if image["host"] != harbor.HARBOR_HOST:
-        raise ValueError(f"仅支持 {harbor.HARBOR_HOST} 的镜像")
+    if not harbor.is_allowed_host(image["host"]):
+        raise ValueError(f"仅支持 {harbor.allowed_hosts_label()} 的镜像")
     return image
 
 

@@ -498,3 +498,45 @@ def test_hpcc_aliases_do_not_guess_unknown_or_ambiguous_gerrit_repositories(temp
     with pytest.raises(ValueError, match="多个 Gerrit"):
         lookup_service.by_image(temp_db, IMAGE.replace("abacus-maca", "abacus-hpcc"))
     assert lookup[2] == []
+
+
+def test_mirror_host_lookup_preserves_reference_and_queries_primary_harbor(temp_db, monkeypatch):
+    raw = historical_info()
+    seed_app(temp_db, git_url="hpc_actual_repo", app_info=raw)
+    nx_image = IMAGE.replace(harbor.HARBOR_HOST, "harbor.nx.mxcr.io")
+    real_client = httpx.Client
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        return httpx.Response(
+            200,
+            json={"digest": DIGEST, "tags": [{"name": tag} for tag in TAGS]},
+        )
+
+    monkeypatch.setattr(gerrit, "fetch_app_info_at", lambda *args, **kwargs: json.dumps(raw))
+    monkeypatch.setattr(gerrit, "branch_heads", lambda *args, **kwargs: {})
+    monkeypatch.setattr(
+        harbor.httpx,
+        "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    result = lookup_service.by_image(temp_db, nx_image)
+    assert result["image"] == nx_image
+    assert hosts == [harbor.HARBOR_HOST]
+
+
+def test_canonical_reference_and_matches_delivery_equate_mirror_hosts():
+    nx_image = IMAGE.replace(harbor.HARBOR_HOST, "harbor.nx.mxcr.io")
+    other_image = IMAGE.replace(harbor.HARBOR_HOST, "another.example")
+    assert image_lookup.canonical_image_reference(nx_image) == IMAGE
+    assert image_lookup.canonical_image_reference(IMAGE) == IMAGE
+    assert image_lookup.canonical_image_reference(other_image) == other_image
+
+    parsed_sh = image_lookup.parse_lookup_image(IMAGE)
+    parsed_nx = image_lookup.parse_lookup_image(nx_image)
+    assert image_lookup.matches_delivery(parsed_sh, {"reference": nx_image})
+    assert image_lookup.matches_delivery(parsed_nx, {"reference": IMAGE})
+    assert not image_lookup.matches_delivery(parsed_sh, {"reference": other_image})
+    assert not image_lookup.matches_delivery(parsed_nx, {"reference": other_image})

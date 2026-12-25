@@ -20,8 +20,8 @@ def validate(images: list[dict], *, artifacts: dict[tuple[str, str, str], dict])
             address = image["image"].rsplit("/", 1)
             address[-1] = address[-1].partition(":")[0]
             parsed = parse_lookup_image(f"{'/'.join(address)}@{image['digest']}")
-            if parsed["host"] != harbor.HARBOR_HOST:
-                raise ValueError(f"仅支持 {harbor.HARBOR_HOST} 的交付镜像")
+            if not harbor.is_allowed_host(parsed["host"]):
+                raise ValueError(f"仅支持 {harbor.allowed_hosts_label()} 的交付镜像")
             key = (parsed["project"], parsed["repository"], parsed["digest"])
             if key not in artifacts:
                 artifacts[key] = harbor.get_artifact(*key)

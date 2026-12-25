@@ -11,10 +11,29 @@ from app.integrations.read_session import http_client
 
 # The HPC release registry is a fixed internal integration, like the Gerrit project.
 HARBOR_HOST = "harbor.sh.mxcr.io"
+# Mirror site whose artifacts mirror HARBOR_HOST; metadata queries still use HARBOR_HOST.
+HARBOR_MIRROR_HOSTS = ("harbor.nx.mxcr.io",)
+HARBOR_ALLOWED_HOSTS = (HARBOR_HOST, *HARBOR_MIRROR_HOSTS)
 HARBOR_API_BASE = f"https://{HARBOR_HOST}/api/v2.0"
 HARBOR_TIMEOUT_SECONDS = 15
 # Harbor's public API supports at most 100 artifacts per page.
 ARTIFACT_PAGE_SIZE = 100
+
+
+def is_allowed_host(host: str) -> bool:
+    return host in HARBOR_ALLOWED_HOSTS
+
+
+def allowed_hosts_label() -> str:
+    return " 或 ".join(HARBOR_ALLOWED_HOSTS)
+
+
+def canonical_host(host: str) -> str:
+    return HARBOR_HOST if host in HARBOR_ALLOWED_HOSTS else host
+
+
+def equivalent_hosts(host: str) -> tuple[str, ...]:
+    return HARBOR_ALLOWED_HOSTS if host in HARBOR_ALLOWED_HOSTS else (host,)
 
 
 def get_artifact(project: str, repository: str, digest: str) -> dict:

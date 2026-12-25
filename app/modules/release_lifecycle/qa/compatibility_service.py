@@ -244,8 +244,8 @@ def _report_notes(
             note += f" · 原因：{data['qa_comment'] or '未填写'}"
         if row.get("delivery_reference") and data.get("qa_digest"):
             try:
-                left = image_lookup.parse_lookup_image(row["delivery_reference"])["image"]
-                right = image_lookup.parse_lookup_image(data["qa_digest"])["image"]
+                left = image_lookup.canonical_image_reference(row["delivery_reference"])
+                right = image_lookup.canonical_image_reference(data["qa_digest"])
                 if left != right:
                     note += "；note: 测试镜像与 QA report 交付镜像不同，仅作历史参考"
             except ValueError:

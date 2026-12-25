@@ -22,8 +22,8 @@ TAG_LOOKUP_WORKERS = 16
 def _tags(reference: str) -> list[str] | Exception:
     try:
         image = image_lookup.parse_lookup_image(reference)
-        if image["host"] != harbor.HARBOR_HOST:
-            raise ValueError(f"仅支持 {harbor.HARBOR_HOST} 的镜像")
+        if not harbor.is_allowed_host(image["host"]):
+            raise ValueError(f"仅支持 {harbor.allowed_hosts_label()} 的镜像")
         artifact = harbor.get_artifact(image["project"], image["repository"], image["digest"])
         return [
             tag["name"]

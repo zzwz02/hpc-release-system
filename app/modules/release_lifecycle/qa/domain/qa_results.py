@@ -9,6 +9,7 @@ import shlex
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from app.integrations import harbor
 from app.modules.release_lifecycle.apps.domain.container_image import parse_base_image_reference
 from app.modules.release_lifecycle.qa.domain.test_commands import (
     denormalize_arch,
@@ -381,11 +382,16 @@ def validate_command_images(row: dict, reference: str, tags: list[str]) -> None:
         path, _, leaf = address.rpartition("/")
         name, separator, tag = leaf.partition(":")
         repository = f"{path}/{name}" if path else name
+        expected_host, _, expected_repo_path = expected_repository.partition("/")
         allowed_repositories = {
             expected_repository,
-            expected_repository.split("/", 1)[1],
             expected_repository.rsplit("/", 1)[-1],
         }
+        if expected_repo_path:
+            allowed_repositories.add(expected_repo_path)
+            allowed_repositories.update(
+                f"{host}/{expected_repo_path}" for host in harbor.equivalent_hosts(expected_host)
+            )
         if repository not in allowed_repositories:
             raise ValueError("qa_docker_cmd 的镜像仓库与 qa_digest 不匹配")
         if "<hpc_version>" in tag and "@" not in operand:

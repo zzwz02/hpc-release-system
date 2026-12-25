@@ -847,3 +847,62 @@ def test_mismatched_historical_build_still_reports_error_and_blocks_csv(
     with pytest.raises(ApiError) as exc_info:
         qa_commands_service.export_csv(temp_db, release_id=scope[0], hpc_version="latest")
     assert exc_info.value.status_code == 502
+
+
+@pytest.mark.parametrize(
+    "digest_host,cmd_host",
+    [
+        ("harbor.nx.mxcr.io", "harbor.nx.mxcr.io"),
+        ("harbor.nx.mxcr.io", "harbor.sh.mxcr.io"),
+        ("harbor.sh.mxcr.io", "harbor.nx.mxcr.io"),
+    ],
+)
+def test_qa_upload_accepts_mirror_host_and_preserves_qa_digest(
+    temp_db, scope, monkeypatch, digest_host, cmd_host
+):
+    row = filled_row(temp_db, scope)
+    expected_digest = IMAGE.replace(harbor.HARBOR_HOST, digest_host)
+    cmd = row["website_docker_cmd"].replace(harbor.HARBOR_HOST, cmd_host)
+    calls = []
+    real_get = harbor.get_artifact
+
+    def tracked(project, repository, digest):
+        calls.append((project, repository, digest))
+        return real_get(project, repository, digest)
+
+    monkeypatch.setattr(harbor, "get_artifact", tracked)
+    upload(temp_db, [{**row, "qa_digest": expected_digest, "qa_docker_cmd": cmd}])
+    assert calls == [("hpc-release", "abacus-maca", DIGEST)]
+    queried = qa_results_service.query(temp_db)["rows"][0]
+    assert queried["qa_digest"] == expected_digest
+    assert queried["qa_docker_cmd"] == cmd
+    assert queried["command_error"] == ""
+    assert queried["website_docker_cmd"]
+
+
+def test_qa_upload_bare_digest_with_mirror_host_command_passes(temp_db, scope):
+    row = filled_row(temp_db, scope)
+    nx_cmd = row["website_docker_cmd"].replace(harbor.HARBOR_HOST, "harbor.nx.mxcr.io")
+    upload(temp_db, [{**row, "qa_digest": DIGEST, "qa_docker_cmd": nx_cmd}])
+    queried = qa_results_service.query(temp_db)["rows"][0]
+    assert queried["qa_digest"] == IMAGE.replace(harbor.HARBOR_HOST, "harbor.nx.mxcr.io")
+    assert queried["command_error"] == ""
+
+
+@pytest.mark.parametrize("bad_host", ["harbor.other.mxcr.io", "another.example"])
+def test_qa_upload_rejects_unlisted_registry_in_digest_or_command(temp_db, scope, bad_host):
+    row = filled_row(temp_db, scope)
+    with pytest.raises(ValueError, match="仅支持 harbor.sh.mxcr.io 或 harbor.nx.mxcr.io 的镜像"):
+        upload(temp_db, [{**row, "qa_digest": IMAGE.replace(harbor.HARBOR_HOST, bad_host)}])
+    with pytest.raises(ValueError, match="qa_docker_cmd 的镜像仓库与 qa_digest 不匹配"):
+        upload(
+            temp_db,
+            [
+                {
+                    **row,
+                    "qa_docker_cmd": row["website_docker_cmd"].replace(
+                        harbor.HARBOR_HOST, bad_host
+                    ),
+                }
+            ],
+        )

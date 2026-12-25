@@ -435,3 +435,21 @@ def test_traceable_legacy_image_platform_is_read_from_its_own_tags(temp_db, publ
     rows = lookup_service.latest_running_releases(temp_db)["rows"]
     assert rows and all(row["os"] == image["os"] and row["arch"] == image["arch"] for row in rows)
     assert all(row["app_info_commit_id"] == "abcdef1" and row["command"] for row in rows)
+
+
+def test_mirror_host_qa_digest_matches_primary_delivery_reference(temp_db, published):
+    original = target(temp_db)
+    address, _, digest = original["delivery_reference"].partition("@")
+    nx_bare = (
+        address.rsplit(":", 1)[0].replace("harbor.sh.mxcr.io", "harbor.nx.mxcr.io")
+        + "@"
+        + digest
+    )
+    save_report(
+        temp_db,
+        published,
+        [report_row(original, qa_digest=nx_bare, qa_status="pass", qa_comment="")],
+    )
+    note = target(temp_db)["note"]
+    assert "3.10.0.7 · pass" in note
+    assert "测试镜像与 QA report 交付镜像不同" not in note

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.integrations import harbor
 from app.modules.release_lifecycle.apps.domain import app_info
 from app.modules.release_lifecycle.apps.domain.container_image import (
     delivered_image_reference,
@@ -51,6 +52,14 @@ def parse_lookup_image(reference: str) -> dict[str, str]:
     }
 
 
+def canonical_image_reference(reference: str) -> str:
+    parsed = parse_lookup_image(reference)
+    return (
+        f"{harbor.canonical_host(parsed['host'])}/"
+        f"{parsed['project']}/{parsed['repository']}@{parsed['digest']}"
+    )
+
+
 def matches_delivery(image: dict[str, str], delivery: dict) -> bool:
     """Match registry/project/repository and digest; a saved tag does not change identity."""
     reference = delivered_image_reference(
@@ -62,8 +71,14 @@ def matches_delivery(image: dict[str, str], delivery: dict) -> bool:
     parsed = parse_base_image_reference(reference)
     address = parsed["image"].rsplit("/", 1)
     address[-1] = address[-1].partition(":")[0]
-    expected_repo = f"{image['host']}/{image['project']}/{image['repository']}"
-    return "/".join(address) == expected_repo and parsed["digest"] == image["digest"]
+    delivery_repo = "/".join(address)
+    if "/" in delivery_repo:
+        host, _, path = delivery_repo.partition("/")
+        delivery_repo = f"{harbor.canonical_host(host)}/{path}"
+    expected_repo = (
+        f"{harbor.canonical_host(image['host'])}/{image['project']}/{image['repository']}"
+    )
+    return delivery_repo == expected_repo and parsed["digest"] == image["digest"]
 
 
 class CommitTagMissing(ValueError):
