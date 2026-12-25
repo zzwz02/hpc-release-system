@@ -44,10 +44,13 @@ def image_tag_matches(pattern: str, tag: str, *, hpc_version: str | None = None)
     return re.fullmatch(expected + r"(?:-\d+)?", tag) is not None
 
 
-def image_tag_version(pattern: str, tag: str) -> str | None:
+def image_tag_version(
+    pattern: str, tag: str, *, allow_build_number: bool = True
+) -> str | None:
     """Extract the version/commit slot using the complete app_info tag pattern."""
     expected = re.escape(pattern).replace(re.escape("<hpc_version>"), r"(?P<version>[^\s:/-]+)")
-    match = re.fullmatch(expected + r"(?:-\d+)?", tag)
+    suffix = r"(?:-\d+)?" if allow_build_number else ""
+    match = re.fullmatch(expected + suffix, tag)
     return match.groupdict().get("version") if match else None
 
 

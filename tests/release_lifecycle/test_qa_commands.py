@@ -177,6 +177,8 @@ def test_maca_debug_images_are_still_resolved(temp_db, scope, monkeypatch):
 def test_website_command_uses_actual_numbered_tag_when_standard_alias_is_absent(
     temp_db, scope, monkeypatch
 ):
+    from app.modules.release_lifecycle.apps import lookup_service
+
     tags = [
         TAGS[0],
         TAGS[1],
@@ -186,11 +188,16 @@ def test_website_command_uses_actual_numbered_tag_when_standard_alias_is_absent(
     monkeypatch.setattr(
         harbor, "get_artifact", lambda *args: {"tags": [{"name": tag} for tag in reversed(tags)]}
     )
-    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version="3.10.1.2")
+    resolved = lookup_service.by_image(temp_db, IMAGE)
+    rows = qa_results.worksheet_commands(resolved, hpc_version="3.10.1.2")
     expected = IMAGE.replace("@", ":" + TAGS[1] + "@")
-    assert all(
-        expected in row["website_docker_cmd"] for row in result["rows"] if not missing_image(row)
-    )
+    assert rows and all(expected in row["website_docker_cmd"] for row in rows)
+
+    # If the unnumbered alias disappears between list_artifacts and get_artifact,
+    # test commands must error instead of falling back to a build-numbered tag.
+    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version="3.10.1.2")
+    assert result["errors"] and "tag 已变化" in result["errors"][0]["error"]
+    assert all(missing_image(row) for row in result["rows"])
 
 
 def test_website_tag_changes_only_image_operand_preserving_env_and_quoted_script(
@@ -905,4 +912,95 @@ def test_qa_upload_rejects_unlisted_registry_in_digest_or_command(temp_db, scope
                     ),
                 }
             ],
+        )
+
+
+@pytest.mark.parametrize("requested", ["latest", "3.10.1.2"])
+def test_commands_query_keeps_only_unnumbered_alias_digest_for_same_version(
+    temp_db, scope, monkeypatch, requested
+):
+    old_digest = "sha256:" + "1a" * 32
+    old_tags = [TAGS[0], TAGS[1]]
+    artifacts = {DIGEST: TAGS, old_digest: old_tags}
+
+    def listing(project, repository, version):
+        if repository != "abacus-maca":
+            return []
+        return [
+            {"digest": old_digest, "tags": [{"name": tag} for tag in old_tags]},
+            {"digest": DIGEST, "tags": [{"name": tag} for tag in TAGS]},
+        ]
+
+    queried_digests = []
+
+    def get_artifact(project, repository, digest):
+        queried_digests.append(digest)
+        return {"digest": digest, "tags": [{"name": tag} for tag in artifacts[digest]]}
+
+    monkeypatch.setattr(harbor, "list_artifacts", listing)
+    monkeypatch.setattr(harbor, "get_artifact", get_artifact)
+    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version=requested)
+    assert not result["errors"]
+    assert queried_digests == [DIGEST]
+    real_rows = [row for row in result["rows"] if not missing_image(row)]
+    assert real_rows
+    expected = IMAGE.replace("@", ":" + TAGS[2] + "@")
+    assert all(expected in row["website_docker_cmd"] for row in real_rows)
+    assert len(
+        {
+            tuple(row[column] for column in qa_results.WORKSHEET_METADATA_COLUMNS)
+            for row in real_rows
+        }
+    ) == len(real_rows)
+
+
+@pytest.mark.parametrize(
+    "requested,has_lower_alias,expected_version",
+    [
+        ("3.10.1.3", False, ""),
+        ("latest", True, "3.10.1.2"),
+        ("latest", False, ""),
+    ],
+)
+def test_commands_query_ignores_build_numbered_only_images(
+    temp_db, scope, monkeypatch, requested, has_lower_alias, expected_version
+):
+    numbered_digest = "sha256:" + "2b" * 32
+    numbered_tags = [
+        TAGS[0],
+        TAGS[1].replace("3.10.1.2", "3.10.1.3").replace("3012", "3013"),
+    ]
+    available = [{"digest": numbered_digest, "tags": [{"name": tag} for tag in numbered_tags]}]
+    artifacts = {numbered_digest: numbered_tags}
+    if has_lower_alias:
+        available.append({"digest": DIGEST, "tags": [{"name": tag} for tag in TAGS]})
+        artifacts[DIGEST] = TAGS
+
+    monkeypatch.setattr(
+        harbor,
+        "list_artifacts",
+        lambda project, repository, version: available if repository == "abacus-maca" else [],
+    )
+    monkeypatch.setattr(
+        harbor,
+        "get_artifact",
+        lambda project, repository, digest: {
+            "digest": digest,
+            "tags": [{"name": tag} for tag in artifacts[digest]],
+        },
+    )
+    result = qa_commands_service.query(temp_db, release_id=scope[0], hpc_version=requested)
+    assert not result["errors"]
+    if expected_version:
+        assert result["hpc_versions"] == [expected_version]
+        real_rows = [row for row in result["rows"] if not missing_image(row)]
+        assert real_rows and all(row["hpc_version"] == expected_version for row in real_rows)
+        expected = IMAGE.replace("@", ":" + TAGS[2] + "@")
+        assert all(expected in r["website_docker_cmd"] for r in real_rows)
+    else:
+        expected_row_version = "" if requested == "latest" else requested
+        assert result["hpc_versions"] == ([] if requested == "latest" else [requested])
+        assert all(
+            missing_image(row) and row["hpc_version"] == expected_row_version
+            for row in result["rows"]
         )

@@ -124,7 +124,7 @@ def query(conn: sqlite3.Connection, *, release_id: str, hpc_version: str) -> dic
                     for tag in artifact.get("tags") or []
                     if (
                         value := test_commands.image_tag_version(
-                            tag_pattern, str(tag.get("name", ""))
+                            tag_pattern, str(tag.get("name", "")), allow_build_number=False
                         )
                     )
                     and re.fullmatch(VERSION_PATTERN, value)
@@ -162,13 +162,19 @@ def query(conn: sqlite3.Connection, *, release_id: str, hpc_version: str) -> dic
     resolved_images = {image["image"]: image for image in images}
     for key, variant in variants.items():
         selected = selected_versions[key]
-        references = [ref for ref, versions in found[key] if selected in versions]
+        references = list(
+            dict.fromkeys(ref for ref, versions in found[key] if selected in versions)
+        )
         if references:
             for reference in references:
                 image = resolved_images.get(reference)
                 if image is None:
                     continue
-                if selected not in image.get("hpc_versions", []):
+                expected_tag = key[1].partition(":")[2].replace("<hpc_version>", selected)
+                if (
+                    expected_tag not in image.get("tags", [])
+                    or selected not in image.get("hpc_versions", [])
+                ):
                     errors.append(
                         {
                             "image": reference,
